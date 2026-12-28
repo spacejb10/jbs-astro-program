@@ -1,0 +1,761 @@
+"""Settings page: categories at the left, one of them at a time at the right.
+
+Every change is checked and applied at once; there is nothing to save and nothing to lose. A value that cannot be used
+is explained under its field, and the previous one stays in force.
+"""
+
+from __future__ import annotations
+
+import math
+import shutil
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import (
+    QAbstractButton,
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QLineEdit,
+    QSpinBox,
+    QStackedWidget,
+    QWidget,
+)
+
+from .. import APP_NAME, __version__
+from ..core import hardware, paths
+from ..core.settings import Settings
+from . import background, greeting, palettes, theme
+from . import format as fmt
+from .context import AppContext
+from .flow import FlowRow
+from .kit import Banner, Fold, reading_column, recall, remember
+from .lists import TwoLineList
+from .page import Page
+from .params import guard_wheel
+from .registry import PageEntry
+from .widgets import (
+    ElidedLabel,
+    KeyValues,
+    NoteList,
+    button,
+    column,
+    confirm,
+    hline,
+    label,
+    row,
+    set_prop,
+    vline,
+)
+
+FIELD_W = 150
+FORM_W = 680
+
+ONLINE_SHORT = (
+    "Checks candidates against star catalogues. Only a candidate's sky position is sent and, for moving objects, flashes and "
+    "unexplained findings, the time of observation. Never your images, file names, observing site or results."
+)
+ONLINE_TEXT = (
+    "Off: the application makes no network connections.",
+    "On: when you ask to check a candidate, and after an analysis for new variable stars and transits if you allow that below, "
+    "its sky coordinates (right ascension and declination) and the search radius are sent to public astronomy services: the "
+    "Gaia archive (ESA), SIMBAD and VizieR (CDS, Strasbourg, or its mirrors at Harvard in the USA and IDIA in South Africa when "
+    "Strasbourg does not answer) and, for moving objects, flashes and unexplained findings and with the observation times, "
+    "SkyBoT (IMCCE, Paris).",
+    "The NASA Exoplanet Archive is only asked for its complete lists of planets, which are searched on this computer, and for "
+    "the published details of a star by its name. The Sky events page fetches complete lists too, of planets from there and of "
+    "variable stars from VizieR, only when you ask for it. What you look for in them stays on this computer. Only if you agree there, the positions of the stars you click are sent to "
+    "VizieR and to MAST (Space Telescope Science Institute, USA), to get their measurements by the space telescopes Gaia and TESS.",
+    "The Solar page fetches general files while it is open: pictures of the Sun from NASA, solar activity from NOAA (USA), and the orbit of the "
+    "space station from CelesTrak. They are the same for everybody. What they mean for your place is worked out on this computer, and your place is not sent.",
+    "The Radio page fetches what you open there: recordings of the Sun from the e-CALLISTO network (FHNW, Switzerland), the list of pulsars from ATNF (CSIRO, Australia), "
+    "pulse shapes from Jodrell Bank (UK) by the pulsar's name, and the map and hydrogen of the sky from CDS (Strasbourg) by the spot you click. The examples come from Zenodo (CERN, Switzerland) and e-CALLISTO. Your place and your own recordings are never sent.",
+    "The Deep Sky page sends the centre of the picture you open there, rounded to a hundredth of a degree, and the radius of its field to "
+    "VizieR and SIMBAD, and the place of a star or empty spot you click in it to VizieR. The picture itself is never sent.",
+    "Like any website, these services also see your internet address. Images, file names, your site location and your results "
+    "are never sent.",
+)
+SHORTCUTS = (
+    ("Ctrl+K", "Search everything the application can do"),
+    ("Alt+Home", "Home"),
+    ("Ctrl and a number or letter", "Open a page. Rest the mouse on its name in the menu to see which"),
+    ("Alt+Left", "Back to the previous page"),
+    ("F5", "Read the stored data of this page again"),
+    ("Page Up, Page Down", "Previous and next exposure in the image viewer"),
+    ("F11, Esc", "Picture only, and back, in the image viewer"),
+    ("M", "Show or hide the marks in the image viewer"),
+    ("Left, Right", "Previous and next measurement or exposure in a graph"),
+    ("0", "Show the whole graph again"),
+)
+# Kept by "Restore defaults": what the user is looking at, and the parameters set on the Analysis page.
+NOT_A_DEFAULT = {"last_dataset_id", "user_name", "name_asked", "window", "ui", "engine_params"}
+
+
+def parse_number(text: str, name: str, low: float, high: float) -> tuple[float | None, str | None]:
+    """(value, problem). Empty text is allowed and means "unknown"."""
+    text = text.strip().replace("−", "-").removesuffix("°").strip()
+    if not text:
+        return None, None
+    try:
+        value = float(text)
+    except ValueError:
+        return (
+            None,
+            f"{name} must be a number, without a unit.",
+        )
+    if not math.isfinite(value) or not low <= value <= high:
+        return None, f"{name} must be between {low:g} and {high:g}."
+    return value, None
+
+
+def parse_site(
+    lat: str, lon: str, elev: str
+) -> tuple[tuple[float | None, float | None, float | None], str | None]:
+    a, problem = parse_number(lat, "Latitude", -90, 90)
+    b, problem = (None, problem) if problem else parse_number(lon, "Longitude", -180, 180)
+    c, problem = (None, problem) if problem else parse_number(elev, "Elevation", -500, 9000)
+    if problem is None and (a is None) != (b is None):
+        problem = "Enter both latitude and longitude, or leave both empty."
+    if problem is None and c is not None and a is None:
+        problem = "An elevation needs a latitude and longitude."
+    return ((None, None, None) if problem else (a, b, c)), problem
+
+
+def folder_size(folder: Path) -> int:
+    total = 0
+    for f in folder.rglob("*"):
+        try:
+            total += f.stat().st_size if f.is_file() else 0
+        except OSError:
+            continue
+    return total
+
+
+def clear_folder(folder: Path) -> list[str]:
+    """Delete what is inside the application's cache folder, and nothing else. Returns what stayed."""
+    if folder.resolve() != paths.cache_dir().resolve():
+        raise ValueError("Only the application's own cache may be cleared.")
+    kept = []
+    for item in folder.iterdir():
+        try:
+            shutil.rmtree(item) if item.is_dir() and not item.is_symlink() else item.unlink()
+        except OSError as exc:
+            kept.append(f"{item.name}: {exc.strerror}")
+    return kept
+
+
+class ThemeCard(QAbstractButton):
+    """A small picture of the application in one theme, drawn from that theme's own colours."""
+
+    def __init__(self, p: palettes.Palette):
+        super().__init__()
+        self.p = p
+        self.setCheckable(True)
+        self.setAccessibleName(f"{p.title} theme")
+        self.setToolTip(p.about)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+
+    def sizeHint(self) -> QSize:
+        return QSize(204, 172)
+
+    def paintEvent(self, _event: Any) -> None:
+        q, c = QPainter(self), self.p
+        q.setRenderHint(QPainter.RenderHint.Antialiasing)
+        box = QRectF(3.5, 3.5, self.width() - 7, 112)
+        clip = QPainterPath()
+        clip.addRoundedRect(box, 6, 6)
+        q.save()
+        q.setClipPath(clip)
+        q.translate(box.topLeft())
+        q.fillRect(QRectF(0, 0, box.width(), box.height()), QColor(c.BG))
+        q.fillRect(QRectF(0, 0, 44, box.height()), QColor(c.SURFACE))
+        q.fillRect(QRectF(44, 0, 1, box.height()), QColor(c.LINE))
+        for i in range(5):  # navigation
+            if i == 1:
+                q.fillRect(QRectF(5, 11 + i * 14, 34, 11), QColor(c.ACCENT_SOFT))
+            q.fillRect(QRectF(9, 15 + i * 14, (24, 26, 20, 23, 18)[i], 3), QColor(c.TEXT if i == 1 else c.TEXT_FAINT))
+        q.fillRect(QRectF(54, 12, 52, 5), QColor(c.TEXT))
+        q.fillRect(QRectF(54, 22, 84, 3), QColor(c.TEXT_DIM))
+        plot = QRectF(54, 34, box.width() - 64, 48)
+        q.fillRect(plot, QColor(c.PLOT_BG))
+        q.setPen(QPen(QColor(c.PLOT_GRID), 1))
+        q.drawRect(plot)
+        for color, base, bend in ((c.SERIES[0], 14, 9), (c.SERIES[1], 34, -7)):
+            curve = QPainterPath()
+            curve.moveTo(plot.left() + 5, plot.top() + base)
+            third = (plot.width() - 10) / 3
+            curve.cubicTo(plot.left() + 5 + third, plot.top() + base - bend, plot.left() + 5 + 2 * third, plot.top() + base + bend,
+                          plot.right() - 5, plot.top() + base - bend / 2)  # fmt: skip
+            q.setPen(QPen(QColor(color), 1.8))
+            q.drawPath(curve)
+        q.setPen(Qt.PenStyle.NoPen)
+        q.setBrush(QColor(c.ACCENT))
+        q.drawRoundedRect(QRectF(54, 90, 38, 13), 3, 3)
+        q.setBrush(QColor(c.RAISED))
+        q.setPen(QPen(QColor(c.LINE_STRONG), 1))
+        q.drawRoundedRect(QRectF(97, 90, 34, 13), 3, 3)
+        q.restore()
+        if self.hasFocus():
+            edge = QPen(QColor(theme.FOCUS), 3)
+        elif self.isChecked():
+            edge = QPen(QColor(theme.ACCENT), 2.4)
+        else:
+            edge = QPen(QColor(theme.LINE_STRONG if self.underMouse() else theme.LINE), 1.2)
+        q.setPen(edge)
+        q.setBrush(Qt.BrushStyle.NoBrush)
+        q.drawRoundedRect(box, 6, 6)
+        q.setPen(QColor(theme.TEXT))
+        q.setFont(theme.ui_font(13, QFont.Weight.DemiBold if self.isChecked() else QFont.Weight.Normal))
+        title = c.title + (" (in use)" if self.isChecked() else "")
+        q.drawText(QRectF(5, 120, self.width() - 8, 20), int(Qt.AlignmentFlag.AlignVCenter), title)
+        q.setPen(QColor(theme.TEXT_FAINT))
+        q.setFont(theme.ui_font(12))
+        q.drawText(QRectF(5, 139, self.width() - 8, 32), int(Qt.TextFlag.TextWordWrap), c.about)
+
+
+class SettingRow(QWidget):
+    """Name and explanation at the left, the control at the right, and what is wrong with it underneath."""
+
+    def __init__(self, name: str, help_text: str, field: QWidget):
+        super().__init__()
+        self.field = field
+        if not field.accessibleName():
+            field.setAccessibleName(name)
+        field.setAccessibleDescription(help_text)
+        self.problem = label(role="error", wrap=True)
+        self.problem.hide()
+        self.help = label(help_text, "faint", wrap=True)
+        texts = column(label(name), self.help, self.problem, spacing=2)
+        line = row(texts, field, spacing=theme.S5, margins=(0, theme.S1, 0, theme.S1))
+        line.setStretch(0, 1)
+        line.setAlignment(field, Qt.AlignmentFlag.AlignTop)
+        self.setLayout(line)
+
+    def show_problem(self, text: str | None) -> None:
+        self.problem.setText(text or "")
+        self.problem.setVisible(bool(text))
+        set_prop(self.field, "invalid", bool(text))
+
+
+class SettingsPage(Page):
+    CATEGORIES = (
+        ("appearance", "Appearance"),
+        ("performance", "Performance"),
+        ("analysis", "Analysis"),
+        ("catalogues", "Catalogues"),
+        ("storage", "Data storage"),
+        ("application", "Application"),
+    )
+
+    def __init__(self, ctx: AppContext, entry: PageEntry):
+        super().__init__(ctx, entry)
+        self._loading = True
+        self.rows: dict[str, SettingRow] = {}
+        self.saved = label(role="good")
+        self._saved_timer = QTimer(self, interval=2500, singleShot=True)
+        self._saved_timer.timeout.connect(self.saved.clear)
+        self.tool_row.addStretch(1)
+        self.tool_row.addWidget(self.saved)
+
+        self.list = TwoLineList("Categories")
+        self.box = QComboBox()
+        self.box.setAccessibleName("Category")
+        self.stack = QStackedWidget()
+        for key, title in self.CATEGORIES:
+            self.list.add(title, data=key)
+            self.box.addItem(title, key)
+            self.stack.addWidget(getattr(self, f"_build_{key}")())
+        self.list.currentRowChanged.connect(self._show_category)
+        self.box.activated.connect(self._show_category)
+        self._side = QWidget()
+        self._side.setLayout(column(self.list, margins=(theme.S3, theme.S4, theme.S3, theme.S3)))
+        self._side.setFixedWidth(184)
+        self._line = vline()
+        self._top = QWidget()
+        self._top.setLayout(row(self.box, None, margins=(theme.S5, theme.S3, theme.S5, 0)))
+        self.banner = Banner()
+        self.body.addWidget(self.banner)
+        self.body.addWidget(self._top)
+        self.body.addLayout(row(self._side, self._line, self.stack, spacing=0), 1)
+        self._arrange()
+
+        ctx.hardware_ready.connect(self._show_hardware)
+        ctx.jobs.queue_changed.connect(self._show_cache_state)
+        ctx.jobs.finished.connect(self._show_cache_state)
+        self._loading = False
+        keys = [k for k, _ in self.CATEGORIES]
+        last = recall("settings.category", keys[0])
+        self._show_category(keys.index(last) if last in keys else 0)
+
+    # ---- construction --------------------------------------------------------------------------
+    def _form(self, *items: Any) -> QWidget:
+        return reading_column(*items, max_width=FORM_W, spacing=theme.S4)
+
+    def _row(self, key: str, name: str, help_text: str, field: QWidget) -> SettingRow:
+        r = SettingRow(name, help_text, field)
+        self.rows[key] = r
+        return r
+
+    def _switch(self, key: str, name: str, help_text: str, apply: Callable[[bool], None]) -> tuple[QCheckBox, SettingRow]:
+        w = QCheckBox()
+        w.toggled.connect(lambda on: None if self._loading else apply(on))
+        return w, self._row(key, name, help_text, w)
+
+    def _number(self, w: QSpinBox | QDoubleSpinBox, low: float, high: float, suffix: str, setting: str, step: float = 1) -> None:
+        w.setRange(low, high)  # type: ignore[arg-type]
+        w.setSingleStep(step)  # type: ignore[arg-type]
+        if isinstance(w, QDoubleSpinBox):
+            w.setDecimals(1)
+        w.setSuffix(suffix)
+        w.setFixedWidth(FIELD_W)
+        w.setKeyboardTracking(False)  # typing 15 must not apply 1 first
+        guard_wheel(w, self)
+        w.valueChanged.connect(lambda v: self._apply(**{setting: round(v, 1)}))
+
+    def _build_appearance(self) -> QWidget:
+        self.cards = QButtonGroup(self)
+        self.theme_cards = {}
+        for p in palettes.ALL.values():
+            card = ThemeCard(p)
+            card.clicked.connect(lambda _checked=False, k=p.key: self._choose_theme(k))
+            self.cards.addButton(card)
+            self.theme_cards[p.key] = card
+        self.color, line = self._switch(
+            "color",
+            "Colour in enlarged pictures",
+            "Fills in the two colours each pixel of the camera did not record, from its neighbours. Only for looking: every "
+            "measurement uses the stored pixels.",
+            self.ctx.set_color,
+        )
+        self.name = QLineEdit()
+        self.name.setMaxLength(greeting.MAX_NAME)
+        self.name.setFixedWidth(FIELD_W)
+        self.name.editingFinished.connect(self._apply_name)
+        return self._form(
+            column(
+                label("Theme", "heading"),
+                label("Changes everything at once, graphs included. Exported reports always use dark text on white.", "faint", wrap=True),
+            ),
+            FlowRow(*self.theme_cards.values(), spacing=theme.S3),
+            hline(),
+            line,
+            hline(),
+            self._row("name", "Your name", "For the greeting on the home screen. Kept only on this computer. Leave it empty for no name.", self.name),
+        )
+
+    def _build_performance(self) -> QWidget:
+        self.workers, self.reserve = QSpinBox(), QDoubleSpinBox()
+        self.workers.setSpecialValueText("Automatic")
+        self._number(self.workers, 0, 64, "", "workers")
+        self._number(self.reserve, 0.2, 64, " GB", "min_free_ram_gb", 0.1)
+        self.low, low = self._switch(
+            "low",
+            "Keep the computer responsive during an analysis",
+            "Other programs go first. An analysis takes a little longer while you use them.",
+            lambda on: self._apply(low_priority=on),
+        )
+        self.hardware = KeyValues(150)
+        computer = Fold("This computer", memory="settings.computer")
+        computer.add(self.hardware)
+        return self._form(
+            label("Changes apply from the next job on.", "faint"),
+            self._row(
+                "workers",
+                "Images processed at once",
+                "More is faster, but uses more memory and makes more heat.",
+                self.workers,
+            ),
+            self._row(
+                "reserve", "Pause when free memory falls below", "New images wait until other programs need less.", self.reserve
+            ),
+            low,
+            hline(),
+            computer,
+        )
+
+    def _build_analysis(self) -> QWidget:
+        self.gap = QDoubleSpinBox()
+        self._number(self.gap, 0.5, 48, " hours", "session_gap_hours", 0.5)
+        self.lat, self.lon, self.elev, self.aperture, self.astap = (QLineEdit() for _ in range(5))
+        for w in (self.lat, self.lon, self.elev):
+            w.editingFinished.connect(self._apply_site)
+        self.aperture.editingFinished.connect(self._apply_aperture)
+        self.astap.editingFinished.connect(self._apply_astap)
+        for w in (self.lat, self.lon, self.elev, self.aperture):
+            w.setFixedWidth(FIELD_W)
+            w.setPlaceholderText("Not set")
+        self.astap.setFixedWidth(260)
+        self.astap.setPlaceholderText("Look in the usual places")
+        choose = button("Choose file", self._choose_astap)
+        self.astap_state = label(role="faint", wrap=True)
+        links = [button("Settings of the analysis modules", lambda: self.ctx.navigate("analysis"), "link")]
+        return self._form(
+            self._row(
+                "gap",
+                "Start a new session after a gap of",
+                "For exposures imported from now on. Existing sessions are not changed.",
+                self.gap,
+            ),
+            hline(),
+            column(
+                label("Observing site and telescope", "heading"),
+                label(
+                    "Used for corrections that depend on your place on Earth, when an exposure does not record it. Leave a field "
+                    "empty if you do not know it. It stays on this computer.",
+                    "faint",
+                    wrap=True,
+                ),
+            ),
+            self._row("lat", "Latitude", "Decimal degrees, south is negative", self.lat),
+            self._row("lon", "Longitude", "Decimal degrees, west is negative", self.lon),
+            self._row("elev", "Elevation", "Metres above sea level", self.elev),
+            self._row(
+                "aperture",
+                "Telescope aperture in mm",
+                "For the twinkling of stars in the error bars of brightness, when an exposure does not record it.",
+                self.aperture,
+            ),
+            hline(),
+            column(
+                label("Finding sky positions", "heading"),
+                label(
+                    "Exposures from an ASIAIR normally say where they point. For those that do not, the free program ASTAP can "
+                    "work it out on this computer, without the internet. Your files are only read.",
+                    "faint",
+                    wrap=True,
+                ),
+            ),
+            self._row("astap", "ASTAP program", "Full path of astap.exe or astap_cli.exe", self.astap),
+            row(choose, self.astap_state, None),
+            *(links if self.ctx.has_page("analysis") else []),
+        )
+
+    def _build_catalogues(self) -> QWidget:
+        self.online, online = self._switch("online", "Allow online lookups", ONLINE_SHORT, self._set_online)
+        self.auto, auto = self._switch(
+            "auto",
+            "Look up new findings after every analysis",
+            "For possible variable stars and transits. Otherwise only when you ask.",
+            lambda on: self._apply(auto_identify=on),
+        )
+        self.cache_days = QSpinBox()
+        self._number(self.cache_days, 1, 3650, " days", "catalogue_cache_days")
+        more = Fold("What is sent, and to whom", memory="settings.privacy")
+        for text in ONLINE_TEXT:
+            more.add(label(text, "dim", wrap=True, selectable=True))
+        return self._form(
+            online,
+            more,
+            hline(),
+            auto,
+            self._row(
+                "cache_days",
+                "Keep catalogue answers for",
+                "Within this time a repeated question is answered from this computer.",
+                self.cache_days,
+            ),
+        )
+
+    def _build_storage(self) -> QWidget:
+        self.limit = QDoubleSpinBox()
+        self._number(self.limit, 0.5, 500, " GB", "cache_limit_gb", 0.5)
+        self.cache_text = label("Measuring", "dim")
+        self.clear = button("Clear stored measurements", self._clear_cache)
+        self.cache_result = NoteList()
+        self.folder = ElidedLabel()
+        self.folder.setFont(theme.mono_font())
+        line = row(self.folder, button("Open folder", self._open_folder), spacing=theme.S3)
+        line.setStretch(0, 1)
+        return self._form(
+            column(
+                label("Your data", "heading"),
+                label(
+                    "The investigation database, results, reports, backups and logs. The folder is separate from the application: "
+                    "updating or removing the application does not touch it. Your FITS files stay where they are.",
+                    "faint",
+                    wrap=True,
+                ),
+            ),
+            line,
+            hline(),
+            self._row(
+                "limit",
+                "Space for stored measurements",
+                "Kept so that images need not be read again. The oldest are dropped first.",
+                self.limit,
+            ),
+            row(self.cache_text, None, self.clear),
+            self.cache_result,
+        )
+
+    def _build_application(self) -> QWidget:
+        keys = KeyValues(170)
+        keys.set_rows(SHORTCUTS)
+        facts = KeyValues(170)
+        facts.set_rows([("Version", __version__), ("Licence", "GNU GPL version 3. Free software, without any warranty"), ("Log files", str(paths.logs_dir()))])
+        logs = button("Open the log folder", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.logs_dir()))))
+        return self._form(
+            label(APP_NAME, "heading"),
+            facts,
+            row(logs, None),
+            hline(),
+            label("Keyboard shortcuts", "heading"),
+            keys,
+            hline(),
+            column(
+                label("Restore defaults", "heading"),
+                label(
+                    "Sets everything on these pages back, including the theme, your observing site and online lookups. Datasets, "
+                    "results and the settings of the analysis modules are kept.",
+                    "faint",
+                    wrap=True,
+                ),
+            ),
+            row(button("Restore defaults", self._restore_defaults), None),
+        )
+
+    # ---- layout --------------------------------------------------------------------------------
+    def activate(self, view: str | None = None, **_: Any) -> None:
+        """``view`` is a key of CATEGORIES."""
+        keys = [k for k, _ in self.CATEGORIES]
+        if view in keys:
+            self._show_category(keys.index(view))
+
+    def _show_category(self, i: int) -> None:
+        if i < 0:
+            return
+        self.stack.setCurrentIndex(i)
+        for w in (self.list, self.box):
+            w.blockSignals(True)
+        self.list.setCurrentRow(i)
+        self.box.setCurrentIndex(i)
+        for w in (self.list, self.box):
+            w.blockSignals(False)
+        remember("settings.category", self.CATEGORIES[i][0])
+
+    def _arrange(self) -> None:
+        wide = self.width() >= 860
+        self._side.setVisible(wide)
+        self._line.setVisible(wide)
+        self._top.setVisible(not wide)
+
+    def resizeEvent(self, event: Any) -> None:
+        super().resizeEvent(event)
+        self._arrange()
+
+    # ---- values --------------------------------------------------------------------------------
+    def refresh(self) -> None:
+        self._load()
+        self._show_hardware()
+        self._measure_cache()
+        self._find_astap()
+        self.folder.setText(str(paths.home()))
+
+    def _load(self) -> None:
+        cfg = self.ctx.settings
+        self._loading = True
+        self.theme_cards[palettes.get(cfg.theme).key].setChecked(True)
+        self.color.setChecked(cfg.color_close_ups)
+        if not self.name.hasFocus():
+            self.name.setText(cfg.user_name)
+        self.workers.setValue(cfg.workers)
+        self.reserve.setValue(cfg.min_free_ram_gb)
+        self.low.setChecked(cfg.low_priority)
+        self.gap.setValue(cfg.session_gap_hours)
+        for key, v in (
+            ("lat", cfg.site_lat_deg),
+            ("lon", cfg.site_lon_deg),
+            ("elev", cfg.site_elev_m),
+            ("aperture", cfg.telescope_aperture_mm),
+            ("astap", cfg.astap_path or None),
+        ):
+            field = getattr(self, key)
+            if self.rows[key].problem.isHidden() and not field.hasFocus():  # keep what is still being corrected
+                field.setText("" if v is None else v if isinstance(v, str) else repr(v).removesuffix(".0"))
+        self.online.setChecked(cfg.online_enabled)
+        self.auto.setChecked(cfg.auto_identify)
+        self._show_online(cfg.online_enabled)
+        self.cache_days.setValue(cfg.catalogue_cache_days)
+        self.limit.setValue(cfg.cache_limit_gb)
+        self._loading = False
+
+    def _apply(self, **changes: Any) -> bool:
+        """Store changed values. False when they could not be written."""
+        cfg = self.ctx.settings
+        before = {k: getattr(cfg, k) for k in changes}
+        if self._loading or before == changes:
+            return True
+        for k, v in changes.items():
+            setattr(cfg, k, v)
+        try:
+            cfg.save()
+        except OSError as exc:
+            for k, v in before.items():
+                setattr(cfg, k, v)
+            self.banner.show_message(
+                "error", f"The settings could not be saved: {exc.strerror}. Check that the data folder is writable."
+            )
+            self._load()
+            return False
+        self.banner.hide()
+        self.saved.setText("Saved")
+        self._saved_timer.start()
+        self.ctx.settings_changed.emit()
+        return True
+
+    def _choose_theme(self, key: str) -> None:
+        if key != self.ctx.settings.theme and self._apply(theme=key):
+            self.ctx.theme_requested.emit(key)
+
+    def _apply_name(self) -> None:
+        name = greeting.clean_name(self.name.text())
+        self.name.setText(name)
+        if name != self.ctx.settings.user_name:
+            self._apply(user_name=name, name_asked=True)
+
+    def _set_online(self, on: bool) -> None:
+        self._apply(online_enabled=on)
+        self._show_online(self.ctx.settings.online_enabled)
+
+    def _show_online(self, on: bool) -> None:
+        for key in ("auto", "cache_days"):
+            self.rows[key].setEnabled(on)
+
+    def _apply_site(self) -> None:
+        """Latitude and longitude only mean something together, so they are stored together."""
+        fields = {"lat": ("Latitude", -90, 90), "lon": ("Longitude", -180, 180), "elev": ("Elevation", -500, 9000)}
+        bad = False
+        for key, (name, low, high) in fields.items():
+            _value, problem = parse_number(getattr(self, key).text(), name, low, high)
+            self.rows[key].show_problem(problem)
+            bad |= problem is not None
+        if bad:
+            return
+        site, problem = parse_site(self.lat.text(), self.lon.text(), self.elev.text())
+        if problem:
+            missing = "elev" if not self.lat.text().strip() and not self.lon.text().strip() else "lon" if self.lat.text().strip() else "lat"
+            self.rows[missing].show_problem(problem)
+            return
+        self._apply(site_lat_deg=site[0], site_lon_deg=site[1], site_elev_m=site[2])
+
+    def _apply_aperture(self) -> None:
+        value, problem = parse_number(self.aperture.text(), "Telescope aperture", 10, 5000)
+        self.rows["aperture"].show_problem(problem)
+        if problem is None:
+            self._apply(telescope_aperture_mm=value)
+
+    def _apply_astap(self) -> None:
+        text = self.astap.text().strip().strip('"')
+        problem = None
+        if text and not Path(text).is_file():
+            problem = "There is no file at that path."
+        elif text and Path(text).name.lower() not in ("astap.exe", "astap_cli.exe", "astap", "astap_cli"):
+            problem = "That is not ASTAP. The program is called astap.exe or astap_cli.exe."
+        self.rows["astap"].show_problem(problem)
+        if problem is None and self._apply(astap_path=text):
+            self._find_astap()
+
+    def _choose_astap(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Choose the ASTAP program", self.astap.text(), "ASTAP (astap*.exe);;All files (*)")
+        if path:
+            self.astap.setText(str(Path(path)))
+            self._apply_astap()
+
+    def _find_astap(self) -> None:
+        cfg = Settings(astap_path=self.ctx.settings.astap_path)
+
+        def find() -> Path | None:
+            from ..ingest.platesolve import find_astap
+
+            return find_astap(cfg)
+
+        def show(found: Path | None) -> None:
+            self.astap_state.setText(
+                f"Found: {found}" if found else "ASTAP is not installed. It is only needed for exposures without a sky position."
+            )
+
+        background.run(self, find, show)
+
+    def _restore_defaults(self) -> None:
+        if not confirm(
+            self,
+            "Restore all defaults?",
+            "The theme, limits, observing site, ASTAP path and catalogue choices go back to how they were when the application was "
+            "new. Datasets, results and the settings of the analysis modules are kept.",
+            "Restore defaults",
+            danger=True,
+        ):
+            return
+        fresh = Settings()
+        for r in self.rows.values():
+            r.show_problem(None)
+        old = theme.current.key
+        color = self.ctx.settings.color_close_ups
+        self._apply(**{k: getattr(fresh, k) for k in Settings.__dataclass_fields__ if k not in NOT_A_DEFAULT})
+        self._load()
+        if color != self.ctx.settings.color_close_ups:
+            self.ctx.color_changed.emit(self.ctx.settings.color_close_ups)
+        if old != self.ctx.settings.theme:
+            self.ctx.theme_requested.emit(self.ctx.settings.theme)
+
+    # ---- facts ---------------------------------------------------------------------------------
+    def _show_hardware(self) -> None:
+        hw = self.ctx.hardware
+        if hw is None:
+            self.hardware.set_rows([("Processor", "Detecting")])
+            return
+        self.hardware.set_rows([
+            ("Processor", hw.cpu),
+            ("Cores", f"{hw.physical_cores} physical, {hw.logical_cores} logical"),
+            ("Memory", f"{hw.ram_gb:g} GB installed, {hardware.available_ram_gb():.1f} GB free now"),
+            ("Graphics", f"{hw.gpu} (not used: nothing here has been measured to run faster on it)" if hw.gpu else "Not needed"),
+        ])  # fmt: skip
+        self.workers.setSpecialValueText(f"Automatic ({hardware.default_workers(hw)})")
+        self.workers.setMaximum(max(1, hw.logical_cores))
+
+    def _measure_cache(self) -> None:
+        self._show_cache_state()
+        background.run(
+            self,
+            lambda: folder_size(paths.cache_dir()),
+            lambda n: self.cache_text.setText(f"{fmt.file_size(n)} in use now"),
+            lambda exc: self.cache_text.setText(f"The size could not be read: {exc}"),
+        )
+
+    def _show_cache_state(self, _info: Any = None) -> None:
+        busy = self.ctx.jobs.busy
+        self.clear.setEnabled(not busy)
+        self.clear.setToolTip("Not available while a job is running" if busy else "")
+
+    def _clear_cache(self) -> None:
+        if not confirm(
+            self,
+            "Clear the stored measurements?",
+            "They are calculated again when needed, so the next analysis takes longer. Datasets, results, reports and your FITS "
+            "files are kept.",
+            "Clear",
+            danger=True,
+        ):
+            return
+        self.clear.setEnabled(False)
+        self.cache_text.setText("Clearing")
+
+        def done(kept: list[str]) -> None:
+            text = [f"{fmt.count(len(kept), 'item')} could not be deleted, probably because a file is in use."] if kept else []
+            self.cache_result.set_texts(text, "warn")
+            self._measure_cache()
+
+        def failed(exc: Exception) -> None:
+            self.cache_result.set_texts([f"The stored measurements could not be cleared: {exc}"], "error")
+            self._measure_cache()
+
+        background.run(self, lambda: clear_folder(paths.cache_dir()), done, failed)
+
+    def _open_folder(self) -> None:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.home())))

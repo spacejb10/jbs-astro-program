@@ -1,0 +1,103 @@
+# JB's Astro Program (JBAP)
+
+A free Windows application for amateur astronomers. It searches your own exposures for things that changed, names what is in your
+pictures, and helps you plan what to look at: planets, the Moon, the Sun and the radio sky.
+
+![The Home screen](docs/screenshots/home.png)
+
+## Download
+
+Get `JBAP.Setup.1.7.0.exe` from the [latest release](../../releases/latest) and double-click it. You need Windows 11, or Windows 10
+version 1809 or newer, 64-bit, and about 310 MB. Nothing else: no Python and no administrator password.
+
+Windows may show a blue "Windows protected your PC" window, because the program has no paid signature. If you downloaded it from this
+page, choose **More info**, then **Run anyway**. The release lists a SHA-256 checksum, so that you can check the file.
+
+## What it does
+
+| | |
+|---|---|
+| **Your images** | Import FITS exposures, look at them at full size, see which are good. Open a stacked picture and see which galaxies, nebulae, clusters and stars are in it, and how far away |
+| **Find what changed** | Variable stars, exoplanet transits, satellites, moving objects, flashes, cosmic rays and faults in the images, each with its evidence and its ordinary explanations. Reports as a web page, PDF or tables |
+| **Sky events** | When known variable stars and planet transits are predicted |
+| **Planetary** | Which planets are worth a look, Jupiter's moons, shadows and Red Spot, Saturn's rings, every planet as a globe |
+| **Lunar** | Tonight's Moon and its best craters, a large map with real shadows, eclipses, and nights without moonlight |
+| **Solar** | The latest pictures of the Sun, sunspots, flares, aurora chance, eclipses and space station transits |
+| **Radio** | Meteor showers, solar bursts, a hydrogen map, pulsars, and tools for your own recordings. You need no radio to begin |
+
+Press **Ctrl+K** anywhere and type what you want in plain words, such as "craters" or "aurora".
+
+> **Never look at the Sun, or point a telescope, binoculars or a camera at it, without a proper solar filter on the front.**
+
+| | |
+|---|---|
+| ![Lunar](docs/screenshots/lunar.png) | ![Planetary](docs/screenshots/planetary.png) |
+| ![Solar](docs/screenshots/solar.png) | ![Radio](docs/screenshots/radio.png) |
+| ![Search](docs/screenshots/search.png) | ![Meteor showers and what is up](docs/screenshots/radio-on.png) |
+
+## How far you can trust it
+
+The search for changes has been **tried on one night of real observations and is not validated**: a single target with one
+colour camera. Obvious false findings were traced to their causes and fixed, but no known variable star, transit or asteroid has been recovered
+with it yet, and how much it misses is unknown. Treat every candidate as a lead to check, never as a discovery.
+
+It was made for exposures from the ZWO ASIAIR. FITS files of other programs should open, but were hardly tried.
+It has only been run on the computer it was built on, with Windows 11.
+
+- Measured, calculated, modelled and catalogue values are labelled as such. Missing measurements stay missing.
+- The rating of a candidate describes the strength of the evidence. It is not a probability.
+- [docs/METHODS.md](docs/METHODS.md) explains every method and its limits.
+
+## First steps
+
+1. **Datasets, Import:** choose a folder of FITS exposures (`.fit`, `.fits`, `.fts`, also `.gz` and `.fz`). Single subs are best: a finished
+   stack has lost the changes over time that most searches need.
+2. **Analysis, Run combined analysis.**
+3. **Candidates:** look at the evidence of each, then mark it for follow-up or dismiss it.
+4. **Reports:** save the result.
+
+Or skip your own images and open Lunar, Planetary, Solar or Radio.
+
+| Search | Fewest exposures |
+|---|---|
+| Image faults, cosmic rays, satellites, anything unusual | 1 |
+| Flashes | 2 |
+| Moving objects | 4 |
+| Variable stars | 8 |
+| Exoplanet transits | 15 |
+
+These are the numbers needed to run at all. Useful transit or variable star results need hours of exposures.
+
+## Your files and your privacy
+
+- Your FITS files are only read. They are never changed, moved or renamed.
+- There is no account, no tracking and no advertising.
+- It connects to the internet only if you allow online lookups in Settings, or press a button that says it fetches something. Settings
+  lists what is sent and where. Your name and your observing site are never sent.
+- Everything it writes is in the folder `JBs Vibecoded BS Data` in your user folder, named after the application's first name. Back it up
+  to keep your work. Uninstalling leaves it alone.
+- Before you share an export: PDF and web reports round your observing site, but the CSV tables contain it exactly.
+
+## Run it from the source code
+
+Double-click `Start JBAP.bat`. The first time it installs a private Python and the libraries into this folder (about 750 MB).
+
+```
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt      (or: uv pip install -r requirements-dev.txt)
+.venv\Scripts\python.exe -m pytest
+.venv\Scripts\python.exe packaging\build.py --installer
+```
+
+- [docs/CONTRACTS.md](docs/CONTRACTS.md): how the code is divided, and its rules, including no invented astronomical data
+- [docs/DESIGN.md](docs/DESIGN.md): rules of the interface
+- [docs/PACKAGING.md](docs/PACKAGING.md): how the application and the installer are built and tested
+
+The code was written with the help of Claude, an AI by Anthropic.
+
+## Licence
+
+Copyright (C) 2026 JB's Astro Program. This program is free software under the [GNU General Public License, version 3](LICENSE).
+It comes without any warranty.
+
+The maps, pictures, catalogues and recordings of others keep their own licences and credits: [docs/CREDITS.md](docs/CREDITS.md).
+The installed application includes the licences of the libraries it uses.

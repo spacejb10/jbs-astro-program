@@ -1,0 +1,13 @@
+.runtime/
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.fit
+*.fits
+*.fts
+*.sqlite3*
+build/
+release/
+# Small public excerpts that the tests need
+!tests/data/*.fits

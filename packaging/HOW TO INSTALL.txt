@@ -1,0 +1,38 @@
+JB's Astro Program (JBAP): how to install
+=========================================
+
+You need Windows 10 (version 1809 or newer) or Windows 11, 64-bit. You do not need Python or anything else.
+There are two ways. Both run the same application and use the same data.
+
+
+1. With the installer (recommended)
+-----------------------------------
+Double-click "JBAP Setup 1.7.0.exe". You can choose the folder, a desktop shortcut and a Start Menu
+shortcut. It installs for you alone, so Windows does not ask for an administrator password.
+
+To remove it: Windows Settings, Apps, Installed apps, "JB's Astro Program", Uninstall. Your investigations are kept.
+
+
+2. Without installing
+---------------------
+Copy the whole folder "JBAP" to any place you like and double-click "JBAP.exe" in it.
+The .exe needs the "_internal" folder beside it. Do not move the .exe out on its own: make a shortcut instead.
+
+
+If Windows shows a blue "Windows protected your PC" window
+----------------------------------------------------------
+The program is not signed with a paid certificate, so Windows does not know who made it. If you downloaded it
+from the project's own GitHub page, choose "More info", then "Run anyway".
+
+
+Where your data is
+------------------
+Everything the application stores is in the folder "JBs Vibecoded BS Data" in your user folder: the database, the
+settings, results, exports and logs. Installing, updating and uninstalling never touch it.
+The folder keeps the application's first name, so that nothing had to be moved. If you used the earlier
+version that started with a .bat file, this version opens the same investigations by itself.
+
+To move to another computer, close the application and copy that folder to the same place there. The FITS files are
+not in it. After copying them, import their folder once and the application recognises them.
+
+Back up that folder now and then. Your FITS files are only ever read, never changed.

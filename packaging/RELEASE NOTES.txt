@@ -1,0 +1,110 @@
+JB's Astro Program 1.7.0
+========================
+28 December 2026.
+- Search: press Ctrl+K, or Search at the top left, and type what you want in plain words. Empty, it lists everything.
+- Home tiles list what is inside and open it directly. The menu is grouped by purpose. A line on each page says what it is for.
+- Deep Sky: open a stacked picture and see which galaxies, nebulae, clusters and stars are in it, and how far away.
+- Planetary: which planets are worth a look, Jupiter's moons and Red Spot, Saturn's rings, every planet as a globe.
+- Solar: the latest pictures of the Sun, sunspots, flares, aurora chance, eclipses and ISS transits. Never look at the Sun, or point
+  a telescope at it, without a proper solar filter on the front.
+- Lunar: tonight's Moon and its best craters, a large map with real shadows, eclipses, and a month of dark hours.
+- Radio: meteor showers, solar bursts, a hydrogen map, pulsars, and tools for your own recordings. No radio is needed to begin.
+- Free software under the GNU General Public License, version 3. The licences of all parts are in the application's folder.
+- What needs the internet asks for it only when online lookups are on in Settings. Your place is never sent.
+
+
+JB's Astro Program 1.6.0
+========================
+27 December 2026.
+- New Home screen, which opens when the application starts: a greeting, a line with facts from your own data, and a tile
+  for each section. Variables & Transits holds everything there was before. Tiles marked (placeholder) are not built yet.
+- It asks once what it should call you. The name stays on this computer; change it in Settings, Appearance.
+- A Home button at the top of the navigation, also Alt+Home.
+
+
+JB's Astro Program 1.5.0
+========================
+27 December 2026.
+- Sky events: a new column, Lasts, says how long each event usually takes. Click a row for its beginning and end as well.
+  Transits: as published. Eclipses: from the General Catalogue of Variable Stars, or half an orbit for stars whose light
+  never stops changing. Pulsating stars: one full cycle, and for many how long they brighten and fade.
+  Where no catalogue says it, it reads Not stated. Press Update now on that page once to fetch the durations of the stars.
+- An eclipse that has already begun is shown as under way.
+
+
+JB's Astro Program 1.4.0
+========================
+27 December 2026.
+- New name: JB's Astro Program, JBAP for short. It was called JB's Vibecoded BS. Everything else works as before.
+  Your investigations are still there: the data folder keeps its old name, so nothing had to be moved.
+- The installer replaces an installed older version and its shortcuts.
+
+
+JB's Vibecoded BS 1.3.0
+=======================
+27 December 2026.
+- Sky events: many more graphs with real measurements. The TESS space telescope is now used too, so stars that Gaia left out,
+  such as Algol, have one, and planets show their real measured dip with the calculated one drawn over it.
+  You are asked once more, because positions now also go to MAST, the archive of TESS.
+- When the measurements do not follow the published period, the page says so instead of showing noise.
+
+
+JB's Vibecoded BS 1.2.0
+=======================
+27 December 2026.
+- Sky events: click a star or planet to see a graph of its usual dip or change in brightness.
+  Variable stars: real measurements by the Gaia space telescope, laid over each other with the star's period. The first time
+  you have to agree, because the star's position is sent to the VizieR catalogue service. Some stars have none.
+  Planets: the dip expected from the published depth and duration. It is calculated, not measured, and says so.
+- Sky events: a name typed in full now comes first in the list.
+
+
+JB's Vibecoded BS 1.1.0
+=======================
+27 December 2026.
+- New page, Sky events: when known variable stars and transiting planets are predicted to change brightness, with date and
+  time. Filter by kind, northern or southern half of the sky, constellation, brightness and size of the change, or show only
+  what is up in the dark at your site. Click a row for the next events and where the numbers come from.
+  It needs two public lists (about 20 MB). They are fetched only when you press the button, and searched on your computer.
+- Light curves: the new Graphs button shows sky background, star brightness before correction, transparency, airmass, star
+  size and position with the light curve. Choose as many as you like, below each other, side by side, or over each other.
+- In a small window the view buttons of the Light curves page become a menu, so that nothing is cut off.
+
+
+JB's Vibecoded BS 1.0.1
+=======================
+27 December 2026.
+- Light curves: neighbouring exposures are joined by a line from the start, and the line is easier to see. Gaps stay open.
+  To switch it off: Display, "Join neighbouring exposures". In a folded graph the menu says why there is no line.
+
+
+JB's Vibecoded BS 1.0.0
+=======================
+December 2026. The first release as a Windows application.
+
+New
+---
+- A real Windows application with its own icon, and an installer. Python and the .bat file are no longer needed.
+- All nine pages redesigned. The picture and the graphs get most of the window; details open beside them on request.
+- Five themes: Midnight, Dark, Light, OLED and High contrast. Settings, Appearance. They apply at once, graphs included.
+- The Dashboard says what was found, whether the night was usable, and what to do next.
+- Analysis: one page for all eight modules, with what each one looks for, needs and found. Settings are folded away.
+- Candidates: quick filters, review with one click, the next one follows by itself, up to four compared side by side.
+- Light curves: the graph first, with folding, error bars, comparison stars and predicted transits.
+- Timeline: every exposure with its true start and length, and the findings below it.
+- Reports: a choice of three formats, a list of what will be in it, shorter and easier to read.
+- The window remembers its size, its place and the last page.
+- If the database is missing from a folder that was used before, the application asks. It never quietly starts an empty one.
+
+Unchanged
+---------
+- How the data are analysed. The same exposures and settings give the same results as before.
+- Your investigations, settings and exports. They are used as they are.
+
+Know before you trust a result
+------------------------------
+- The analysis has been tried on one real night. It has not been validated: no known variable
+  star, transit or asteroid has been recovered with it yet. Treat every candidate as something to check.
+- Catalogue lookups need the internet. They only happen if you switch them on in Settings, which lists what is sent.
+- Finding missing sky positions needs the free program ASTAP, which is not included.
+- The application is not signed, so Windows may warn before the first start. See HOW TO INSTALL.txt.

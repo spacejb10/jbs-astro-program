@@ -1,0 +1,46 @@
+#
+#   VizieR Astronomical Server vizier.cfa.harvard.edu
+#    Date: 2026-12-27T03:46:48 [V7.6.1]
+#   In case of problem, please report to:	cds-question@unistra.fr
+#
+#
+#Coosys	J2000:	eq_FK5 J2000
+#INFO	service_protocol=ASU	  IVOID of the protocol through which the data was retrieved
+#INFO	request_date=2026-12-27T03:46:49	  Query execution date
+#INFO	request=https://vizier.cfa.harvard.edu/viz-bin/asu-tsv?-source=B%2Fgcvs%2Fgcvs_cat&-out=GCVS%2C_RAJ2000%2C_DEJ2000%2CVarType%2CPeriod%2CM-m%2FD%2Cu_M-m%2FD%2Cn_M-m%2FD&-out.max=200000&Period=%3E0	  Full request URL
+#INFO	contact=cds-question@unistra.fr	  Email or URL to contact publisher
+#INFO	server_software=VizieR/7.6.1	  Software version
+#INFO	publisher=CDS	  Data centre that produced the VOTable
+#RESOURCE=yCat_102025
+#Name: B/gcvs
+#Title: General Catalogue of Variable Stars (Samus+, 2007-2017)
+#INFO	ivoid=ivo://cds.vizier/b/gcvs	    IVOID of underlying data collection
+#INFO	data_ivoid=ivo://cds.vizier/b/gcvs	    IVOID of underlying data collection
+#INFO	creator=Samus N.N.	    First author or institution
+#INFO	cites=bibcode:2017ARep...61...80S	    Article or Data origin sources
+#INFO	journal=ARep	    Journal name
+#INFO	original_date=2017	    Year of the article publication
+#INFO	reference_url=https://cdsarc.cds.unistra.fr/viz-bin/cat/B/gcvs	    Dataset landing page
+#INFO	publication_date=2025-04-23	    Date of first publication in the data centre
+#INFO	rights_uri=https://cds.unistra.fr/vizier-org/licences_vizier.html	    Licence URI
+#Table	B_gcvs_gcvs_cat:
+#Name: B/gcvs/gcvs_cat
+#Title: GCVS catalog (GCVS 5.1, version Oct, 2020)
+#Column	GCVS	(A10)	Variable star designation (2)	[ucd=meta.id;meta.main]
+#Column	_RAJ2000	(F11.7)	Right ascension (FK5, Equinox=J2000.0) (computed by VizieR, not part of the original data. The format may include more digits than the original data because of internal accuracy requirements in VizieR and across other CDS services)	[ucd=pos.eq.ra]
+#Column	_DEJ2000	(F11.7)	Declination (FK5, Equinox=J2000.0) (computed by VizieR, not part of the original data. The format may include more digits than the original data because of internal accuracy requirements in VizieR and across other CDS services)	[ucd=pos.eq.dec]
+#Column	VarType	(a10)	Type of variability (see file "vartype.txt")	[ucd=meta.code;src.var]
+#Column	Period	(F16.10)	? Period of the variable star	[ucd=time.period]
+#Column	M-m/D	(A3)	Rising time (M-m) or duration of eclipse (D) (G6)	[ucd=time.interval]
+#Column	u_M-m/D	(A1)	Uncertainty flag (:) on M-m/D	[ucd=meta.code.error]
+#Column	n_M-m/D	(A1)	[*: ] Note for eclipsing variable (G6)	[ucd=meta.note]
+
+GCVS	_RAJ2000	_DEJ2000	VarType	Period	M-m/D	u_M-m/D	n_M-m/D
+ 	deg	deg	 	d	%	 	
+----------	-----------	-----------	----------	----------------	---	-	-
+del Cep   	337.2927917	+58.4151944	DCEP      	    5.3662080000	25 	 	
+omi Cet   	034.8366250	 -2.9776389	M         	  331.9600000000	38 	 	
+RR Lyr    	291.3662917	+42.7843611	RRAB      	    0.5668677600	19 	 	
+bet Lyr   	282.5199583	+33.3626667	EB        	   12.9138340000	   	 	
+bet Per   	047.0422083	+40.9556667	EA/SD     	    2.8673043000	14 	 	*
+SX Phe    	356.6370417	-41.5818889	SXPHE(B)  	    0.0549644380	34 	 	

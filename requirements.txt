@@ -1,0 +1,15 @@
+numpy>=2.1
+scipy>=1.14
+astropy>=7.0
+photutils>=2.0
+sep>=1.4.1
+astroquery>=0.4.8
+PySide6-Essentials>=6.8
+pyqtgraph>=0.13.7
+matplotlib>=3.9
+plotly>=6.0
+reportlab>=4.2
+jinja2>=3.1
+psutil>=6.0
+tifffile>=2025.1
+sgp4>=2.24

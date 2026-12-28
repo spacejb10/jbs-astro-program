@@ -1,0 +1,26 @@
+[project]
+name = "jbvbs"
+version = "1.7.0"
+description = "JB's Astro Program - an astronomical data investigation suite"
+license = "GPL-3.0-only"
+requires-python = ">=3.12,<3.14"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+src = ["src"]
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "NPY", "PLE"]
+ignore = ["E501", "B008"]
+
+[tool.pyright]
+include = ["src"]
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.13"
+typeCheckingMode = "standard"
+reportMissingTypeStubs = false

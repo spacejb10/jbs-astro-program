@@ -1,0 +1,31 @@
+#Name: B/vsx
+#Title: AAVSO International Variable Star Index VSX (Watson+, 2006-)
+#Table	B_vsx_vsx:
+#Name: B/vsx/vsx
+#Title: Variable Star indeX, Version 2026-10-18 (\originalcolumnnames)
+#Column	OID	(I8)	Internal identifier, can be used to link out to the VSX database (1)	[ucd=meta.id]
+#Column	Name	(A30)	Variable star identifier	[ucd=meta.id;meta.main]
+#Column	V	(I1)	Variability flag (2) (VarFlag)	[ucd=src.var]
+#Column	Type	(A30)	? Variability type, ariability type, as in GCVS catalog Variability type (see details of VSX type list)	[ucd=src.class]
+#Column	max	(F7.3)	[-6.0/25.2]? Magnitude at maximum, or amplitude (MagMax)	[ucd=src.var.amplitude]
+#Column	n_max	(A10)	? Passband on max magnitude (4) (MaxPassband)	[ucd=meta.note;src.var.amplitude]
+#Column	f_min	(A1)	? Flag to indicate an amplitude (MinIsAmplitude)	[ucd=meta.code;src.var.amplitude]
+#Column	min	(F7.3)	[-0.02/28.0]? Magnitude at minimum, or amplitude (MagMin)	[ucd=src.var.amplitude]
+#Column	n_min	(A8)	? Passband on min magnitude (MinPassband)	[ucd=meta.note;src.var.amplitude]
+#Column	Epoch	(F14.5)	? Epoch of maximum or minimum (HJD)	[ucd=time.epoch]
+#Column	u_Epoch	(A1)	? Uncertainty flag on epoch (EpochUncertaintyFlag)	[ucd=meta.code.error;time.epoch]
+#Column	l_Period	(A1)	? Limit flag on period (3) (LimitFlagOnPeriod)	[ucd=time.period]
+#Column	Period	(F19.12)	[0.0/27400.0]? Period of the variable in days	[ucd=time.period]
+#Column	u_Period	(A1)	? Uncertainty flag on Period (3) (PeriodUncertaintyFlag)	[ucd=meta.code.error]
+#Column	RAJ2000	(F9.5)	Right ascension (J2000)	[ucd=pos.eq.ra;meta.main]
+#Column	DEJ2000	(F9.5)	Declination (J2000)	[ucd=pos.eq.dec;meta.main]
+OID	Name	V	Type	max	n_max	f_min	min	n_min	Epoch	u_Epoch	l_Period	Period	u_Period	RAJ2000	DEJ2000
+ 	 	 	 	mag	 	 	mag	 	d	 	 	d	 	deg	deg
+--------	------------------------------	-	------------------------------	-------	----------	-	-------	--------	--------------	-	-	-------------------	-	---------	---------
+    9066	del Cep                       	0	DCEP                          	  3.490	V         	 	  4.360	V       	 2436075.41500	 	 	     5.366290000000	 	337.29279	 58.41519
+   26236	SX Phe                        	0	SXPHE(B)                      	  6.760	V         	 	  7.530	V       	 2438636.61700	 	 	     0.054964438000	 	356.63705	-41.58189
+    9237	omi Cet                       	0	M                             	  2.000	V         	 	 10.100	V       	 2458457.00000	 	 	   331.300000000000	 	 34.83662	 -2.97764
+   26202	bet Per                       	0	EA/SD                         	  2.090	V         	 	  3.300	V       	 2457675.72000	 	 	     2.867343000000	 	 47.04221	 40.95567
+   18631	bet Lyr                       	0	DPV:/EB                       	  3.300	V         	 	  4.350	V       	 2459097.95000	 	 	    12.944000000000	 	282.51996	 33.36267
+   18050	RR Lyr                        	0	RRAB/BL                       	  7.170	V         	 	  8.140	V       	 2459422.52200	 	 	     0.566775000000	 	291.36630	 42.78436
+   38322	DY Vul                        	0	SRB                           	  6.940	V         	 	  7.660	V       	 2452830.00000	 	 	   102.700000000000	 	315.87408	 23.99625

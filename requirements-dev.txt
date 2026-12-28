@@ -1,0 +1,5 @@
+-r requirements.txt
+pytest>=8
+ruff>=0.8
+pyright>=1.1.390
+pyinstaller==6.22.3

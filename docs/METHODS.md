@@ -1,0 +1,222 @@
+# Methods and limits
+
+What each module does, and what it cannot tell you. The module texts and settings below are the ones shown in the application.
+
+**Status: December 2026.** Checked by reading, derivation and arithmetic tests, and tried on **one night of real exposures**.
+That is a first trial, not a validation: the share of real events that is missed is still unknown.
+
+## What the first trial changed
+
+Causes of false findings that were fixed:
+
+- **Nebula.** Knots and filaments are in no star list, so they looked like moving or missing sources. Detections are now also compared
+  with the light of the combined image, and every line is compared with neighbouring frames. A real object crossing a bright nebula
+  is therefore harder to find than one on empty sky.
+- **Focus.** Stars beside a nebula, a neighbour or the border seemed to change with the star width. If that explains at least half of the
+  variation, the star is named in the notes instead of being reported.
+- **Few stars.** The sharpness limit for cosmic rays and hot pixels needed 20 bright stars per colour position. It now pools all positions.
+  Exposures with fewer than 20 suitable stars cannot be used for it.
+- **Flicker.** Pixels that dip in a few frames were called cold. They jump both ways and are now called unstable.
+
+## Common ground
+
+- **Pixels.** Mono cameras: raw pixels. Colour cameras: the mean of the two real green pixels of each 2 x 2 cell, so half the
+  resolution. Colours are never interpolated. Cosmic rays and sensor defects are searched on the raw pixels.
+- **Alignment.** Frames are matched by triangles of stars, including across a meridian flip. Brightness is always measured on the
+  original, unaligned pixels. Aligned copies are used only for combined images and night-to-night differences.
+- **Noise.** Photon noise, sky noise and, when the telescope aperture is known, scintillation. The camera gain comes from the header,
+  or is estimated from the images and labelled as such.
+- **Time.** Middle of the exposure, UTC. BJD (TDB) is added when the sky position is known. DATE-OBS is taken as the UTC start.
+- **Thresholds** allow for the number of stars, pixels, lines or start times that were tried.
+- **Hot pixels.** With five or more raw frames, light-curve points are flagged when hot pixels add more than the measurement error.
+- **Rating.** High, medium and low describe how strong the evidence is. They are not probabilities.
+- **Origin labels.** Observed (from the file), calculated, modelled (fitted), catalogue (from a public service), interpretation.
+
+## Image forensics (version 1.2)
+
+Each frame is measured for sky level and gradient, star size and shape, saturation, dimming, position and rotation, and is compared with the others of its group. The raw pixels of all frames from one camera are compared at fixed sensor positions: a pixel that is brighter or darker than its surroundings in frame after frame is a sensor defect, not a star. Slow changes over the session are tested with a rank test that ignores single bad frames. One finding is reported per condition, with all frames it concerns.
+
+Needs at least 1 exposure.
+
+| Setting | Default |
+|---|---|
+| Map sensor defects | on |
+| Strictness of frame comparison | 1.0 |
+
+## Cosmic rays (version 1.4)
+
+Starlight is always blurred over several pixels, whereas a particle passing through the sensor leaves an unblurred spot or thin track. Every raw pixel is compared with its neighbours, each against the sky level of its own colour, and is kept when it is sharper than the sharpest stars of the same frame allow. Connected pixels are joined into events. An event that repeats at the same sensor pixel in other frames is a hot or unstable pixel; one that has a star at the same place in the sky is not a hit; one on a long streak belongs to a trail. What remains was seen once, as a cosmic-ray hit would be. Natural radioactivity in the camera leaves identical marks.
+
+Hits are listed from the most pixels to the fewest, whatever their evidence rating. The largest ones are chosen when there are more than the list holds.
+
+Needs at least 1 exposure.
+
+| Setting | Default |
+|---|---|
+| Minimum strength (sigma) | 6.0 |
+| Noise events accepted per run | 1.0 |
+| Most events listed as candidates | 50 |
+
+## Satellite trails (version 1.1)
+
+Known stars are hidden and the light along every possible straight line is added up, so trails too faint to see in single pixels are found as well. The threshold takes the very large number of lines tried into account. Each trail is then followed to both ends on the original pixels and its width, brightness, fading and flashing are measured. The same place is checked in the neighbouring frames, which separates a passing object from sensor defects, diffraction spikes and galaxies. Width, shape and parallel lines help to tell satellites, aircraft, meteors and cosmic-ray tracks apart.
+
+Needs at least 1 exposure.
+
+| Setting | Default |
+|---|---|
+| Detection threshold (sigma) | 7.0 |
+| Accepted false lines per run | 0.01 |
+| Shortest trail (raw pixels) | 200.0 |
+| Most trails per frame | 8 |
+| Fine search (slower) | off |
+
+## Variable stars (version 1.2)
+
+Every star is measured in every exposure with a circular aperture on the original pixels. Its brightness is divided by a weighted average of steady comparison stars, never including itself. A star is reported when it scatters clearly more than other stars of similar brightness and the changes follow a pattern in time, or are very large. Each report is then checked against ordinary causes: airmass, focus, sky brightness, clouds, position on the sensor, neighbours, saturation and the choice of comparison stars.
+
+Needs at least 8 exposures.
+
+| Setting | Default |
+|---|---|
+| Faintest star to test (signal-to-noise) | 20.0 |
+| Most stars to test | 1000 |
+| False-alarm level | 0.01 |
+| Fewest measurements per star | 8 |
+| Search for periods | on |
+
+## Exoplanet transits (version 1.2)
+
+Uses the same comparison-star photometry as the variable-star module. Boxes of many lengths are slid along every light curve while the star's normal brightness around the box is fitted at the same time. The depth is judged against the real, time-correlated noise, and the limit allows for the number of places tried. The same search for brightenings shows how often noise alone makes such shapes. Data covering several possible orbits are also searched for repeating dips. Each dip is checked against clouds, comparison stars, position, focus, airmass, sky, gaps, neighbours and saturation, and its shape is measured with a trapezoid. A dip is not a planet: eclipsing binaries and artefacts look alike and are always listed as alternatives.
+
+Needs at least 15 exposures.
+
+| Setting | Default |
+|---|---|
+| Faintest star to test (signal-to-noise) | 30.0 |
+| Most stars to test | 600 |
+| Least useful detection limit (percent) | 3.0 |
+| Longest dip (hours) | 8.0 |
+| False-alarm level | 0.01 |
+| Search for repeating dips | on |
+| Shortest period (days) | 0.4 |
+
+## Moving objects (version 1.1)
+
+Every star that belongs to the fixed sky is removed from the list of detections in each exposure, together with sensor defects and the surroundings of saturated stars. The module then looks for detections in different exposures that lie on one straight path at one constant speed, using the exposure times. How many are needed depends on how many unexplained detections there are, so that chance alignments are unlikely. Each track is checked for sensor drift, missing detections, brightness and shape.
+
+Needs at least 4 exposures.
+
+| Setting | Default |
+|---|---|
+| Faintest detection (signal-to-noise) | 7.0 |
+| Fewest detections per track | 4 |
+| Slowest motion (arcsec/min) | 0.1 |
+| Fastest motion (arcsec/min) | 60.0 |
+| Fastest motion without image scale (raw px/h) | 1000.0 |
+| Accepted false tracks per session | 0.01 |
+| Most tracks to list per session | 50 |
+
+## Transient events (version 1.1)
+
+Within a night, every source is followed from exposure to exposure. One that is seen in a single block of frames and missing in the others, although it should have been visible, is measured again on the pixels of every frame. Between nights, the exposures of each night are averaged, aligned, brought to the same star width and brightness scale and subtracted. Star-like remains that are not explained by a star at the same place are reported. Sources of the opposite sign show how many of them could be false.
+
+Needs at least 2 exposures.
+
+| Setting | Default |
+|---|---|
+| Faintest detection in one exposure (signal-to-noise) | 7.0 |
+| Threshold for differences (sigma) | 6.0 |
+| Accepted false findings per comparison | 0.01 |
+| Compare nights | on |
+| Most findings to list per field | 30 |
+
+## Discovery mode (version 1.2)
+
+Discovery mode compares every frame with the others taken of the same field. It looks for stars that vary more than similar stars, detections that repeat at one place in the sky but are missing from the combined image, detections fixed to the sensor while the field moves, unusually long structures, and frames whose sky, focus, star count or transparency differs from the rest. Each finding is a prompt for a specialist module, not a result in itself.
+
+Needs at least 1 exposure.
+
+| Setting | Default |
+|---|---|
+| Minimum detection strength | 8.0 |
+| Star scatter threshold | 5.0 |
+| Frame outlier threshold | 5.0 |
+| Minimum elongation | 4.0 |
+| Most findings of each kind | 25 |
+
+## How a run can end
+
+Completed, not enough data, failed (a fault in the analysis), cancelled (stopped by the user) or interrupted (the process, the
+application or the computer stopped). Only a completed run says anything about what is there. Reports on a whole dataset use the
+latest completed run of each module, or its last attempt when none was completed.
+
+## Rate of particle hits
+
+Events of one frame closer than 50 raw pixels (less when events are dense) are counted as pieces of one particle, because far more
+pairs lie that close than chance would give. The rate is compared with published totals, not with muons alone. Source: D. Groom,
+"Cosmic Rays and Other Nonsense in Astronomical CCD Imagers": muons 0.6 to 0.9 and other events 0.4 to 2.2 per cm² per minute near sea level,
+about half the muons for an upright sensor. Those CCDs had much thicker sensitive layers than a CMOS camera, so this is a rough comparison.
+
+## Colour close-ups
+
+Each pixel of a color camera measures one color. Close-ups therefore show the stored pixels in gray by default. The color option keeps the
+stored value in its own color and fills in the other two with the mean of the nearest pixels that measured them. It is for looking at only: no
+module uses it. A particle has no color of its own; it takes the color of the filter over the pixels it hit.
+
+## What a star is: catalogue identity
+
+Two questions are kept apart: which star is it, and is the change in your data real? A catalogue answer never changes the evidence label.
+
+- **When:** after a run of the variable-star or transit module, if online lookups and automatic lookups are on, or on request. Answers are
+  kept, so they stay readable offline.
+- **Position:** the median over up to 25 plate solutions, with an error from their agreement. Catalogue positions are moved to the date of the
+  exposure with their proper motion where it is known.
+- **Asked:** Gaia DR3, AAVSO VSX, SIMBAD, and for dips the planet and candidate lists of the NASA Exoplanet Archive. The NASA lists are
+  downloaded whole and searched on this computer.
+- **Ambiguity:** the nearest entry is not simply taken. If several objects could be the star, all are listed and the match is called possible.
+- **A service that does not answer** is named. It is never read as "not listed".
+- **Classes:** known variable star, potential variable star, known exoplanet transit consistent, known exoplanet host with an unconfirmed event,
+  potential exoplanet transit, possible catalogue match, unidentified. None of them means confirmed.
+
+**Predicted transits.** For a known host the published period and mid-time are carried forward to the date of the exposures, and so is their
+error, which grows with every orbit. The dip counts as consistent only if the time agrees within the errors, the errors are small enough for that
+to mean something, and depth or duration agrees too. If the prediction has become too uncertain, the answer is that the times cannot be compared.
+The light curve shows the predicted start, centre and end with their uncertainty behind the measured points.
+
+## Ordinary causes and corrections
+
+Every variable star and dip gets a list of 14 ordinary causes, such as thin cloud, focus, tracking, hot pixels, neighbours and eclipsing
+binaries. Each is "could explain it", "unlikely" (a test was made and passed) or "cannot tell". The rating and the list come from the same tests.
+
+Brightness is divided by comparison stars in the same exposure. No trend, airmass, colour or position term is removed, because that could erase a
+real change. The uncorrected counts, the comparison stars with their weights and a description of the steps are stored with each light curve.
+
+## Sky positions without the ASIAIR's solution
+
+The application reads the plate solution in the header. If there is none, "Find sky positions" on the Datasets page can use ASTAP, a separate free
+program that must be installed first. The files are only read. The result is stored in the database, marked as calculated, with an estimated error
+of 5 raw pixels. In a first small trial it stayed within that error of the ASIAIR's own solution.
+
+## Known limits
+
+- **Variable stars:** a slow real change that follows airmass or sensor position closely is rated low, because it cannot be told apart.
+- **Transits:** only the strongest dip of each star is reported. The repeating search covers the 30 best stars. A dip seen once is never
+  rated above medium. The shape is a trapezoid without limb darkening, so the planet-to-star size is approximate.
+- **Satellites:** curved, very short or strongly defocused trails can be missed, and so can trails almost exactly along sensor rows or
+  columns. Satellites are not identified by name.
+- **Moving objects:** only straight paths at constant speed. MPC lines are drafts to check, not submissions.
+- **Transients:** events shorter than three frames are not reported. One night alone cannot reveal a supernova. Different filters or
+  cameras are never compared with each other.
+- **Few frames:** below about four frames, hot pixels cannot be recognised by their sensor position.
+- **Hot pixels under a star** stay unseen when the telescope never moves between frames.
+- **Sky coordinates** need a plate solution in at least one aligned exposure. Without one there are no catalogue matches.
+- **Candidate numbers:** a finding is recognised again by its raw position in the exposures both runs share, or by its sky position. With
+  neither in common it may be listed under a new number.
+- **Memory:** combining 26-megapixel mono frames needs about 1 GB of free memory, colour frames about 0.3 GB.
+- **Graphics card:** not used. There is no measured benefit yet.
+- **Catalogues:** Gaia, VSX, SkyBoT and the lists of the NASA Exoplanet Archive were tried against the live services. SIMBAD answered
+  single questions during development but was out of order when the finished lookup was tried. No match is never proof that an object is new.
+- **Transit comparison and overlay:** checked with arithmetic only. No real transit has been compared yet.
+- **Plate solving:** compared with the ASIAIR for a few exposures of one telescope only. A search without any known position is untested.
+- **Light curves of stars that are not candidates:** “Open in viewer” centres on the star only in the reference exposure.
