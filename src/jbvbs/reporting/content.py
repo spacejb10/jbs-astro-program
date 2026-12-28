@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
+from ..core import privacy
 from ..core.errors import JbvbsError
 from ..core.models import (
     Candidate,
@@ -116,6 +117,7 @@ class Data:
     modules: dict[str, Module]
     names: dict[int, str]
     paths: dict[int, str]
+    exact: bool = False  # the user asked for the exact site and full paths, which only the CSV tables can hold
 
     @property
     def kept(self) -> list[Candidate]:
@@ -215,6 +217,9 @@ def gather(store: Store, job: ReportJob, progress: Progress) -> Data:
     if dataset is None:
         raise JbvbsError("That dataset no longer exists.")
     progress(0.02, "Reading stored results")
+    exact = job.exact and job.fmt == "csv"
+    if not exact:
+        dataset.name = privacy.clean(dataset.name)
     exposures = store.exposures(job.dataset_id)
     for e in exposures:
         e.header = {}  # not reported, and thousands of headers take real memory
@@ -223,6 +228,8 @@ def gather(store: Store, job: ReportJob, progress: Progress) -> Data:
     progress(0.1, "Reading light curves")
     run_ids = {r.id for r in runs} | {c.run_id for c in candidates}
     curves = [lc for lc in store.lightcurves(job.dataset_id) if lc.run_id in run_ids]
+    if not exact:
+        curves = privacy.curves(curves)
     by_key = {(lc.run_id, lc.key): lc for lc in curves}
     curve_of = {
         c.id: by_key[c.run_id, c.lightcurve_key]
@@ -241,7 +248,7 @@ def gather(store: Store, job: ReportJob, progress: Progress) -> Data:
     modules = describe_modules([*ENGINES, *(r.engine for r in runs), *(c.engine or COMBINED for c in candidates)])
     return Data(
         dataset, chosen.scope, now(), exposures, store.sessions(job.dataset_id), runs, chosen.n_runs - len(runs), candidates, curves,
-        curve_of, history, modules, tb.names_of(exposures), tb.paths_of(exposures),
+        curve_of, history, modules, tb.names_of(exposures), tb.paths_of(exposures), exact,
     )  # fmt: skip
 
 
@@ -307,17 +314,18 @@ def build(d: Data, lim: Limits) -> list[Block]:
 
 
 def _without_folders(b: Block) -> Block:
-    """A report may be passed on, so it names files but not the folders they are in, which contain the user's name.
-    The CSV report keeps full paths and says so."""
+    """A report may be passed on, so it names files but not the folders they are in, which contain the user's name."""
+    if isinstance(b, Heading):
+        return Heading(b.level, privacy.clean(b.text))
     if isinstance(b, Para):
-        return Para(tx.short_paths(b.text), b.tone)
+        return Para(privacy.clean(b.text), b.tone)
     if isinstance(b, Items):
-        return Items([tx.short_paths(t) for t in b.texts], b.tone)
+        return Items([privacy.clean(t) for t in b.texts], b.tone)
     if isinstance(b, Facts):
-        return Facts([(k, tx.short_paths(v)) for k, v in b.rows])
+        return Facts([(k, privacy.clean(v)) for k, v in b.rows])
     if isinstance(b, Table):
-        return Table(b.columns, [[tx.short_paths(v) for v in r] for r in b.rows], b.total, b.csv, b.right)
-    return b
+        return Table(b.columns, [[privacy.clean(v) for v in r] for r in b.rows], b.total, b.csv, b.right)
+    return replace(b, curve=privacy.texts(b.curve), candidate=None if b.candidate is None else privacy.texts(b.candidate))
 
 
 # What a reader wants to see first. Many hits of one everyday kind must not bury the only finding of a rare one.
@@ -390,7 +398,7 @@ def _observations(d: Data, lim: Limits) -> list[Block]:
             ("Gain setting", _tally(tx.number(e.gain) if e.gain is not None else None for e in ex)),
             ("Offset setting", _tally(tx.number(e.offset) if e.offset is not None else None for e in ex)),
             ("Sensor temperature", _span((e.ccd_temp for e in ex), "°C")),
-            ("Observing site", f"latitude {site[0]:.1f}°, longitude {site[1]:.1f}° (east positive, rounded for privacy)" if site else tx.NOT_RECORDED),
+            ("Observing site", f"latitude {privacy.coarse(site[0]):.1f}°, longitude {privacy.coarse(site[1]):.1f}° (east positive, rounded for privacy)" if site else tx.NOT_RECORDED),
             ("Capture software", _tally(e.creator for e in ex)),
         ]),
         Heading(2, "Sequence"),

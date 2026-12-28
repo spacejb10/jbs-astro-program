@@ -20,7 +20,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication
 
 from .. import APP_NAME, __version__
-from ..core import paths, settings
+from ..core import paths, privacy, settings
 from ..core.errors import JbvbsError
 from ..core.models import RunStatus
 from ..core.store import Store
@@ -35,7 +35,7 @@ def start_logging() -> None:
     handler = logging.handlers.RotatingFileHandler(
         paths.logs_dir() / "interface.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8"
     )
-    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+    handler.setFormatter(privacy.LogFormatter(privacy.LOG_FORMAT))
     root = logging.getLogger()
     root.addHandler(handler)
     root.setLevel(logging.INFO)
@@ -56,7 +56,7 @@ class ErrorReporter:
         if issubclass(kind, KeyboardInterrupt):
             QApplication.quit()
             return
-        details = "".join(traceback.format_exception(kind, value, tb))
+        details = privacy.clean("".join(traceback.format_exception(kind, value, tb)))  # it can be copied from the message
         log.error("unexpected error\n%s", details)
         expected = isinstance(value, JbvbsError)
         if self._showing or (not expected and details in self._seen) or QApplication.instance() is None:

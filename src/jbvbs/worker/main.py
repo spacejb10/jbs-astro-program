@@ -10,7 +10,7 @@ import traceback
 from collections.abc import Callable
 from typing import Any
 
-from ..core import paths, settings
+from ..core import paths, privacy, settings
 from ..core.errors import Cancelled, InsufficientData, JbvbsError
 from ..core.models import Category, Measurement, RunStatus
 from ..core.parent import on_parent_exit
@@ -100,9 +100,9 @@ def _stop_orphan(rep: Reporter, queue: Any) -> None:
 
 def run_job(job: Job, queue: Any, cancel: Any) -> None:
     limit_threads()
-    logging.basicConfig(
-        filename=paths.logs_dir() / "worker.log", level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
-    )
+    handler_ = logging.FileHandler(paths.logs_dir() / "worker.log")
+    handler_.setFormatter(privacy.LogFormatter(privacy.LOG_FORMAT))
+    logging.basicConfig(level=logging.INFO, handlers=[handler_])
     rep = Reporter(queue, cancel)
     on_parent_exit(lambda: _stop_orphan(rep, queue))
     try:
@@ -316,7 +316,7 @@ def _run_engine(
         log.exception("engine %s failed", key)
         error = f"{type(exc).__name__}: {exc}"
         if run_id is not None:
-            (paths.logs_dir() / f"run{run_id:06d}-{key}.txt").write_text(traceback.format_exc(), encoding="utf-8")
+            (paths.logs_dir() / f"run{run_id:06d}-{key}.txt").write_text(privacy.clean(traceback.format_exc()), encoding="utf-8")
     if error is not None:
         if run_id is None:
             run_id = store.start_run(job.dataset_id, key, "?", {}, parent)

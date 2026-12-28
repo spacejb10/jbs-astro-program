@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
+from ..core import privacy
 from ..core.models import Candidate, Exposure, HistoryEntry, LightCurve, Run, Session
 from . import curves as cv
 from .text import jd_to_iso
@@ -33,10 +34,19 @@ _EXPOSURE: tuple[tuple[str, str], ...] = (
 )  # fmt: skip
 
 
-def exposures(items: Iterable[Exposure], sessions: Mapping[int, str]) -> Rows:
-    cols = [c for _, c in _EXPOSURE] + ["session", "metadata_issues"]
-    return cols, (
-        [*(getattr(e, a) for a, _ in _EXPOSURE), sessions.get(e.session_id or -1), "; ".join(e.issues)] for e in items
+_PRIVATE = ("path", "site_elev_m")  # left out unless the user asks for the exact site and paths
+_ROUNDED = {"site_lat_deg": "site_latitude [deg, rounded for privacy]", "site_lon_deg": "site_longitude [deg, east positive, rounded for privacy]"}
+
+
+def exposures(items: Iterable[Exposure], sessions: Mapping[int, str], exact: bool = False) -> Rows:
+    shown = _EXPOSURE if exact else [(a, _ROUNDED.get(a, c)) for a, c in _EXPOSURE if a not in _PRIVATE]
+
+    def value(e: Exposure, name: str) -> Any:
+        v = getattr(e, name)
+        return privacy.coarse(v) if name in _ROUNDED and not exact else v
+
+    return [c for _, c in shown] + ["session", "metadata_issues"], (
+        [*(value(e, a) for a, _ in shown), sessions.get(e.session_id or -1), "; ".join(e.issues)] for e in items
     )
 
 
@@ -114,15 +124,15 @@ def measurements(items: Iterable[Candidate]) -> Rows:
     return cols, ([c.uid, m.name, m.value, m.uncertainty, m.unit, m.provenance, m.note] for c in items for m in c.measurements)
 
 
-def sightings(items: Sequence[Candidate], files: Files) -> Rows:
+def sightings(items: Sequence[Candidate], files: Files, exact: bool = False) -> Rows:
     """One row per candidate and exposure. The extra values of all candidates share one set of columns."""
     keys = list(dict.fromkeys(k for c in items for s in c.sightings for k in s.values))
     cols = [
-        "candidate", "exposure_id", "file", "path", "utc_mid_exposure [ISO 8601, UTC]", "jd_mid_exposure [d, JD UTC]",
+        "candidate", "exposure_id", "file", *(["path"] if exact else []), "utc_mid_exposure [ISO 8601, UTC]", "jd_mid_exposure [d, JD UTC]",
         "x [raw px, 0-based]", "y [raw px, 0-based]", "outline", *keys,
     ]  # fmt: skip
     return cols, (
-        [c.uid, s.exposure_id, _name(files, s.exposure_id), files.get(s.exposure_id), jd_to_iso(s.jd_utc_mid), s.jd_utc_mid,
+        [c.uid, s.exposure_id, _name(files, s.exposure_id), *([files.get(s.exposure_id)] if exact else []), jd_to_iso(s.jd_utc_mid), s.jd_utc_mid,
          s.x, s.y, _flat(s.shape), *(_flat(s.values.get(k)) for k in keys)]
         for c in items for s in c.sightings
     )  # fmt: skip

@@ -80,7 +80,15 @@ These are the numbers needed to run at all. Useful transit or variable star resu
   lists what is sent and where. Your name and your observing site are never sent.
 - Everything it writes is in the folder `JBs Vibecoded BS Data` in your user folder, named after the application's first name. Back it up
   to keep your work. Uninstalling leaves it alone.
-- Before you share an export: PDF and web reports round your observing site, but the CSV tables contain it exactly.
+- Exports are safe to share by default: your observing site is rounded to 0.1 degrees (about 11 km) or left out, and files are named
+  without their folders. This holds for reports (PDF, web and CSV), candidates (CSV and JSON), light curves, radio results and pictures.
+  Values that would give your place away again are left out or rounded too: airmass is not in the tables, and barycentric times are given
+  to 0.09 s. Things you type yourself, such as notes and names, are exported as you wrote them.
+- For your own use, a CSV report can hold everything: tick **Include my exact location and file paths** on the Reports page. It is off
+  every time. Only tick it if you're not sharing the file.
+- CSV and JSON files saved with an earlier copy of the application may hold your exact location or the folders of your files, which contain
+  your Windows user name. Export them again before you share them.
+- Error logs leave out folders as well. The one exception is `crash.log`, which can hold the folder the application is installed in.
 
 ## Run it from the source code
 

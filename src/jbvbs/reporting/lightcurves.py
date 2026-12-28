@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..core import privacy
 from ..core.errors import JbvbsError
 from ..core.models import Candidate, LightCurve
 from ..core.store import now
@@ -18,16 +19,25 @@ COLUMNS = (
     "bjd_mid_exposure [d, BJD TDB]", "relative_flux [median of the star = 1]", "relative_flux_error [1 sigma]",
     "differential_magnitude [mag, 0 = median of the star]", "error_towards_brighter [mag, 1 sigma]",
     "error_towards_fainter [mag, 1 sigma, inf = no limit]", "flags [bit mask]", "flag_meaning", "used_in_statistics", "unusual_point",
-    *(f"{k} [{unit or 'no unit'}]" for k, (_, unit) in cv.AUX.items()),
 )  # fmt: skip
 
 
-def rows(lc: LightCurve, files: Mapping[int, str]) -> list[list]:
-    """Every exposure of the curve, unmeasured ones with empty fields."""
+def _aux(exact: bool) -> list[str]:
+    return [k for k in cv.AUX if exact or k not in privacy.TELLING]
+
+
+def columns(exact: bool = False) -> tuple[str, ...]:
+    return (*COLUMNS, *(f"{k} [{cv.AUX[k][1] or 'no unit'}]" for k in _aux(exact)))
+
+
+def rows(lc: LightCurve, files: Mapping[int, str], exact: bool = False) -> list[list]:
+    """Every exposure of the curve, unmeasured ones with empty fields. Airmass only if ``exact``."""
+    if not exact:
+        lc = privacy.curve(lc)
     n = len(lc.jd_utc_mid)
     mag, bright, faint = cv.to_magnitude(cv.array(lc.rel_flux, n), cv.array(lc.rel_flux_err, n))
     drawn = {int(i): bool(u) for i, u in zip(*(lambda p: (p.index, p.used))(cv.points(lc)), strict=True)}
-    aux = {k: lc.aux[k] if len(lc.aux.get(k, ())) == n else [None] * n for k in cv.AUX}
+    aux = {k: lc.aux[k] if len(lc.aux.get(k, ())) == n else [None] * n for k in _aux(exact)}
     odd = set(lc.highlighted)
     out = []
     for i in range(n):
@@ -38,7 +48,7 @@ def rows(lc: LightCurve, files: Mapping[int, str]) -> list[list]:
             lc.key, lc.label, lc.filter, eid, files.get(eid), jd_to_iso(lc.jd_utc_mid[i]), lc.jd_utc_mid[i],
             lc.bjd_tdb[i] if cv.has_bjd(lc) else None, lc.rel_flux[i], lc.rel_flux_err[i],
             float(mag[i]), float(bright[i]), "inf" if open_ended else float(faint[i]),
-            flags, cv.flag_text(flags) if flags else "", drawn.get(i, False), i in odd, *(aux[k][i] for k in cv.AUX),
+            flags, cv.flag_text(flags) if flags else "", drawn.get(i, False), i in odd, *(aux[k][i] for k in _aux(exact)),
         ])  # fmt: skip
     return out
 
@@ -73,7 +83,7 @@ def html_body(curves: Sequence[LightCurve], files: Mapping[int, str], candidate:
     parts = ["<h1>Light curves</h1>", f'<p class="dim">Exported by {ia.esc(STAMP)} at {ia.esc(now())}</p>',
              f'<p class="notice">{ia.esc(UNVERIFIED)}</p>']  # fmt: skip
     parts += [ia.chart_div(i) for i in range(len(charts))]
-    parts.append("<h2>About these data</h2><ul>" + "".join(f"<li>{ia.esc(n)}</li>" for n in notes(curves)[1:]) + "</ul>")
+    parts.append("<h2>About these data</h2><ul>" + "".join(f"<li>{ia.esc(privacy.clean(n))}</li>" for n in notes(curves)[1:]) + "</ul>")
     return ia.page("Light curves", "\n".join(parts), charts)
 
 
@@ -97,9 +107,12 @@ def export_lightcurves(
         raise JbvbsError(f"Light curves cannot be exported as {fmt!r}.")
     if not curves:
         raise JbvbsError("There is no light curve to export.")
-    files = files or {}
+    files = {i: privacy.clean(name) for i, name in (files or {}).items()}
+    curves = privacy.curves(curves)
     if fmt == "csv":
-        text = csv_text(COLUMNS, (r for lc in curves for r in rows(lc, files)), notes(curves))
+        held_back = "Airmass is left out and BJD is rounded to 6 decimals (0.09 s), because the observing site could be worked out from them."
+        lines = [privacy.clean(n) for n in (*notes(curves), held_back)]
+        text = csv_text(columns(), (privacy.clean_all(r) for lc in curves for r in rows(lc, files)), lines)
         with atomic(path) as tmp:
             write_csv(tmp, text)
     elif fmt == "html":

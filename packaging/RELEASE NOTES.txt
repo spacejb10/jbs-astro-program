@@ -1,11 +1,16 @@
 JB's Astro Program 1.8.0
 ========================
 28 December 2026.
+- CSV exports no longer include your exact location or file paths by default. If you shared a CSV from an earlier version, check it.
+  The same goes for JSON files of candidates, which held file paths. File paths can contain your Windows user name.
+  This fix was added to 1.8.0 later the same day. If you downloaded 1.8.0 before, please download it again.
 - New, please test: raw photos from DSLR and mirrorless cameras (.cr2, .cr3, .nef, .arw, .dng, .pef, .orf, .rw2, .raf) can be imported,
   viewed and searched like FITS files. This has not been tried on real photos yet. If you try it, please open an issue and say which
   camera you used and whether it worked. JPEG, reduced-size RAW and Fujifilm X-Trans sensors are not supported.
 - Before you use a DSLR: set its clock and time zone, switch noise reduction off, and sort calibration photos into folders called
   Darks, Flats and Bias.
+- To keep everything in a CSV report, tick "Include my exact location and file paths". It is off every time. Only tick it if you're not
+  sharing the file.
 - Installing it over an older version keeps your data.
 
 

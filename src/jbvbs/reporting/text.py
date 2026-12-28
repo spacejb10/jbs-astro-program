@@ -97,8 +97,6 @@ def measured(m: Measurement) -> str:
 
 KEEP_FIGURES = {"deg", "°", "d", "days", "JD", "BJD"}  # positions and times
 STRENGTH_MEANING = "The strength of the evidence says how well the measurements support a reading. It is not a probability."
-_NAME = r'[^\\/\n:*?"<>|]+'
-_FOLDERS = re.compile(rf"\b[A-Za-z]:\\(?:{_NAME}\\)*|\b[A-Za-z]:/(?:{_NAME}/)*|\\\\(?:{_NAME}\\)+")
 _COLUMNS = {
     "jd_utc_mid": "Mid-exposure (JD, UTC)", "fwhm_px": "Star size (px)", "n_sources": "Stars found", "sky_adu": "Sky (ADU)",
     "sky_rms": "Sky scatter (ADU)", "saturated_px": "Saturated pixels", "gradient_pct": "Sky gradient (%)",
@@ -107,11 +105,6 @@ _COLUMNS = {
     "x1": "x1", "y1": "y1", "x2": "x2", "y2": "y2",
 }  # fmt: skip
 _UNITS = {"px": "px", "adu": "ADU", "pct": "%", "deg": "°", "h": "h", "sigma": "sigma"}
-
-
-def short_paths(text: str) -> str:
-    """File names without the folders they are in."""
-    return _FOLDERS.sub("", text)
 
 
 def column_title(key: str) -> str:

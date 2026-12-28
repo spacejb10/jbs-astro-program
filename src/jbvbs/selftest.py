@@ -205,7 +205,7 @@ def _real_data(folder: str) -> str:
 
 def run_self_test(result_path: str) -> int:
     from . import __version__
-    from .core import paths
+    from .core import paths, privacy
 
     home = os.environ.get("JBVBS_HOME")
     if not home or Path(home).resolve() == paths.default_home().resolve():
@@ -217,7 +217,7 @@ def run_self_test(result_path: str) -> int:
         try:
             text, ok = work(), True
         except Exception:
-            text, ok = traceback.format_exc(), False
+            text, ok = privacy.clean(traceback.format_exc()), False
         results[name] = {"ok": ok, "detail": text, "seconds": round(time.monotonic() - started, 2)}
 
     check("libraries", _libraries)
@@ -230,7 +230,7 @@ def run_self_test(result_path: str) -> int:
     if folder := os.environ.get("JBVBS_TEST_SUBS"):
         check("import, analysis and reports", lambda: _real_data(folder))
     report = {
-        "version": __version__, "packaged": bool(getattr(sys, "frozen", False)), "program": sys.executable,
+        "version": __version__, "packaged": bool(getattr(sys, "frozen", False)), "program": Path(sys.executable).name,
         "results": results,
     }  # fmt: skip
     Path(result_path).write_text(json.dumps(report, indent=2), encoding="utf-8")

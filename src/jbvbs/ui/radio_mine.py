@@ -745,7 +745,9 @@ class MyData(PublicView):
         self.line_note.setText(
             f"Corrected by {correct:+.1f} km/s for the motion of the Earth and the Sun, so it can be compared with the Hydrogen map." if correct is not None
             else f"Speeds are relative to your antenna. The motion of the Earth can shift them by up to about 50 km/s. To correct that, {' and '.join(missing)} must be known.")  # fmt: skip
-        self.result = ("Possible hydrogen line", ("speed_km_s", "above_receiver_level"), [(round(float(a), 3), float(b)) for a, b in zip(k.speed, k.excess, strict=True) if np.isfinite(b)],
+        # The exact correction would tell where the antenna stood, so the saved speeds use it to 0.1 km/s, as shown above.
+        shift = round(correct, 1) - correct if correct is not None else 0.0
+        self.result = ("Possible hydrogen line", ("speed_km_s", "above_receiver_level"), [(round(float(a) + shift, 3), float(b)) for a, b in zip(k.speed, k.excess, strict=True) if np.isfinite(b)],
                        [answer, f"Averaged over {seconds:.1f} s" if seconds else "One spectrum", "Speed relative to the stars near the Sun (LSR)" if correct is not None else "Speed relative to the antenna",
                         *(f"Looks alike: {c}" for c in detect.CAUSES["hydrogen"])])  # fmt: skip
 
@@ -869,14 +871,19 @@ class MyData(PublicView):
                        ["Bursts listed by e-CALLISTO, FHNW, Switzerland"])  # fmt: skip
 
     # ---- export ----------------------------------------------------------------------------------
+    def showEvent(self, event: Any) -> None:
+        if hasattr(self, "with_place"):
+            self.with_place.setChecked(False)
+        super().showEvent(event)
+
     def _fill_export(self) -> None:
         menu = self.export_button.menu()
         kit.fill_menu(menu, [("Picture of the waterfall (PNG)", lambda: self.save_png("waterfall")), ("Picture of the spectrum (PNG)", lambda: self.save_png("spectrum")),
                              ("Picture of the signal over time (PNG)", lambda: self.save_png("signal")), None, ("Result of the last tool (CSV)", self.save_result),
                              ("Spectrum (CSV)", lambda: self.save_numbers("spectrum")), ("Signal over time (CSV)", lambda: self.save_numbers("signal")), None])  # fmt: skip
-        self.with_place = menu.addAction("Include the exact place")
+        self.with_place = menu.addAction("Include my exact location (only if you're not sharing the file)")
         self.with_place.setCheckable(True)
-        self.with_place.setToolTip("Off each time the page is opened. The place is then left out of the CSV.")
+        self.with_place.setToolTip("Off every time. The place is then left out of the CSV.")
 
     def _stem(self) -> str:
         assert self.recording is not None
@@ -916,13 +923,15 @@ class MyData(PublicView):
     def _save_csv(self, name: str, title: str, columns: Sequence[str], rows: Sequence[Sequence[Any]], notes: Sequence[str]) -> None:
         r = self.recording
         assert r is not None
+        exact = self.with_place.isChecked()
+        self.with_place.setChecked(False)  # asked for again every time
         path = exports.ask_path(self, "Save the numbers", f"{self._stem()} {name.lower()}", ".csv", "Table")
         if path is None:
             return
         if path.exists() and path.resolve() == r.path.resolve():
             return self.saved.failed(JbvbsError("That is the recording itself. Choose another name."))
         try:
-            path.write_text(results.table(r, title, columns, rows, notes, self.with_place.isChecked()), encoding="utf-8-sig")
+            path.write_text(results.table(r, title, columns, rows, notes, exact), encoding="utf-8-sig")
         except OSError as exc:
             self.saved.failed(exc)
         else:

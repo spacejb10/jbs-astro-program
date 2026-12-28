@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QAbstractButton,
     QBoxLayout,
     QButtonGroup,
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QLineEdit,
@@ -58,9 +59,11 @@ FORMATS = (
     ("pdf", "PDF document", "For printing and keeping. Long tables are shortened.",
      "It names your exposures but not their folders, and gives the observing site rounded to 0.1°."),
     ("csv", "Tables (CSV)", "Every value, for spreadsheets and other programs.",
-     "One zip file with a table per subject and a README. It holds the exact observing site and the full paths of your "
-     "files, so check it before you share it."),
+     "One zip file with a table per subject and a README. It names your exposures but not their folders, and gives the observing "
+     "site rounded to 0.1°."),
 )  # fmt: skip
+EXACT = "Include my exact location and file paths"
+EXACT_HINT = "Only tick this if you're not sharing the file."
 EXPORTED = {"report exported": "Report", "light curves exported": "Light curves", "candidates exported": "Candidates"}
 
 
@@ -196,6 +199,11 @@ class ReportsPage(Page):
         self._cards.button(next((i for i, f in enumerate(FORMATS) if f[0] == recall("reports.format", "pdf")), 1)).setChecked(True)
         self._cards.idClicked.connect(self._format_clicked)
         self.format_note = label(role="faint", wrap=True)
+        self.exact = QCheckBox(EXACT)
+        self.exact.setAccessibleDescription(EXACT_HINT)
+        self.exact.toggled.connect(lambda _on: self._clear_result())
+        self.exact_box = QWidget()  # only the tables can hold more than the other formats
+        self.exact_box.setLayout(column(self.exact, label(EXACT_HINT, "faint", wrap=True), spacing=theme.S1))
         self.name = QLineEdit()
         self.name.setAccessibleName("File name")
         self.name.textEdited.connect(self._name_edited)
@@ -221,7 +229,7 @@ class ReportsPage(Page):
         form = Section("New report")
         form.box.setSpacing(theme.S4)
         form.box.addLayout(self._field("Include", self.scope))
-        form.box.addLayout(self._field("Format", column(cards, self.format_note, spacing=theme.S2)))
+        form.box.addLayout(self._field("Format", column(cards, self.format_note, self.exact_box, spacing=theme.S2)))
         form.box.addLayout(self._field("Save as", column(name_row, folder_row, spacing=theme.S1)))
         form.box.addLayout(go)
         form.box.addLayout(column(self.status, self.bar, self.warnings, spacing=theme.S1))
@@ -265,8 +273,13 @@ class ReportsPage(Page):
     def fmt_key(self) -> str:
         return FORMATS[self._cards.checkedId()][0]
 
+    def showEvent(self, event: Any) -> None:
+        self.exact.setChecked(False)
+        super().showEvent(event)
+
     # ---- data ----------------------------------------------------------------------------------
     def on_dataset_changed(self, dataset_id: int | None) -> None:
+        self.exact.setChecked(False)
         self._chosen, self._want_run, self._typed_name = [], None, False
         self._clear_result()
         self.refresh()
@@ -341,6 +354,7 @@ class ReportsPage(Page):
             self.ctx.dataset_id, path, self.fmt_key,
             run_id=number if kind == "run" else None,
             candidate_ids=list(self._chosen) if kind == CHOSEN else None,
+            exact=self.fmt_key == "csv" and self.exact.isChecked(),
         )  # fmt: skip
 
     def _preview(self) -> None:
@@ -386,6 +400,8 @@ class ReportsPage(Page):
         self._preview()
 
     def _format_changed(self) -> None:
+        self.exact.setChecked(False)
+        self.exact_box.setVisible(self.fmt_key == "csv")
         self.format_note.setText(next(f[3] for f in FORMATS if f[0] == self.fmt_key))
         self.suffix.setText(SUFFIXES[self.fmt_key])
         self._check()
@@ -451,6 +467,7 @@ class ReportsPage(Page):
         job = self._job(str(path))
         if job is not None:
             self.warnings.set_texts([])
+            self.exact.setChecked(False)  # asked for again every time, never remembered
             info = self.ctx.jobs.submit(job, f"Report: {path.name}")
             if info is not None and info.outcome is None:
                 self._working(info)

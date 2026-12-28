@@ -34,6 +34,7 @@ class ReportJob:
     fmt: str  # "html" | "pdf" | "csv"
     run_id: int | None = None
     candidate_ids: list[int] | None = None
+    exact: bool = False  # CSV only: the exact observing site and full file paths
 
 
 @dataclass(slots=True)

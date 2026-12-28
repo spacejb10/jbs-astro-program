@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
 
+from ..core import privacy
 from ..core.errors import JbvbsError
 from ..core.models import Candidate, HistoryEntry
 from ..core.store import json_safe, now
@@ -27,7 +28,7 @@ def export_candidates(
     files: Mapping[int, str] | None = None,
     history: Mapping[int, Sequence[HistoryEntry]] | None = None,
 ) -> Path:
-    """``files`` maps exposure ids to full paths; ``history`` maps candidate ids to their log.
+    """``files`` maps exposure ids to files, of which only the names are written; ``history`` maps candidate ids to their log.
 
     An existing file is replaced: whoever calls this has asked the user.
     """
@@ -54,7 +55,7 @@ def export_candidates(
             ],
         }
         with atomic(path) as tmp:
-            tmp.write_text(json.dumps(json_safe(body), indent=2, ensure_ascii=False), encoding="utf-8")
+            tmp.write_text(json.dumps(privacy.clean_all(json_safe(body)), indent=2, ensure_ascii=False), encoding="utf-8")
         return path
     uids = {c.id: c.uid or "" for c in candidates if c.id is not None}
     entries = [h for c in candidates for h in history.get(c.id or -1, ())]
@@ -73,14 +74,14 @@ def export_candidates(
     return path
 
 
-def add_tables(z: zipfile.ZipFile, parts: Mapping[str, tb.Rows], notes: Sequence[str]) -> list[str]:
-    """Add each table that has rows as <name>.csv and return the names written."""
+def add_tables(z: zipfile.ZipFile, parts: Mapping[str, tb.Rows], notes: Sequence[str], exact: bool = False) -> list[str]:
+    """Add each table that has rows as <name>.csv and return the names written. Folders are cut from every text unless ``exact``."""
     out = []
     for name, (cols, rows) in parts.items():
-        data = list(rows)
+        data = list(rows) if exact else [privacy.clean_row(cols, r) for r in rows]
         if not data:
             continue
         with z.open(f"{name}.csv", "w", force_zip64=True) as raw, io.TextIOWrapper(raw, "utf-8-sig", newline="") as f:
-            f.write(csv_text(cols, data, notes))
+            f.write(csv_text(cols, data, notes if exact else [privacy.clean(n) for n in notes]))
         out.append(f"{name}.csv")
     return out
