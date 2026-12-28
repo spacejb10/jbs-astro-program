@@ -49,7 +49,7 @@ log = logging.getLogger("jbvbs.imaging")
 Progress = Callable[[float, str], None]
 
 # Raise these when the corresponding algorithm changes: old cache files are then ignored and evicted in time.
-PRODUCTS_VERSION = 2
+PRODUCTS_VERSION = 3
 REGISTRATION_VERSION = 1
 MASTER_VERSION = 2
 

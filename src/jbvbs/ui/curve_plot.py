@@ -91,7 +91,7 @@ def describe_point(lc: LightCurve, i: int) -> str:
              f"Relative flux {value}" + (", uncertainty not known" if fmt.missing(e) else "")]  # fmt: skip
     if flags := lc.flags[i] if i < len(lc.flags) else 0:
         lines.append(f"{cv.flag_text(flags)} ({'not used' if cv.is_blocking(flags) else 'still used'} in statistics)")
-    if i in lc.highlighted:
+    if i in cv.odd_points(lc):
         lines.append("Unusual point")
     return "\n".join(lines)
 

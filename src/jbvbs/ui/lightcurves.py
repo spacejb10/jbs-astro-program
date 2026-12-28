@@ -434,8 +434,8 @@ class LightCurvesPage(Page):
         if o.aux and o.view != PHASE and len(pairs) > 1:
             texts.append(f"The extra graphs belong to {pairs[0][0].name}.")
         self.notice.set_texts(texts, kind)
-        missing = sum(cv.points(lc).n_missing for _, lc in pairs)
-        self.readout.setText(f"{fmt.count(missing, 'exposure')} without a measurement, left open." if missing else "")
+        missing = cv.missing_text([lc for _, lc in pairs])
+        self.readout.setText(missing)
         self.readout.setVisible(bool(missing))
 
     # ---- the selected point --------------------------------------------------------------------

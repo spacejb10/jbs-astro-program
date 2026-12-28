@@ -38,7 +38,7 @@ def rows(lc: LightCurve, files: Mapping[int, str], exact: bool = False) -> list[
     mag, bright, faint = cv.to_magnitude(cv.array(lc.rel_flux, n), cv.array(lc.rel_flux_err, n))
     drawn = {int(i): bool(u) for i, u in zip(*(lambda p: (p.index, p.used))(cv.points(lc)), strict=True)}
     aux = {k: lc.aux[k] if len(lc.aux.get(k, ())) == n else [None] * n for k in _aux(exact)}
-    odd = set(lc.highlighted)
+    odd = cv.odd_points(lc)
     out = []
     for i in range(n):
         eid = lc.exposure_ids[i]

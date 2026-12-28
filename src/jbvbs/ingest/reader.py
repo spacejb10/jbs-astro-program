@@ -268,7 +268,9 @@ def saturation_level(raw: np.ndarray, header: dict[str, Any]) -> float:
     * the largest value the camera could store. 12- and 14-bit cameras scaled to 16 bits leave the low bits
       zero, so their top value is 65520 or 65532 rather than 65535;
     * the image maximum when many pixels share it exactly, which is what clipping at a lower level (full well,
-      or unscaled 12/14-bit data) looks like. In unclipped data the maximum belongs to one or two pixels.
+      or unscaled 12/14-bit data) looks like. In unclipped data the maximum belongs to one or two pixels;
+    * the place where pixels pile up below the maximum (see ``_pile_up``): many DSLRs clip at a few neighbouring values,
+      and a handful of pixels lie one or two above them.
     """
     limits: list[float] = []
     stated = next((v for k in ("SATURATE", "SATLEVEL") if (v := number(header.get(k))) and v > 0), None)
@@ -294,7 +296,27 @@ def saturation_level(raw: np.ndarray, header: dict[str, Any]) -> float:
         # 20 % of full scale keeps a flat, dark frame from being called clipped.
         if shared >= (3 if adc_top else 10) and (adc_top or top >= 0.2 * full_scale):
             limits.append(top)
+        elif raw.dtype.kind == "u" and raw.dtype.itemsize == 2 and (piled := _pile_up(raw)) is not None:
+            limits.append(piled)
     return 0.99 * min(limits) if limits else math.inf
+
+
+def _pile_up(raw: np.ndarray) -> float | None:
+    """The value at which 16-bit pixels are cut off, or None.
+
+    The peak of a star that is not cut off has about as many pixels in its highest hundredth as in the hundredth below,
+    and usually fewer. Many more can only come from clipping. The 10th highest pixel stands for the maximum, so that a few
+    odd ones do not matter. It must be far above the typical pixel: an even, dark exposure is narrow but not clipped.
+    """
+    counts = np.bincount(raw.ravel(), minlength=65536)
+    above = np.cumsum(counts[::-1])[::-1]  # pixels at this value or higher
+    if above[0] < 10:
+        return None
+    top = int(np.flatnonzero(above >= 10)[-1])
+    typical = int(np.searchsorted(np.cumsum(counts), raw.size / 2))
+    edge, lower = math.ceil(0.99 * top), math.ceil(0.98 * top)
+    highest, below = int(above[edge]), int(above[lower] - above[edge])
+    return float(top) if top >= 2 * typical and top > 200 and highest >= 50 and highest > 5 * below else None
 
 
 def _warn_if_green_is_wrong(raw: np.ndarray, pattern: str, name: str) -> None:

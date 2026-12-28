@@ -1,3 +1,16 @@
+JB's Astro Program 1.9.1
+========================
+28 December 2026.
+- Fixed: with some DSLR cameras, many exposures could not be lined up with the others, so light curves had gaps and broken lines.
+  The application did not always recognise where the camera stops counting, and took overexposed stars for good ones.
+- Light curves: "Unusual point" circles appear only when a few single points are odd, not on every point when a star's brightness changes.
+- Light curves: the text below the graph says how many exposures are missing because they could not be lined up.
+- Please run your analyses again. The first run takes longer, because every exposure is measured again once.
+- Tried on real exposures from one DSLR. Very sharp stars, only a few pixels wide, can still seem to change slowly in brightness as the
+  target moves across the sky. Check such candidates with care.
+- Installing it over an older version keeps your data.
+
+
 JB's Astro Program 1.9.0
 ========================
 28 December 2026.

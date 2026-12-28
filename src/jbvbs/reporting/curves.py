@@ -6,6 +6,7 @@ only ever offered between exposures that directly follow each other. Needs numpy
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -45,6 +46,7 @@ FLAG_LABELS: dict[int, str] = {
 # neighbouring exposures are one spacing apart and one lost exposure makes two; 1.8 leaves room for uneven
 # download and dither times while still breaking at a single lost exposure.
 GAP_FACTOR = 1.8
+MOST_ODD = 0.1  # share of the used points that can be odd ones
 MIN_IN_BIN = 3  # a mean of fewer points says nothing about its own scatter
 
 # name in LightCurve.aux -> (label, unit)
@@ -140,6 +142,26 @@ def times(lc: LightCurve, system: str = JD) -> np.ndarray:
     return array(lc.bjd_tdb, len(lc.jd_utc_mid)) if system == BJD else array(lc.jd_utc_mid)
 
 
+def odd_points(lc: LightCurve) -> set[int]:
+    """Single points far from the rest. When many are far from the median, the star itself changes and no point is odd."""
+    n = len(lc.jd_utc_mid)
+    found = {i for i in lc.highlighted if 0 <= i < n}
+    used = int(usable(np.asarray(lc.flags if len(lc.flags) == n else [0] * n, dtype=int), array(lc.rel_flux, n)).sum())
+    return found if len(found) <= max(2, MOST_ODD * used) else set()
+
+
+def missing_text(curves: Sequence[LightCurve]) -> str:
+    """Why exposures have no point, or an empty text."""
+    missing = sum(points(lc).n_missing for lc in curves)
+    if not missing:
+        return ""
+    unaligned = sum(1 for lc in curves for f, v in zip(lc.flags, lc.rel_flux, strict=False) if v is None and f & PhotFlag.NOT_REGISTERED)
+    text = f"{missing:,} exposure{'' if missing == 1 else 's'} without a measurement, left open."
+    if unaligned:
+        text += f" {'They' if unaligned == missing > 1 else f'{unaligned:,}'} could not be aligned with the others."
+    return text
+
+
 def points(lc: LightCurve, unit: str = FLUX, system: str = JD, t: np.ndarray | None = None) -> Points:
     """The measured points in the chosen units. ``t`` replaces the times, for example with phases."""
     t = times(lc, system) if t is None else t
@@ -151,7 +173,7 @@ def points(lc: LightCurve, unit: str = FLUX, system: str = JD, t: np.ndarray | N
     else:
         y, down, up = f, e, e
     unusual = np.zeros(n, dtype=bool)
-    unusual[[i for i in lc.highlighted if 0 <= i < n]] = True
+    unusual[[i for i in odd_points(lc) if i < n]] = True
     keep = np.flatnonzero(np.isfinite(t) & np.isfinite(y))
     return Points(
         keep, t[keep], y[keep], down[keep], up[keep], flags[keep], usable(flags, f)[keep], unusual[keep], n - keep.size
