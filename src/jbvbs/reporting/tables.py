@@ -43,6 +43,8 @@ def exposures(items: Iterable[Exposure], sessions: Mapping[int, str], exact: boo
 
     def value(e: Exposure, name: str) -> Any:
         v = getattr(e, name)
+        if name in ("camera", "telescope") and not exact:
+            return privacy.model(v)
         return privacy.coarse(v) if name in _ROUNDED and not exact else v
 
     return [c for _, c in shown] + ["session", "metadata_issues"], (

@@ -27,6 +27,7 @@ _POSIX = re.compile(r"(?<![\w/.:<])/(?:home|Users|mnt|media|Volumes)/(?:[^/\s\"'
 _BARE_HOME = re.compile(rf"(?<![A-Za-z0-9])[A-Za-z]:{_SEP}Users{_SEP}[^\\/\s:*?\"'<>|]+(?![^\\/\n\r\t:*?\"'<>|]*[\\/])", re.IGNORECASE)
 # "Site latitude is unreadable (SITELAT = '51 28 40.1 N')." quotes the header word for word.
 _SITE_KEYS = r"SITELAT|LAT-OBS|OBSGEO-[BLHXYZ]|LATITUDE|OBSLAT|SITELONG|SITELON|LONG-OBS|LONGITUD|OBSLONG|SITEELEV|ALT-OBS|ELEVATIO|OBSALT"
+SITE_KEY = re.compile(_SITE_KEYS)  # header keywords that hold the place
 _SITE_VALUE = re.compile(rf"\(({_SITE_KEYS}) = .*?\)(?=[.;]|$)")
 
 
@@ -45,6 +46,19 @@ def short_paths(text: str) -> str:
     text = _HOME.sub("~", text)
     text = _BARE_HOME.sub("~", text)
     return _POSIX.sub("", _FOLDERS.sub("", text))
+
+
+_SERIAL = re.compile(
+    r"\s*[(\[]?\s*\b(?:s/?n|serial(?:\s*(?:no|nr|number))?)\b[.:#\s]*(?=[\w-]*\d)[\w-]+[)\]]?"  # (SN:123), serial no. 123
+    r"|\s*#\s*(?=[\w-]*\d)[\w-]+"  # #123
+    r"|[\s_-]+(?=[0-9a-f]*\d)[0-9a-f]{6,}$",  # S50_1a2b3c4d, as smart telescopes name themselves
+    re.IGNORECASE,
+)
+
+
+def model(name: str | None) -> str | None:
+    """The name of a camera or telescope without the serial number of this one."""
+    return name and (_SERIAL.sub("", name).strip() or None)
 
 
 def clean(text: str) -> str:

@@ -7,7 +7,7 @@ pictures, and helps you plan what to look at: planets, the Moon, the Sun and the
 
 ## Download
 
-Get `JBAP.Setup.1.8.0.exe` from the [latest release](../../releases/latest) and double-click it. You need Windows 11, or Windows 10
+Get `JBAP.Setup.1.8.1.exe` from the [latest release](../../releases/latest) and double-click it. You need Windows 11, or Windows 10
 version 1809 or newer, 64-bit, and about 315 MB. Nothing else: no Python and no administrator password.
 
 Windows may show a blue "Windows protected your PC" window, because the program has no paid signature. If you downloaded it from this
@@ -80,10 +80,15 @@ These are the numbers needed to run at all. Useful transit or variable star resu
   lists what is sent and where. Your name and your observing site are never sent.
 - Everything it writes is in the folder `JBs Vibecoded BS Data` in your user folder, named after the application's first name. Back it up
   to keep your work. Uninstalling leaves it alone.
-- Exports are safe to share by default: your observing site is rounded to 0.1 degrees (about 11 km) or left out, and files are named
+- Exports leave private details out by default: your observing site is rounded to 0.1 degrees (about 11 km) or left out, and files are named
   without their folders. This holds for reports (PDF, web and CSV), candidates (CSV and JSON), light curves, radio results and pictures.
   Values that would give your place away again are left out or rounded too: airmass is not in the tables, and barycentric times are given
-  to 0.09 s. Things you type yourself, such as notes and names, are exported as you wrote them.
+  to 0.09 s, and serial numbers are cut from the names of cameras and telescopes. Things you type yourself, such as notes and names, are exported as you wrote them.
+- One thing can still give your place away: the track of a satellite or of something else near the Earth. Its exact positions and times
+  are the result itself, so they are in the candidate files and reports, and an expert could work out from them where you stood. Leave
+  such findings out of what you share if that matters to you.
+- To delete your name, your place and all saved copies of what was fetched, open Settings, Data storage. Your results stay. Backups, and
+  reports and logs made earlier, are not changed by it.
 - For your own use, a CSV report can hold everything: tick **Include my exact location and file paths** on the Reports page. It is off
   every time. Only tick it if you're not sharing the file.
 - CSV and JSON files saved with an earlier copy of the application may hold your exact location or the folders of your files, which contain

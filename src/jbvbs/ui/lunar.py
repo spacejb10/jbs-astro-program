@@ -48,6 +48,7 @@ from .widgets import (
     inform,
     label,
     make_table,
+    plain_tip,
     row,
     tool,
 )
@@ -711,7 +712,7 @@ class LunarPage(Page):
     def _say(self) -> None:
         zone = "UTC" if self.system.key == UTC_TIME else "local time of this computer"
         self.status.setText(f"Calculated on this computer, not measured. Times in {zone}. Map: NASA. Names: IAU.")
-        self.status.setToolTip(self.status.text())
+        self.status.setToolTip(plain_tip(self.status.text()))
 
     def _credits(self) -> None:
         inform(self, "Credits",

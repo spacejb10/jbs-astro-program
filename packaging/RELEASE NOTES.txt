@@ -1,3 +1,21 @@
+JB's Astro Program 1.8.1
+========================
+28 December 2026.
+- Fixed: clicking an exposure in Datasets could close the application or show an error. Empty tables were the cause.
+- Fixed: bright, saturated stars were reported as cosmic rays, mostly when only one exposure was searched.
+- Fixed: far too many satellite trails when a bright nebula or galaxy is in view. Lines are now compared with up to seven other
+  exposures. Weak lines that stay undecided are only counted: tick "Show uncertain ones" under the list of candidates to see them.
+- An unlikely number of trails now comes with a warning.
+- Candidates: each finding starts with one plain sentence that says what it might be and how sure we are. The numbers, each right beside
+  its name, are under "Show the maths".
+- Trails are shown from end to end, with a thin line beside them that you can turn off.
+- "Not real" takes a finding off the list with one click. It stays in the records and can be reopened.
+- Similar findings share one line, strongest first. Click it to see each of them, or decide about all at once.
+- Please run your analyses again. What an earlier version found and this one does not is kept, marked as not found again.
+- Still open: in a single exposure, a bright star that is not quite saturated can still look like a cosmic ray.
+- Installing it over an older version keeps your data.
+
+
 JB's Astro Program 1.8.0
 ========================
 28 December 2026.

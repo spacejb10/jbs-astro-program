@@ -45,7 +45,7 @@ from .context import AppContext
 from .finder import Finder
 from .page import Page
 from .warm import Warmer
-from .widgets import ElidedLabel, EmptyState, button, confirm, hline, label, row, tool, vline
+from .widgets import ElidedLabel, EmptyState, button, confirm, hline, label, plain_tip, row, tool, vline
 
 log = logging.getLogger("jbvbs.ui")
 
@@ -270,7 +270,7 @@ class MainWindow(QMainWindow):
         e = registry.entry(self.current_key or "")
         text = e.about if e else ""
         self._about_text.setText(text)
-        self._title.setToolTip(text)
+        self._title.setToolTip(plain_tip(text))
         on = bool(kit.recall("nav.about", True))
         self._about.setVisible(bool(text) and on and self.current_key != registry.HOME)  # Home explains itself
         self._what.setVisible(bool(text) and not on and self.current_key != registry.HOME)

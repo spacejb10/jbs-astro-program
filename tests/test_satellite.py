@@ -174,6 +174,7 @@ def features(**changes):
         ({"on_sensor": True, "on_sky": True, "field_moved": False, "axis_angle": 0.0}, "sensor line"),
         ({"on_sensor": True, "on_sky": True, "field_moved": False}, "sky structure"),
         ({"on_sky": True}, "sky structure"),
+        ({"on_sensor": True, "on_sky": True}, "sky structure"),  # a large nebula shines at both places
         ({"on_sky": True, "bright_star": True}, "diffraction spike"),
         ({"on_sky": None, "bright_star": True}, "diffraction spike"),
         ({"bright_star": True}, "satellite"),  # shown to be absent in the next frame
@@ -263,3 +264,69 @@ def test_nothing_visible_gives_nothing():
     empty = np.zeros((64, 64), np.float32)
     assert lines.strongest_line(empty, np.zeros_like(empty, bool), 16) is None
     assert math.isnan(lines.robust_sigma(np.array([np.nan])))
+
+
+# ---- nebulae and galaxies ------------------------------------------------------------------------------------------
+def shares(*values, err=0.1):
+    return [{"sky": v, "sky_err": err} for v in values]
+
+
+def test_a_line_is_compared_with_more_than_the_two_exposures_next_to_it():
+    assert sat.compared_with(20, 52) == [7, 18, 19, 21, 22, 33, 46]
+    assert sat.compared_with(0, 1) == [] and sat.compared_with(0, 2) == [1] and sat.compared_with(1, 3) == [0, 2]
+    for n in range(1, 30):
+        for i in range(n):
+            picks = sat.compared_with(i, n)
+            assert i not in picks and picks == sorted(set(picks)) and all(0 <= j < n for j in picks)
+            assert len(picks) >= min(3, n - 1)  # what a middle value needs
+
+
+def test_many_exposures_decide_by_their_middle_value():
+    v = sat.SatelliteEngine._verdict
+    assert v(shares(0.0, 0.02, -0.03, 0.01, 0.9), "sky") is False  # one exposure with something else in it
+    assert v(shares(1.2, 0.7, 1.1, 0.9, err=0.4), "sky") is True  # each alone is too uncertain to say
+    assert v(shares(1.2, err=0.4), "sky") is None
+    assert v(shares(0.2, 0.4, -0.3, 0.45, 0.1, err=0.03), "sky") is None  # they contradict each other
+
+
+def test_absence_needs_two_witnesses_where_the_background_has_structure():
+    v = sat.SatelliteEngine._verdict
+    assert v(shares(0.0), "sky") is False and v(shares(0.0), "sky", structured=True) is None
+    assert v(shares(0.0, 0.0), "sky", structured=True) is False
+    assert v(shares(0.9), "sky", structured=True) is True
+
+
+def test_weak_undecided_lines_are_not_listed():
+    def out(sigma=20.0, **changes):
+        return sat.uncertain(features(**{"contrast": 20.0, **changes}), sigma, 7.0)
+
+    assert not out() and not out(sigma=7.5)  # shown to be absent in other exposures
+    assert not out(on_sky=None)  # undecided, but long, strong and as wide as a star
+    assert out(on_sky=None, sigma=8.0, chord_share=0.4) and not out(on_sky=None, sigma=20.0, chord_share=0.4)
+    assert not out(on_sky=None, sigma=8.0)  # across the whole frame
+    assert out(on_sky=None, chord_share=0.1) and out(on_sky=None, width_ratio=3.5)
+    assert out(on_sky=None, contrast=2.0) and out(on_sky=None, contrast=math.nan)
+    assert out(structured=True, contrast=2.0) and not out(structured=True)
+    assert out(on_sky=None, structured=True, width_ratio=2.5) and not out(on_sky=None, width_ratio=2.5)
+    assert not out(on_sky=None, chord_share=0.1, continues=True)
+
+
+def test_an_unlikely_number_of_trails():
+    assert sat.unlikely_number(79, 150) and sat.unlikely_number(20, 60)
+    assert not sat.unlikely_number(3, 1) and not sat.unlikely_number(3, 52) and not sat.unlikely_number(12, 300)
+
+
+def test_ridges_beside_a_line_measure_the_structure():
+    # Bands of plain numbers along x: the band under the segment is compared with those beside it.
+    bands = np.zeros((101, 60), np.float32)
+    bands[48:53] = 10
+    bands[::7] += 1
+    contrast, structure = lines.surroundings(bands, Segment(5, 50, 55, 50), 2, lambda x, y: np.zeros(x.shape, bool), 1.0)
+    assert contrast > 5 and np.isfinite(structure)
+    assert all(math.isnan(v) for v in lines.surroundings(bands, Segment(5, 50, 55, 50), 2, lambda x, y: np.ones(x.shape, bool), 1.0))
+
+
+def test_structure_is_a_weakness_that_is_named():
+    quality, reasons = sat.grade(features(structured=True, contrast=6.0), 20, 7, True, False)
+    assert quality == Quality.MEDIUM and any("nebula or galaxy" in r for r in reasons)
+    assert sat.grade(features(structured=True, contrast=30.0), 20, 7, True, False)[0] == Quality.HIGH

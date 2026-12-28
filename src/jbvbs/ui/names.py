@@ -62,6 +62,33 @@ def kind_name(category: str, short: bool = False) -> str:
     return _SHORT.get(category, fmt.category(category)) if short else fmt.category(category)
 
 
+# What each kind of finding might be, to follow "This might be".
+_MIGHT_BE: dict[str, str] = {
+    Category.VARIABLE_STAR: "a star that changes its brightness",
+    Category.TRANSIT: "a planet passing in front of its star",
+    Category.COSMIC_RAY: "a particle, such as a cosmic ray, that hit the camera",
+    Category.SATELLITE: "the trail of a satellite, an aircraft or a meteor",
+    Category.MOVING_OBJECT: "an asteroid or another object moving between the stars",
+    Category.TRANSIENT: "something that shone only for a while",
+    Category.SENSOR_DEFECT: "a fault of the camera sensor",
+    Category.IMAGE_QUALITY: "a problem with the picture itself",
+    Category.ANOMALY: "something unusual that the program cannot explain",
+}
+_HOW_SURE = {
+    "high": "The evidence is strong, but that is no proof.",
+    "medium": "The evidence is moderate, so look at the other causes too.",
+    "low": "The evidence is weak, so it may well be something else.",
+}
+
+
+def opening(candidate: Candidate) -> str:
+    """The first thing to read about a finding: what it might be, and how sure we are. No numbers."""
+    if candidate.extra.get("uncertain"):
+        return "This might be a trail, but it is too uncertain to be listed as a finding."
+    what = _MIGHT_BE.get(candidate.category, "something unusual")
+    return f"This might be {what}. {_HOW_SURE.get(candidate.quality, _HOW_SURE['low'])}"
+
+
 def split_file(title: str) -> tuple[str, str]:
     """A title without the file name some modules store at its end, and that file name ("" when there is none)."""
     m = _FILE.search(title)

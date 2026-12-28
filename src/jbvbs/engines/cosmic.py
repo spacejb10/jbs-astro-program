@@ -169,18 +169,23 @@ def classify(
     sky_needed: int | None,
     on_streak: np.ndarray,
     length: np.ndarray,
+    on_saturated: np.ndarray | None = None,
 ) -> np.ndarray:
     """The decision table, one class per event. The first line that applies wins.
 
     repeats        other frames in which the event's brightest pixel was also raised
     repeated_flux  share of the event's signal in pixels that repeat more often than noise explains
     sky_frames     other frames with a star at the same place in the sky; sky_needed of them are convincing
+    on_saturated   lies on or right beside a saturated star of its own frame. Comes first, because it needs neither
+                   other frames nor an alignment
     """
+    clipped = np.zeros(len(repeats), bool) if on_saturated is None else on_saturated
     repeated = (n_other > 0) & (repeated_flux >= REPEATED_FLUX)
     often = repeats >= HOT_SHARE * max(1, n_other)
     star = sky_frames >= sky_needed if sky_needed is not None else np.zeros(len(repeats), bool)
     return np.select(
         [
+            clipped,
             repeated & (not field_moved),
             repeated & often,
             repeated,
@@ -188,7 +193,7 @@ def classify(
             star,
             np.full(len(repeats), n_other == 0),
         ],
-        [FIXED, HOT, UNSTABLE, TRAIL, STAR, UNVERIFIED],
+        [STAR, FIXED, HOT, UNSTABLE, TRAIL, STAR, UNVERIFIED],
         default=HIT,
     )
 
@@ -339,12 +344,17 @@ class SkyIndex:
             aligned = [aligned[i] for i in np.linspace(0, len(aligned) - 1, SKY_FRAMES).round().astype(int)]
         self.ids = aligned
         xy, owner, widths = [np.empty((0, 2))], [np.empty(0, np.int64)], []
+        large, large_owner = [np.empty((0, 3))], [np.empty(0, np.int64)]
         area = 1.0
         for n, eid in enumerate(aligned):
             p = measured[eid]
             s = p.sources[star_like(p.sources, 8.0)]
             xy.append(np.column_stack(apply_transform(p.transform, s["x"], s["y"])))
             owner.append(np.full(len(s), n))
+            wide = np.flatnonzero(s["saturated"])
+            reach = 2.0 * s["b"][wide] + (p.fwhm_px if math.isfinite(p.fwhm_px) else 3.0)
+            large.append(np.column_stack([xy[-1][wide], reach]))
+            large_owner.append(np.full(len(wide), n))
             area = float(p.shape[0] * p.shape[1])
             widths.append(p.fwhm_px)
         points = np.concatenate(xy)
@@ -352,6 +362,9 @@ class SkyIndex:
         self.tree = cKDTree(points) if len(points) else None
         good = [w for w in widths if math.isfinite(w)]
         self.radius = max(1.5, 0.75 * float(np.median(good))) if good else 3.0
+        # A saturated star is larger than the radius, which is made for its centre: an event at the edge of the core
+        # found no partner. Twice the rms half-width is the outline of a uniform disc.
+        self.large, self.large_owner = np.concatenate(large), np.concatenate(large_owner)
         self.per_frame = len(points) / max(1, len(aligned)) * math.pi * self.radius**2 / area
 
     def count(self, eid: int, x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, int]:
@@ -361,7 +374,11 @@ class SkyIndex:
             return np.zeros(len(x), int), others if self.tree is not None else 0
         me = self.ids.index(eid) if eid in self.ids else -1
         near = self.tree.query_ball_point(np.column_stack([x, y]), self.radius)
-        return np.array([len({int(self.owner[j]) for j in hits} - {me}) for hits in near]), others
+        frames = [{int(self.owner[j]) for j in hits} for hits in near]
+        for (sx, sy, reach), n in zip(self.large, self.large_owner, strict=True):
+            for i in np.flatnonzero(np.hypot(x - sx, y - sy) <= reach):
+                frames[i].add(int(n))
+        return np.array([len(f - {me}) for f in frames]), others
 
 
 @dataclass(slots=True)
@@ -393,7 +410,7 @@ class _Hit:
 
 class CosmicRayEngine(Engine):
     key = "cosmic_ray"
-    version = "1.4"
+    version = "1.5"
     title = "Cosmic rays"
     summary = "Finds sharp one-time pixel events and separates them from hot pixels, stars and trails."
     description = (
@@ -402,8 +419,9 @@ class CosmicRayEngine(Engine):
         "of its own colour, and is kept when it is sharper than the sharpest stars of the same frame allow. "
         "Connected pixels are joined into events. An event that repeats at the same sensor pixel in other frames is a "
         "hot or unstable pixel; one that has a star at the same place in the sky is not a hit; one on a long streak "
-        "belongs to a trail. What remains was seen once, as a cosmic-ray hit would be. Natural radioactivity in the "
-        "camera leaves identical marks."
+        "belongs to a trail. Whatever lies on or right beside a saturated star is left out, because the cut-off core "
+        "looks sharp. What remains was seen once, as a cosmic-ray hit would be. Natural radioactivity in the camera "
+        "leaves identical marks."
     )
     min_exposures = 1
     params = (
@@ -534,14 +552,19 @@ class CosmicRayEngine(Engine):
             assert e.id is not None
             ctx.progress(middle + (end - middle) * n / len(usable), f"Judging events in {e.name}")
             p = measured[e.id]
-            ev = join_pixels(library.lists(survey, e, p, ctx.check_cancelled).bright, survey.width, threshold)
+            listed = library.lists(survey, e, p, ctx.check_cancelled)
+            ev = join_pixels(listed.bright, survey.width, threshold)
             tally.n_frames += 1
             exposure_time += e.exposure_s or 0.0
             if len(ev) == 0:
                 continue
-            others = survey.bright[ev.pixels["index"]].astype(int) - 1  # this frame itself is in the count
+            index = ev.pixels["index"].astype(np.int64)
+            clipped = det.in_discs(index % survey.width, index // survey.width, listed.stars)
+            others = survey.bright[index].astype(int) - ~clipped  # this frame itself is in the count, but not under such a star
             repeating = others >= needed if needed is not None else np.zeros(len(others), bool)
             share = np.bincount(ev.label, ev.pixels["excess"] * repeating, len(ev)) / ev.total
+            # Most of the light, so that a track which only crosses the star is kept.
+            on_star = np.bincount(ev.label, ev.pixels["excess"] * clipped, len(ev)) >= 0.5 * ev.total
             repeats = others[ev.peak]
             cx, cy = (ev.box[:, 0] + ev.box[:, 2]) / 2, (ev.box[:, 1] + ev.box[:, 3]) / 2
             extent = np.hypot(ev.box[:, 2] - ev.box[:, 0], ev.box[:, 3] - ev.box[:, 1]) + 1
@@ -558,7 +581,8 @@ class CosmicRayEngine(Engine):
             fwhm = p.fwhm_px if math.isfinite(p.fwhm_px) else 3.0
             moved = other_fields or moved_of[e.id] >= 2 * max(1.5, fwhm) * p.scale
             classes = classify(
-                n_other, repeats, share, moved, sky_frames, sky_needed, near_segments(cx, cy, streaks(p)), extent
+                n_other, repeats, share, moved, sky_frames, sky_needed, near_segments(cx, cy, streaks(p)), extent,
+                on_star,
             )
             tally.classes.update(classes.tolist())
             n_once += int(np.isin(classes, (HIT, UNVERIFIED)).sum())

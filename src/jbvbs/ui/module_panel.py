@@ -13,7 +13,7 @@ from .engine_info import EngineInfo
 from .jobs import JobInfo
 from .kit import Fold, Tag
 from .params import ParamForm
-from .widgets import NoteList, button, column, label, row, set_prop
+from .widgets import NoteList, button, column, label, plain_tip, row, set_prop
 
 if TYPE_CHECKING:
     from .analysis import AnalysisPage
@@ -71,7 +71,7 @@ class ModulePanel(QWidget):
         self.summary.setVisible(bool(info.summary))
         text, technical = run_facts.plain_error(info.error)
         self.problem.set_texts([text] if text else [], "error")
-        self.problem.setToolTip(technical)
+        self.problem.setToolTip(plain_tip(technical))
         for w in (self.runner, self.method, self.needs):
             w.setVisible(info.error is None)
         self.description.setText(info.description)
@@ -111,7 +111,7 @@ class ModulePanel(QWidget):
             text, technical = run_facts.plain_error(last.error)
             self.error.setText(text)
             set_prop(self.error, "role", "error" if run_facts.went_wrong(last.status) else "dim")
-            self.error.setToolTip(technical)
+            self.error.setToolTip(plain_tip(technical))
             self.error.setVisible(bool(text))
 
     def _job_text(self, job: JobInfo) -> str:

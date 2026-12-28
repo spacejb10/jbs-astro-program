@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from html import escape
 from typing import Any
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPersistentModelIndex, QSize, Qt
@@ -165,6 +166,12 @@ class Scroll(QScrollArea):
         return QSize(self.inner.minimumSizeHint().width() + 12, 80)
 
 
+def plain_tip(text: str) -> str:
+    """A tooltip for text that comes from a file. Qt shows text with tags as a web page, and would load the pictures it names,
+    also from another computer. This makes the tags visible instead."""
+    return f"<span style='white-space:pre-wrap'>{escape(text)}</span>" if "<" in text else text
+
+
 class ElidedLabel(QLabel):
     """One line that shortens in the middle, for paths. The full text is in the tooltip."""
 
@@ -175,7 +182,7 @@ class ElidedLabel(QLabel):
         self.setText(text)
 
     def setText(self, text: str) -> None:
-        self.setToolTip(text)
+        self.setToolTip(plain_tip(text))
         super().setText(text)
 
     def paintEvent(self, _event: Any) -> None:
@@ -240,8 +247,8 @@ class KeyValues(QWidget):
             value = label(r[1], "missing" if faint else None, wrap=True, selectable=True)
             value.setFont(theme.ui_font(13, tabular=True))
             if len(r) > 2:
-                name.setToolTip(r[2])
-                value.setToolTip(r[2])
+                name.setToolTip(plain_tip(r[2]))
+                value.setToolTip(plain_tip(r[2]))
             self._grid.addWidget(name, i, 0, Qt.AlignmentFlag.AlignTop)
             self._grid.addWidget(value, i, 1, Qt.AlignmentFlag.AlignTop)
 
@@ -398,18 +405,20 @@ class RecordsModel(QAbstractTableModel):
     def headerData(
         self, section: int, orientation: Qt.Orientation, role: int = Qt.ItemDataRole.DisplayRole
     ) -> Any:
-        if orientation is Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole:
+        # Qt asks for column 0 even where an empty table has no columns at all.
+        if orientation is Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole and 0 <= section < len(self.keys):
             key = self.keys[section]
             return self._headers.get(key, key.replace("_", " ").capitalize())
         return None
 
     def data(self, index: Index, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
+        if not (0 <= index.row() < len(self.records) and 0 <= index.column() < len(self.keys)):
+            return None
         key = self.keys[index.column()]
         if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
             v = self.records[index.row()].get(key)
-            if isinstance(v, (list, tuple)):
-                return ", ".join(fmt.number(x) for x in v)
-            return "–" if fmt.missing(v) else fmt.number(v)
+            text = ", ".join(fmt.number(x) for x in v) if isinstance(v, (list, tuple)) else "–" if fmt.missing(v) else fmt.number(v)
+            return plain_tip(text) if role == Qt.ItemDataRole.ToolTipRole else text
         if role == Qt.ItemDataRole.TextAlignmentRole and key in self._numeric:
             return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         return None

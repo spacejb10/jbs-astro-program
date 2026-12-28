@@ -26,7 +26,7 @@ from ..core.errors import JbvbsError
 from . import palettes, theme
 from .deep_sky_scene import crop, image_of, paint_names
 from .viewer_scene import _curves
-from .widgets import sort_missing_last
+from .widgets import plain_tip, sort_missing_last
 
 NOT_KNOWN = "Not known"
 FURTHEST = "Furthest visible here"
@@ -108,14 +108,15 @@ class WallModel(QAbstractListModel):
         return 0 if parent.isValid() else len(self.things)
 
     def data(self, index: QModelIndex | QPersistentModelIndex, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
-        if not index.isValid():
+        if not (index.isValid() and 0 <= index.row() < len(self.things)):
             return None
         t = self.things[index.row()]
         if role == Qt.ItemDataRole.DisplayRole:
             return t.name
         if role in (Qt.ItemDataRole.ToolTipRole, Qt.ItemDataRole.AccessibleTextRole):
             badge = [FURTHEST] if t is self.furthest else []
-            return "\n".join([*badge, *(c for c in caption(t) if c), type_text(t)])
+            text = "\n".join([*badge, *(c for c in caption(t) if c), type_text(t)])
+            return plain_tip(text) if role == Qt.ItemDataRole.ToolTipRole else text
         return None
 
     def picture(self, t: ds.Thing, size: int) -> QImage:

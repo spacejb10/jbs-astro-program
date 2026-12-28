@@ -50,6 +50,7 @@ from .widgets import (
     inform,
     label,
     make_table,
+    plain_tip,
     row,
 )
 
@@ -854,7 +855,7 @@ class SolarPage(Page):
         source = {NOW: "Picture: courtesy of NASA/SDO and the AIA, EVE and HMI science teams. Groups: NOAA SWPC.", SPOTS: "Data: NOAA SWPC.", ACTIVITY: "Data: NOAA SWPC.",
                   STATION: "Orbit: CelesTrak. Transits calculated on this computer."}.get(self.chips.key, "Calculated on this computer, not measured.")  # fmt: skip
         self.status.setText(f"{source} Times in {zone}.")
-        self.status.setToolTip(self.status.text())
+        self.status.setToolTip(plain_tip(self.status.text()))
 
     def _credits(self) -> None:
         inform(self, "Credits",

@@ -28,7 +28,7 @@ from . import theme
 from .curve_extras import BELOW, BESIDE, OVER, Extras, min_height
 from .legend import Key, Legend
 from .time_ticks import clock, nice_seconds
-from .widgets import Scroll
+from .widgets import Scroll, plain_tip
 
 MAX_OVERLAID = 3
 MAX_CURVES = 8
@@ -210,7 +210,7 @@ class CurvePlot(QWidget):
         fm = QFontMetricsF(theme.ui_font(12))
         text = fm.elidedText(self.names[number], Qt.TextElideMode.ElideMiddle, NAME_WIDTH - 12)
         item = self.graphics.addLabel(escape(text), row=number, col=0, color=theme.TEXT, size="12px", justify="left")
-        item.setToolTip(self.names[number])
+        item.setToolTip(plain_tip(self.names[number]))
 
     def _origin(self) -> float:
         starts = [float(np.nanmin(t)) for c in self.curves if np.isfinite(t := cv.times(c, self._system())).any()]

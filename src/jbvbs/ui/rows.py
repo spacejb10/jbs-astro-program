@@ -9,7 +9,7 @@ from typing import Any
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 
 from . import theme
-from .widgets import Index, sort_missing_last
+from .widgets import Index, plain_tip, sort_missing_last
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,7 +53,7 @@ class RowsModel(QAbstractTableModel):
     def headerData(
         self, section: int, orientation: Qt.Orientation, role: int = Qt.ItemDataRole.DisplayRole
     ) -> Any:
-        if orientation is Qt.Orientation.Horizontal:
+        if orientation is Qt.Orientation.Horizontal and 0 <= section < len(self.columns):
             if role == Qt.ItemDataRole.DisplayRole:
                 return self.columns[section].title
             if role == Qt.ItemDataRole.TextAlignmentRole and self.columns[section].right:
@@ -61,11 +61,13 @@ class RowsModel(QAbstractTableModel):
         return None
 
     def data(self, index: Index, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
+        if not (0 <= index.row() < len(self.rows) and 0 <= index.column() < len(self.columns)):
+            return None
         c, item = self.columns[index.column()], self.rows[index.row()]
         if role == Qt.ItemDataRole.DisplayRole:
             return c.text(item)
         if role == Qt.ItemDataRole.ToolTipRole and c.tip:
-            return c.tip(item) or None
+            return plain_tip(c.tip(item) or "") or None
         if role == Qt.ItemDataRole.FontRole:
             return self._mono if c.mono else self._tabular
         if role == Qt.ItemDataRole.DecorationRole and c.icon:

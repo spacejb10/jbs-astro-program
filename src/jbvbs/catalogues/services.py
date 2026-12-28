@@ -49,6 +49,7 @@ VSX_LIMIT = 200
 SIMBAD_RADIUS = 60.0
 SIMBAD_LIMIT = 1000
 SKYBOT_RADIUS = 360.0  # arcsec
+SKYBOT_ROUNDING = 256.0  # arcsec: half of 0.1 degrees in both directions, by Pythagoras
 
 
 @dataclass(slots=True)
@@ -346,12 +347,15 @@ def skybot(client: Client, ra: float, dec: float, jd_utc: float) -> Cone:
     """Known solar-system objects seen from the centre of the Earth (IAU code 500) at this time.
 
     The observing site is not sent. The parallax this ignores is added to the matching tolerance instead.
-    The time is rounded to 0.0001 d (9 s).
+    The time is rounded to 0.0001 d (9 s). An exact position and time of something near the Earth would tell where it was seen
+    from, so the position is rounded to 0.1 degrees, the circle is wider by as much, and distances are worked out here.
     """
+    about_ra, about_dec = round(ra, 1) % 360, round(dec, 1)
+    radius = SKYBOT_RADIUS + SKYBOT_ROUNDING
     params = {
-        "-ra": _rounded(ra),
-        "-dec": f"{dec:.4f}",
-        "-rd": f"{SKYBOT_RADIUS / 3600:.4f}",
+        "-ra": f"{about_ra:.1f}",
+        "-dec": f"{about_dec:.1f}",
+        "-rd": f"{radius / 3600:.4f}",
         "-ep": f"{jd_utc:.4f}",
         "-loc": "500",
         "-filter": "120",  # leave out objects whose predicted place is uncertain by more than 120 arcsec
@@ -362,4 +366,5 @@ def skybot(client: Client, ra: float, dec: float, jd_utc: float) -> Cone:
         "-from": "fits-investigation-client",
     }
     a = client.fetch(SKYBOT, params, parse_skybot)
-    return Cone(_build(a.payload, ra, dec, "name", "number", "ra", "dec"), SKYBOT_RADIUS, a)
+    near = [s for s in _build(a.payload, ra, dec, "name", "number", "ra", "dec") if s.separation <= SKYBOT_RADIUS]
+    return Cone(near, SKYBOT_RADIUS, a)

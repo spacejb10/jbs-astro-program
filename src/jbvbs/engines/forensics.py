@@ -400,7 +400,7 @@ _FRAME_KINDS: dict[str, tuple[str, str, list[str], str]] = {
 
 class ForensicsEngine(Engine):
     key = "forensics"
-    version = "1.2"
+    version = "1.3"
     title = "Image forensics"
     summary = "Maps sensor defects and checks every frame for focus, tracking, sky, damage and setting changes."
     description = (

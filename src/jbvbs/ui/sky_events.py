@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QCheckBox, QComboBox, QLineEdit, QSizePolicy, QWid
 
 from ..catalogues import events as ev
 from ..catalogues import identity as idn
+from ..core import privacy
 from ..reporting.text import csv_text, write_csv
 from . import exports, kit, theme
 from . import format as fmt
@@ -31,7 +32,7 @@ from .params import guard_wheel
 from .registry import PageEntry
 from .rows import RowColumn, RowsModel
 from .sky_lists import SkyLists, now_jd
-from .widgets import KeyValues, NoteList, button, column, hline, inform, label, make_table, row
+from .widgets import KeyValues, NoteList, button, column, hline, inform, label, make_table, plain_tip, row
 
 LOCAL, UTC_TIME = "local", "utc"
 NORTH, SOUTH = "north", "south"
@@ -276,6 +277,11 @@ class Prediction:
     site: tuple[float, float] | None
 
 
+def rough(site: Any) -> tuple[float, float] | None:
+    """The place to 0.1 degrees (11 km). Which events are listed would otherwise tell more than that to whoever gets the list."""
+    return None if site is None else (privacy.coarse(site.lat_deg), privacy.coarse(site.lon_deg))  # type: ignore[return-value]
+
+
 class SkyEventsPage(Page):
     def __init__(self, ctx: AppContext, entry: PageEntry):
         super().__init__(ctx, entry)
@@ -362,7 +368,7 @@ class SkyEventsPage(Page):
     def _combo(self, name: str, items: Sequence[tuple[Any, str]], memory: str, default: Any) -> QComboBox:
         c = QComboBox()
         c.setAccessibleName(name)
-        c.setToolTip(name)
+        c.setToolTip(plain_tip(name))
         for key, text in items:
             c.addItem(text, key)
         kept = kit.recall(memory, default)
@@ -520,7 +526,7 @@ class SkyEventsPage(Page):
             from ..photometry.timing import resolve_site
 
             found = resolve_site(store.exposures(ds) if ds is not None else [], settings)
-            site = (found.lat_deg, found.lon_deg) if found else None
+            site = rough(found)
             p = ev.predict(lists, start, days, site, only and site is not None, wanted)
             return Prediction(rows_of(lists, p), ev.unpredictable(lists, start), site)
 
@@ -618,7 +624,7 @@ class SkyEventsPage(Page):
         old = then is not None and (datetime.now(UTC) - then).days > STALE_AFTER
         text = f"{fmt.count(n, 'object')} with an event in the next {self.when.text}, each with its next one. Predicted from catalogues, not measured."
         self.status.setText(f"{text} Lists from {fmt.date(lists.fetched)}{', update them in the menu' if old else ''}.")
-        self.status.setToolTip(self.status.text())
+        self.status.setToolTip(plain_tip(self.status.text()))
 
     def resizeEvent(self, event: Any) -> None:
         super().resizeEvent(event)

@@ -149,3 +149,257 @@ def test_lists_leave_out_the_place_only_where_it_says_little():
     assert list_title(c) == "Straight track of 29 pixels"
     c.category = "variable_star"
     assert list_title(c) == c.title
+
+
+# ---- groups ------------------------------------------------------------------------------------
+def many(window, app, n, **changes):
+    """Bookkeeping rows of one kind, stored as a run does it."""
+    from test_ui import filled
+    from test_ui_results import bare
+
+    ds, store = filled(window, app, 2), window.ctx.store
+    items = [bare(category="satellite", title=f"Test trail in Light_{i:04d}.fit", dedupe_key=f"test {i}", **changes) for i in range(n)]
+    items[n // 2].quality = "high"
+    run = store.start_run(ds, "satellite", "0", {})
+    ids = store.save_candidates(ds, run, "satellite", items)
+    store.finish_run(run, "completed")
+    window.ctx.data_changed.emit()
+    return ds, ids, open_page(window, app, "candidates")
+
+
+def test_similar_findings_share_one_line_and_the_strongest_stays_on_top(window, app):
+    from jbvbs.ui.candidate_groups import Group
+
+    _ds, ids, page = many(window, app, 79)
+    rows = page.model.rows
+    assert len(rows) == 2, "one strong finding, and one line for the 78 weak ones"
+    assert rows[0].id == ids[39] and rows[0].quality == "high"
+    assert isinstance(rows[1], Group) and len(rows[1].members) == 78 and rows[1].title == "Test trail"
+    assert "79 candidates" in page.count.text()
+    page.model.toggle(rows[1])
+    assert page.model.rowCount() == 80
+    page.model.toggle(page.model.rows[1])
+    assert page.model.rowCount() == 2
+
+
+def test_a_link_to_a_grouped_finding_opens_its_group(window, app):
+    _ds, ids, page = many(window, app, 12)
+    page.activate(candidate_id=ids[2])
+    settle(app)
+    assert [c.id for c in page.selected()] == [ids[2]]
+
+
+def test_sorting_keeps_the_groups_together(window, app):
+    from PySide6.QtCore import Qt
+
+    from jbvbs.ui.candidate_groups import Group
+
+    _ds, _ids, page = many(window, app, 12)
+    page.model.toggle(page.model.rows[1])
+    page.model.sort(2, Qt.SortOrder.DescendingOrder)
+    assert isinstance(page.model.rows[0], Group) and page.model.rows[-1].quality == "high"
+    assert len(page.model.rows) == 13
+
+
+def test_a_few_findings_or_different_ones_are_not_hidden_in_a_group():
+    from test_ui_results import bare
+
+    from jbvbs.ui.candidate_groups import arrange
+
+    few = [bare(title=f"Test trail in {i}.fit") for i in range(3)]
+    other = [bare(title=t) for t in ("One test", "Another test", "A third test", "A fourth test")]
+    assert arrange([*few, *other], set(), {}) == [*few, *other]
+
+
+def test_findings_the_newest_run_no_longer_lists_stand_apart(window, app):
+    from jbvbs.ui.candidate_groups import Group
+
+    ds, _ids, page = many(window, app, 12)
+    store = window.ctx.store
+    run = store.start_run(ds, "satellite", "1", {})
+    store.finish_run(run, "completed")
+    window.ctx.data_changed.emit()
+    settle(app, lambda: page.model.rowCount() == 1)
+    (group,) = page.model.rows
+    assert isinstance(group, Group) and len(group.members) == 12 and "not found again" in group.title
+
+
+# ---- deciding ----------------------------------------------------------------------------------
+def test_one_click_says_not_real_and_it_can_be_undone(window, app):
+    _ds, _ids, page = three(window, app)
+    store, first = window.ctx.store, page.model.rows[0].id
+    page._select([0])
+    page.head.not_real.click()  # no question in between
+    settle(app, lambda: store.candidate(first).status == "dismissed")
+    assert store.candidate(first).status_reason == "Not real"
+    settle(app, lambda: page.model.rowCount() == 2)
+    page.go_back.click()
+    settle(app)
+    page.head.reopen.click()
+    settle(app, lambda: store.candidate(first).status == "new")
+
+
+def test_not_real_works_for_a_whole_group(window, app):
+    _ds, ids, page = many(window, app, 12)
+    page._select([1])
+    assert len(page.selected()) == 11
+    page.head.not_real.click()
+    store = window.ctx.store
+    settle(app, lambda: sum(store.candidate(i).status == "dismissed" for i in ids) == 11)
+    settle(app, lambda: page.model.rowCount() == 1)
+    assert page.model.rows[0].quality == "high"
+
+
+# ---- what one finding says -----------------------------------------------------------------------
+def test_the_first_sentence_says_what_it_might_be_and_how_sure_we_are():
+    from jbvbs.ui.names import opening
+
+    for kind in CATEGORY_LABELS:
+        texts = {}
+        for q, word in (("high", "strong"), ("medium", "moderate"), ("low", "weak")):
+            c = record(kind)
+            c.quality = q
+            texts[q] = opening(c)
+            assert word in texts[q] and texts[q].count(".") <= 2, texts[q]
+            assert not any(w in texts[q].lower() for w in ("confirmed", "proven", "discover", "%")), texts[q]
+        assert len(set(texts.values())) == 3
+
+
+def test_the_page_starts_with_the_sentence_and_folds_the_numbers(window, app):
+    from PySide6.QtWidgets import QLabel
+    from test_ui_results import bare
+
+    from jbvbs.core.models import Measurement
+    from jbvbs.ui.candidate_detail import Detail, MeasurementGrid
+    from jbvbs.ui.kit import Fold
+    from jbvbs.ui.names import opening
+
+    _ds, _ids, page = three(window, app)
+    c = bare(id=1, uid="ANO-000001", measurements=[Measurement("Test count", 3)], quality_reasons=["Test reason with 7 sigma"])
+    page.detail.show_detail(Detail(c), {})
+    settle(app)
+    assert page.detail._lay.itemAt(0).widget().text() == opening(c)
+    maths = [f for f in page.detail.findChildren(Fold) if f.head.text() == "Show the maths"][-1]  # the first is on its way out
+    assert not maths.is_open
+    grids = page.detail.findChildren(MeasurementGrid)
+    assert grids and all(maths.isAncestorOf(g) for g in grids)
+    reason = next(w for w in page.detail.findChildren(QLabel) if w.text() == "Test reason with 7 sigma")
+    assert maths.isAncestorOf(reason)
+
+
+def test_a_number_stands_right_beside_its_name(app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QLabel
+
+    from jbvbs.core.models import Measurement
+    from jbvbs.ui.candidate_detail import MeasurementGrid
+
+    grid = MeasurementGrid([Measurement("Pixels", 3, "px"), Measurement("Frames with the same pixel raised", 0), Measurement("A name " * 12, 1)])
+    for width in (320, 520, 1100):
+        grid.resize(width, 300)
+        grid.show()
+        app.processEvents()
+        for r in range(3):
+            name, value = (grid.layout().itemAtPosition(2 * r, i).widget() for i in (0, 1))
+            assert isinstance(name, QLabel)
+            ink = name.mapTo(grid, name.rect().topRight()).x()  # names end at the right edge of their column
+            assert name.alignment() & Qt.AlignmentFlag.AlignRight
+            assert 0 < value.x() - ink <= 20 and value.x() < 280
+    grid.close()
+
+
+# ---- the picture of a trail ----------------------------------------------------------------------
+LINE = {"type": "line", "x1": 100.0, "y1": 50.0, "x2": 2900.0, "y2": 1850.0}
+
+
+def test_the_whole_trail_is_in_the_picture():
+    from jbvbs.core.models import Sighting
+    from jbvbs.ui.cutouts import window_of
+
+    x0, y0, x1, y1 = window_of(Sighting(1, 1500.0, 950.0, shape=LINE), 3000, 2000)
+    assert x0 < 100 and y0 < 50 and x1 > 2900 and y1 > 1850 and x0 >= 0 and y0 >= 0 and x1 <= 3000 and y1 <= 2000
+    flat = {**LINE, "y1": 900.0, "y2": 900.0}
+    x0, y0, x1, y1 = window_of(Sighting(1, 1500.0, 900.0, shape=flat), 3000, 2000)
+    assert x1 - x0 > 2800 and y1 - y0 > 300, "a level trail still shows some sky above and below"
+
+
+def test_a_large_piece_is_averaged_within_each_colour():
+    """Index arithmetic: every pixel holds the number of its colour."""
+    import numpy as np
+
+    from jbvbs.ui.cutouts import averaged
+
+    out = averaged(np.tile([[10, 20], [20, 30]], (40, 60)), "RGGB", 3, 5, 8)
+    assert out.shape == (3, 10, 15)
+    assert averaged(np.ones((80, 120)), None, 0, 0, 8).shape == (10, 15)
+    shifted = averaged(np.tile([[20, 10], [30, 20]], (40, 60)), "RGGB", 1, 0, 8)
+    assert [float(p.mean()) for p in shifted] == [10, 20, 30]
+
+
+def test_the_thin_line_runs_beside_the_trail_and_can_be_turned_off(window, app):
+    import math
+
+    import numpy as np
+
+    from jbvbs.ui import cutouts
+
+    c = cutouts.Cutout("test", 1500, 950, 0, 0, np.ones((200, 300)), step=10, line=(100, 50, 2900, 1850))
+    p = cutouts.Picture(c, np.zeros((200, 300), dtype=np.uint8), 300)
+    x1, y1, x2, y2 = p.beside()
+    along = math.hypot(2800, 1800) / 10
+    assert abs(math.hypot(x2 - x1, y2 - y1) - along) < 2
+    away = abs((x1 - 10) * 180 - (y1 - 5) * 280) / math.hypot(180, 280)
+    assert 4 <= away <= 14, "beside the trail, never on it"
+
+    strip = cutouts.CutoutStrip(window.ctx)
+    strip._show([c])
+    assert not strip.beside.isHidden() and strip.beside.isChecked()
+    assert all(w.line_shown for w in strip.findChildren(cutouts.Picture))
+    assert all(w.height() <= cutouts.TALL for w in strip.findChildren(cutouts.Picture))
+    strip.beside.setChecked(False)
+    assert not any(w.line_shown for w in strip.findChildren(cutouts.Picture))
+    strip.beside.setChecked(True)
+    strip._show([cutouts.Cutout("test", 2, 2, 0, 0, np.ones((6, 6)))])
+    assert strip.beside.isHidden()
+    strip.deleteLater()
+
+
+# ---- uncertain lines -----------------------------------------------------------------------------
+def uncertain_run(window, app, n_candidates):
+    from test_ui import filled
+    from test_ui_results import bare
+
+    ds, store = filled(window, app, 2), window.ctx.store
+    e = store.exposures(ds)[0]
+    run = store.start_run(ds, "satellite", "0", {})
+    items = [bare(category="satellite", title=f"Test trail {i}", dedupe_key=f"t{i}") for i in range(n_candidates)]
+    store.save_candidates(ds, run, "satellite", items)
+    line = {"file": e.name, "exposure_id": e.id, "x1": 1.0, "y1": 2.0, "x2": 90.0, "y2": 60.0, "length_px": 107.0, "width_px": 4.0,
+            "sigma": 11.0, "required_sigma": 10.5, "share_in_other_exposures": None, "why": "Test reason"}  # fmt: skip
+    store.finish_run(run, "completed", tables={"uncertain": [line, {**line, "x1": 5.0}]}, warnings=["3 trails is an unlikely number. Test"])
+    window.ctx.data_changed.emit()
+    return ds, open_page(window, app, "candidates")
+
+
+def test_uncertain_lines_are_counted_and_shown_only_when_asked_for(window, app):
+    _ds, page = uncertain_run(window, app, 1)
+    assert page.model.rowCount() == 1 and page.uncertain.text() == "Show uncertain ones (2)" and not page.uncertain.isChecked()
+    assert "unlikely number" in page.warning.text() and not page.warning.isHidden()
+    page.uncertain.setChecked(True)
+    assert page.model.rowCount() == 3 and [c.uid for c in page.model.rows[1:]] == [None, None]
+    page._select([1])
+    settle(app)
+    assert "too uncertain" in page.detail._lay.itemAt(0).widget().text()
+    assert page.head.not_real.isHidden() and page.head.reviewed.isHidden() and not page.export.isEnabled()
+    page._select([0, 1])  # a decision about both only concerns the numbered one
+    page._set_status("reviewed")
+    settle(app, lambda: window.ctx.store.candidates()[0].status == "reviewed")
+    page.uncertain.setChecked(False)
+    assert page.model.rowCount() == 1
+
+
+def test_uncertain_lines_can_be_seen_when_nothing_else_was_found(window, app):
+    _ds, page = uncertain_run(window, app, 0)
+    assert not page.is_empty and page.model.rowCount() == 0
+    page.uncertain.setChecked(True)
+    assert page.model.rowCount() == 2

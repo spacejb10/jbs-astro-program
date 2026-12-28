@@ -152,11 +152,21 @@ def _report(job: ReportJob, rep: Reporter, cfg: settings.Settings) -> dict[str, 
     return {"path": str(out)}
 
 
+def watched(rep: Any, cfg: settings.Settings) -> Callable[[float, str], None]:
+    """Progress that also notices when the user switches online lookups off. It is called before every request."""
+
+    def progress(done: float, message: str) -> None:
+        cfg.online_enabled = cfg.online_enabled and settings.load().online_enabled
+        rep.progress(done, message)
+
+    return progress
+
+
 def _catalogue(job: CatalogueJob, rep: Reporter, cfg: settings.Settings) -> dict[str, Any]:
     from ..catalogues.crossmatch import crossmatch_candidates
     from ..core.store import Store
 
-    return crossmatch_candidates(Store(), job.candidate_ids, cfg, rep.progress)
+    return crossmatch_candidates(Store(), job.candidate_ids, cfg, watched(rep, cfg))
 
 
 def _plate_solve(job: PlateSolveJob, rep: Reporter, cfg: settings.Settings) -> dict[str, Any]:
@@ -180,7 +190,7 @@ def _identify(store: Any, dataset_id: int, run_ids: list[int | None], rep: Repor
     if not found:
         return {}
     try:
-        return crossmatch_candidates(store, [i for i in found if i is not None], cfg, rep.progress)
+        return crossmatch_candidates(store, [i for i in found if i is not None], cfg, watched(rep, cfg))
     except Cancelled:  # a kind of JbvbsError, so it must come first
         raise
     except JbvbsError as exc:

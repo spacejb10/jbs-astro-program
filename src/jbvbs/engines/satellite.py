@@ -36,7 +36,11 @@ SEARCH_SIDE = 1024  # longest side of the averaged image that is searched; doubl
 MIN_ROWS = 16  # shortest strip searched, in averaged pixels: with single pixels limited to 3 sigma, a couple of
 # star remnants in line cannot reach the threshold
 TRACE_SNR = 5.0  # a line found in the averaged image must also stand out when measured on the real pixels
-MAX_CHECKED = 1000  # lines per group that are looked up in the neighbouring frames
+MAX_CHECKED = 1000  # lines per group that are looked up in other frames
+STRUCTURED = 2.0  # parallels beside the line differ by this many times the pixel noise: a nebula or galaxy lies there
+CLEAR_CONTRAST = 5.0  # a line must exceed the ridges beside it by this factor to count without proof from other frames
+SAFE_CONTRAST = 10.0
+UNLIKELY_TRAILS, UNLIKELY_SHARE = 10, 0.2  # more trails than both of these are probably something else
 PRESENT_SHARE, ABSENT_SHARE = 0.5, 0.3  # brightness left at the same place in another frame
 SAME_ANGLE_DEG = 1.0
 MAX_TABLE_ROWS = 1000
@@ -96,6 +100,20 @@ def continuation(a: Seen, b: Seen, tolerance: float) -> float | None:
     return None
 
 
+def compared_with(i: int, n: int) -> list[int]:
+    """Which of ``n`` frames in time order are compared with frame i: two on each side and three spread over the rest.
+
+    Next door the sky is most alike, but one cloud or one more trail there would mislead. The distant ones are independent.
+    """
+    picks = {i - 2, i - 1, i + 1, i + 2} & set(range(n))
+    return sorted((picks | {(i + k * n // 4) % n for k in (1, 2, 3)}) - {i})
+
+
+def unlikely_number(n_trails: int, n_frames: int) -> bool:
+    """More trails than a night normally has. Satellites can be that many shortly after dusk with a wide field."""
+    return n_trails >= UNLIKELY_TRAILS and n_trails > UNLIKELY_SHARE * n_frames
+
+
 # ---- what kind of line is it? ---------------------------------------------------------------------------------
 @dataclass(slots=True)
 class Features:
@@ -117,6 +135,8 @@ class Features:
     bright_star: bool = False  # passes through a bright star near its middle
     trailed_stars: float = 0.0  # share of the stars stretched in the same direction
     continues: bool = False  # goes on along the same line in another frame
+    structured: bool = False  # nebula, galaxy or the like beside the line
+    contrast: float = math.nan  # light of the line relative to the ridges beside it
 
 
 # Kinds that are not objects crossing the field. They are counted and tabulated instead of reported.
@@ -134,7 +154,7 @@ def classify(f: Features) -> str:
         return "trailed stars"
     # A line at the same sensor position AND the same sky position (field did not move) is a defect only if it also
     # runs exactly along a row or column.
-    if f.on_sensor and (f.field_moved or f.axis_angle < 0.3):
+    if f.on_sensor and ((f.field_moved and not f.on_sky) or f.axis_angle < 0.3):
         return "sensor line"
     if f.on_sky:
         return "diffraction spike" if f.bright_star else "sky structure"
@@ -160,10 +180,35 @@ TITLES = {
 }
 
 
+def uncertain(f: Features, significance: float, threshold: float) -> bool:
+    """Too weak to be listed. ``on_sky`` None means that the other frames could not decide whether the line is always there.
+
+    Such a line has to convince by itself: as wide as the stars, clear of whatever lies beside it, and either across
+    half of the frame, which no knot of a nebula is, or both long and strong.
+    """
+    if f.continues:
+        return False
+    clear = f.contrast >= CLEAR_CONTRAST  # NaN is not clear
+    if f.on_sky is False:
+        return f.structured and not clear
+    width_ok = 0.6 <= f.width_ratio <= (2 if f.structured else 3)
+    far = f.chord_share >= 0.5 or (f.chord_share >= 0.3 and significance >= 1.5 * threshold)
+    return not (clear and width_ok and far and not f.bright_star)
+
+
+def why_uncertain(f: Features, compared: int) -> str:
+    """In one plain sentence."""
+    if f.on_sky is False:
+        return "The nebula or galaxy beside it has ridges that are almost as strong."
+    if compared == 0:
+        return "There was no other exposure to compare it with, and it is too weak or too short to stand alone."
+    return "The other exposures do not show clearly whether it is always there, as a nebula or galaxy would be."
+
+
 def grade(f: Features, significance: float, threshold: float, compared: bool, stack: bool) -> tuple[str, list[str]]:
     """Strength of the evidence that something crossed the field, with the reasons.
 
-    High needs a wide margin, a long trail with a star-like width, and proof of absence in a neighbouring frame.
+    High needs a wide margin, a long trail with a star-like width, and proof of absence in other frames.
     """
     strong = significance >= 1.5 * threshold
     long_trail = f.chord_share >= 0.3 or f.continues
@@ -179,9 +224,11 @@ def grade(f: Features, significance: float, threshold: float, compared: bool, st
     if f.continues:
         reasons.append("It continues along the same line in another frame, at a matching speed.")
     if compared:
-        reasons.append("Nothing is visible at the same place on the sky in a neighbouring frame.")
+        reasons.append("Nothing is visible at the same place on the sky in other frames.")
     else:
-        weak.append("it could not be checked against a neighbouring frame")
+        weak.append("other frames could not show whether it is always there")
+    if f.structured and not f.contrast >= SAFE_CONTRAST:
+        weak.append("the nebula or galaxy beside it has similar ridges")
     if f.bright_star:
         weak.append("it passes through a bright star")
     if stack:
@@ -208,8 +255,11 @@ class _Trail:
     trials: int
     sky: Segment | None  # reference px
     neighbours: list[dict[str, Any]] = field(default_factory=list)
+    contrast: float = math.nan  # see lines.surroundings
+    structure: float = math.nan
     features: Features | None = None
     kind: str = ""
+    uncertain: bool = False
 
 
 @dataclass(slots=True)
@@ -235,15 +285,16 @@ def _width(p: FrameProducts) -> float:
 
 class SatelliteEngine(Engine):
     key = "satellite"
-    version = "1.1"
+    version = "1.2"
     title = "Satellite trails"
     summary = "Finds straight trails in single exposures and tests what could have made them."
     description = (
         "Known stars are hidden and the light along every possible straight line is added up, so trails too faint to "
         "see in single pixels are found as well. The threshold takes the very large number of lines tried into "
         "account. Each trail is then followed to both ends on the original pixels and its width, brightness, fading "
-        "and flashing are measured. The same place is checked in the neighbouring frames, which separates a passing "
-        "object from sensor defects, diffraction spikes and galaxies. Width, shape and parallel lines help to tell "
+        "and flashing are measured. The same place is checked in up to seven other frames, near and far in time, which "
+        "separates a passing object from sensor defects, diffraction spikes, nebulae and galaxies. Weak lines that stay "
+        "undecided are counted but not listed. Width, shape and parallel lines help to tell "
         "satellites, aircraft, meteors and cosmic-ray tracks apart."
     )
     min_exposures = 1
@@ -265,7 +316,8 @@ class SatelliteEngine(Engine):
     def run(self, ctx: AnalysisContext) -> EngineResult:
         out = EngineResult(
             limitations=[
-                "Not yet tested on real exposures with known trails.",
+                "Tried on one night of one camera so far.",
+                "A weak trail in front of a bright nebula or galaxy may be counted as uncertain instead of being listed.",
                 "The satellite is not identified. That needs its orbital elements for the date, an accurate observing "
                 "site and a clock good to about a second.",
                 "Trails that follow a pixel row or column to within a few hundredths of a degree over most of the frame "
@@ -282,6 +334,7 @@ class SatelliteEngine(Engine):
         done = 0
         limits: list[float] = []
         aside: Counter[str] = Counter()
+        doubtful = out.tables.setdefault("uncertain", [])
         searched = 0
         for group in groups:
             start, end = 0.3 + 0.7 * done / total, 0.3 + 0.7 * (done + len(group.exposures)) / total
@@ -292,6 +345,17 @@ class SatelliteEngine(Engine):
             raise InsufficientData("None of the selected frames could be searched. " + " ".join(ctx.warnings[:3]))
         for kind, n in aside.items():
             out.notes.append(f"{n} line(s) set aside as {SET_ASIDE[kind]}. They are listed in the table of lines.")
+        if doubtful:
+            out.notes.append(
+                f"{len(doubtful)} weak line(s) could not be decided and are not listed as candidates. \"Show uncertain ones\" on "
+                "the Candidates page shows them."
+            )
+        if unlikely_number(len(out.candidates), searched):
+            ctx.warn(
+                f"{len(out.candidates)} trails in {searched} frame(s) is an unlikely number. Many of them are probably not trails "
+                "but a nebula, a galaxy or the edges of bright stars. Look at a few before you trust the list. Only wide fields "
+                "shortly after dusk or before dawn really show this many satellites."
+            )
         if limits:
             depth = float(np.median(limits))
             text = f"a trail crossing the whole frame needed about {depth:.3g} ADU per raw pixel of its length to be found"
@@ -304,6 +368,7 @@ class SatelliteEngine(Engine):
             Measurement("Frames searched", searched),
             Measurement("Trails reported", len(out.candidates)),
             Measurement("Frames with a reported trail", len(with_trail)),
+            Measurement("Uncertain lines, not listed", len(doubtful)),
             Measurement("Lines set aside", sum(aside.values()), note="Repeating or instrumental, see notes."),
             Measurement(
                 "Faintest full-length trail detectable", float(np.median(limits)) if limits else None,
@@ -335,7 +400,7 @@ class SatelliteEngine(Engine):
                 "tied to one exposure, so no speeds are given."
             )
         if len(group.exposures) < 2:
-            out.notes.append(f"{group.label}: only one frame, so nothing could be compared with a neighbouring frame.")
+            out.notes.append(f"{group.label}: only one frame, so nothing could be compared with another frame.")
         exposures = [e for e in group.exposures if e.id in frames]
         ps = [frames[e.id] for e in exposures if e.id is not None]
         trails: list[_Trail] = []
@@ -444,7 +509,9 @@ class SatelliteEngine(Engine):
             )  # the wings of a bright trail can raise a second alarm that leads back to the same trail
             if t is not None and not known and t.snr >= TRACE_SNR and t.segment.length >= shortest:
                 sky = None if p.transform is None else t.segment.mapped(p.transform)
-                found.append(_Trail(e, p, t, hit.significance, threshold, hit.trials, sky))
+                core = int(np.clip(round(1.2 * (t.fwhm if np.isfinite(t.fwhm) else _width(p))), 1, 40))
+                contrast, structure = lines.surroundings(image.sub, t.segment, core, image.hidden, noise)
+                found.append(_Trail(e, p, t, hit.significance, threshold, hit.trials, sky, contrast=contrast, structure=structure))
                 blocked = self._to_binned(lines.lengthen(t.segment, 2.0 * block), block)
                 wide = max(1.5, 1.5 * (t.fwhm if np.isfinite(t.fwhm) else _width(p)) / block + 1)
                 good &= ~lines.mask_segment(z.shape, blocked, wide)
@@ -464,17 +531,16 @@ class SatelliteEngine(Engine):
         self, ctx: AnalysisContext, exposures: list[Exposure], ps: list[FrameProducts], trails: list[_Trail],
         factors: dict[int, Factor], out: EngineResult, label: str, progress: Callable[[float, str], None],
     ) -> None:  # fmt: skip
-        """Measure the light at the same sky and sensor position in the frames just before and after."""
+        """Measure the light at the same sky and sensor position in other frames, near and far in time."""
         index = {e.id: i for i, e in enumerate(exposures)}
         chosen = sorted(trails, key=lambda t: -t.significance)
         if len(chosen) > MAX_CHECKED:
-            out.notes.append(f"{label}: only the {MAX_CHECKED} strongest of {len(chosen)} lines were checked in neighbouring frames.")
+            out.notes.append(f"{label}: only the {MAX_CHECKED} strongest of {len(chosen)} lines were checked in other frames.")
         jobs: dict[int, list[_Trail]] = {}
         for t in chosen[:MAX_CHECKED]:
             i = index[t.exposure.id]
-            for j in (i - 1, i + 1):
-                if 0 <= j < len(ps):
-                    jobs.setdefault(j, []).append(t)
+            for j in compared_with(i, len(ps)):
+                jobs.setdefault(j, []).append(t)
         for n, (j, wanted) in enumerate(sorted(jobs.items())):
             e, p = exposures[j], ps[j]
             progress(n / len(jobs), f"Comparing with {e.name}")
@@ -510,24 +576,33 @@ class SatelliteEngine(Engine):
         t.neighbours.append(entry)
 
     @staticmethod
-    def _verdict(neighbours: list[dict[str, Any]], place: str, margin: float = math.inf) -> bool | None:
-        """True: present in a neighbouring frame. False: shown to be absent. None: not decided.
+    def _verdict(neighbours: list[dict[str, Any]], place: str, margin: float = math.inf, structured: bool = False) -> bool | None:
+        """True: present in other frames. False: shown to be absent. None: not decided.
 
-        ``margin`` is the share of its light the line can lose before it falls below the detection limit. When a
-        neighbouring frame certainly shows more than that, the line stands out only because of light that is always
-        there, such as a nebula.
+        ``margin`` is the share of its light the line can lose before it falls below the detection limit. When
+        another frame certainly shows more than that, the line stands out only because of light that is always there,
+        such as a nebula. With three or more frames their middle value counts, and its uncertainty comes from how much
+        they differ: beside a nebula the errors of the single values are not to be trusted. With fewer frames one is
+        enough to show presence; absence needs two where the background is ``structured``.
         """
-        absent = False
-        for n in neighbours:
-            if place not in n:
-                continue
-            share, err = n[place], n[f"{place}_err"]
-            if share >= PRESENT_SHARE and share >= 5 * err:
-                return True
-            if share > margin and share >= 3 * err:
-                return True
-            absent |= share + 2 * err < ABSENT_SHARE
-        return False if absent else None
+        got = [(n[place], n[f"{place}_err"]) for n in neighbours if place in n]
+        if not got:
+            return None
+
+        def present(share: float, err: float) -> bool:
+            return (share >= PRESENT_SHARE and share >= 5 * err) or (share > margin and share >= 3 * err)
+
+        shown = sum(present(*g) for g in got)
+        if len(got) < 3:
+            absent = sum(share + 2 * err < ABSENT_SHARE for share, err in got)
+            return True if shown else False if absent >= (2 if structured else 1) else None
+        values = np.array([g[0] for g in got])
+        middle = float(np.median(values))
+        spread = lines.MAD_TO_SIGMA * float(np.median(np.abs(values - middle)))
+        err = 1.25 * max(spread, float(np.median([g[1] for g in got]))) / math.sqrt(len(got))
+        if shown >= 2 or middle >= 3 * err and middle >= min(PRESENT_SHARE, margin):
+            return True
+        return False if middle + 2 * err < ABSENT_SHARE else None
 
     def _interpret(self, exposures: list[Exposure], trails: list[_Trail]) -> None:
         for t in trails:
@@ -539,7 +614,11 @@ class SatelliteEngine(Engine):
         star = _width(p)
         full = lines.chord(seg, p.shape[1], p.shape[0])
         near = max(4.0, 2 * star)
-        on_sensor, on_sky = self._verdict(t.neighbours, "sensor"), self._verdict(t.neighbours, "sky", 1 - t.threshold / t.significance)
+        structured = bool(t.structure >= STRUCTURED)
+        # Only frames in which the sky lies elsewhere on the sensor can tell a defect from the sky.
+        moved = [n for n in t.neighbours if n.get("moved", 0.0) > n.get("resolution", math.inf)]
+        on_sensor = self._verdict(moved or t.neighbours, "sensor", structured=structured)
+        on_sky = self._verdict(t.neighbours, "sky", 1 - t.threshold / t.significance, structured)
         parallel, partner = 0, False
         blinks = 1e-3 / max(1, len(trails))
         for u in trails:
@@ -552,10 +631,11 @@ class SatelliteEngine(Engine):
                 partner |= bool(beside and u.trace.period_fap < blinks)
                 continue
             # The same line found independently in any other frame is as good as a measurement next door.
-            if same_line(seg, other, near) and shared_length(seg, other) > 0.3:
-                on_sensor = True
-            if t.sky and u.sky and same_line(t.sky, u.sky, near) and shared_length(t.sky, u.sky) > 0.3:
+            sky_too = bool(t.sky and u.sky and same_line(t.sky, u.sky, near) and shared_length(t.sky, u.sky) > 0.3)
+            if sky_too:
                 on_sky = True
+            if same_line(seg, other, near) and shared_length(seg, other) > 0.3 and not (sky_too and moved):
+                on_sensor = True
         s = p.sources
         good = s["snr"] >= 20
         stretched = good & (s["a"] > 1.5 * s["b"]) & (np.abs((np.degrees(s["theta"]) - seg.angle + 90) % 180 - 90) <= 10)
@@ -575,7 +655,9 @@ class SatelliteEngine(Engine):
             axis_angle=min(flaps, 90 - flaps),
             on_sensor=on_sensor,
             on_sky=on_sky,
-            field_moved=any(n.get("moved", 0.0) > n.get("resolution", math.inf) for n in t.neighbours),
+            field_moved=bool(moved),
+            structured=structured,
+            contrast=t.contrast,
             bright_star=self._through_bright_star(p, seg, near),
             trailed_stars=float(stretched.sum() / good.sum()) if good.sum() >= 5 else 0.0,
         )
@@ -637,10 +719,16 @@ class SatelliteEngine(Engine):
         chains = self._chains(kept)
         sky = SkyMap(ctx.products, exposures, frames, group.reference_id)
         for chain, speed in chains:
+            for t in chain:
+                assert t.features is not None
+                t.uncertain = uncertain(t.features, t.significance, t.threshold)
+            if all(t.uncertain for t in chain):  # two doubtful lines do not prove each other
+                out.tables["uncertain"] += [self._doubtful(t) for t in chain]
+                continue
             if len(chain) > 1:
                 for t in chain:
                     assert t.features is not None
-                    t.features.continues = True
+                    t.features.continues, t.uncertain = True, False
                     t.kind = classify(t.features)
             out.candidates.append(self._candidate(ctx, chain, speed, sky, stack))
         for t in sorted(trails, key=lambda t: -t.significance):
@@ -652,7 +740,7 @@ class SatelliteEngine(Engine):
                 {
                     "file": t.exposure.name,
                     "reading": SET_ASIDE.get(t.kind, t.kind),
-                    "reported": "no" if t.kind in SET_ASIDE else "yes",
+                    "reported": "no" if t.kind in SET_ASIDE else "uncertain" if t.uncertain else "yes",
                     "x1": round(x1, 1), "y1": round(y1, 1), "x2": round(x2, 1), "y2": round(y2, 1),
                     "length_px": round(t.trace.segment.length * t.products.scale, 1),
                     "angle_deg": round(t.trace.segment.angle, 3),
@@ -661,6 +749,24 @@ class SatelliteEngine(Engine):
                     "required_sigma": round(t.threshold, 2),
                 }
             )  # fmt: skip
+
+    def _doubtful(self, t: _Trail) -> dict[str, Any]:
+        """One row of the table of uncertain lines, with all that the Candidates page needs to show it."""
+        assert t.features is not None
+        x1, y1, x2, y2 = self._raw_ends(t)
+        shares = [n["sky"] for n in t.neighbours if "sky" in n]
+        width = (t.trace.fwhm if np.isfinite(t.trace.fwhm) else _width(t.products)) * t.products.scale
+        return {
+            "file": t.exposure.name,
+            "exposure_id": t.exposure.id,
+            "x1": round(x1, 1), "y1": round(y1, 1), "x2": round(x2, 1), "y2": round(y2, 1),
+            "length_px": round(t.trace.segment.length * t.products.scale, 1),
+            "width_px": round(width, 2),
+            "sigma": round(t.significance, 1),
+            "required_sigma": round(t.threshold, 2),
+            "share_in_other_exposures": round(float(np.median(shares)), 2) if shares else None,
+            "why": why_uncertain(t.features, len(shares)),
+        }  # fmt: skip
 
     @staticmethod
     def _raw_ends(t: _Trail) -> tuple[float, float, float, float]:
@@ -819,7 +925,7 @@ class SatelliteEngine(Engine):
                         f"In {n['name']} the same {text} shows {100 * n[place]:.0f} +/- {100 * n[place + '_err']:.0f} % of this light."
                     ))  # fmt: skip
         if f.on_sensor is None and f.on_sky is None:
-            out.append(Evidence("No neighbouring frame could be used to test whether the line repeats."))
+            out.append(Evidence("No other frame could be used to test whether the line repeats."))
         if all(np.isfinite(v) for v in tr.taper):
             out.append(Evidence(
                 f"Brightness of the outer sixths relative to the middle: {tr.taper[0]:.2f} and {tr.taper[1]:.2f}."

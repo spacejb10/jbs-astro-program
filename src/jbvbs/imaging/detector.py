@@ -12,6 +12,10 @@ structure" ratio with fixed limits that are known to need changing for undersamp
 derivative is taken separately along four directions, so that thin tracks count as sharp too, and the limit r is
 measured on the stars of the same frame, per direction and per position in the colour cell. That does the job of the
 fine-structure test without assuming a star profile, a sampling or star colours.
+
+A saturated star breaks the assumption: its core is cut off flat, and unequally in each colour, so its pixels can look
+sharper than starlight. ``saturated_stars`` therefore finds the clipped stars on the raw pixels and measures how far
+each one reaches. A clipped particle hit is told from a star by its surroundings: a star is wrapped in its own light.
 """
 
 from __future__ import annotations
@@ -46,7 +50,7 @@ OTHER_FIELD = 0.3  # share of the short side beyond which two pointings are diff
 Progress = Callable[[float, str], None]
 Check = Callable[[], None]  # raises Cancelled
 
-PIXELS_VERSION = 2  # raise when anything below changes the result: older cache files are then ignored
+PIXELS_VERSION = 3  # raise when anything below changes the result: older cache files are then ignored
 
 BLOCK = 64  # raw px. 1024 pixels of one colour are sampled per block: level good to 0.04 sigma, noise to 2 %
 STRIP = 256  # rows handled at a time; must be even so that the colour pattern starts afresh in each strip
@@ -63,6 +67,10 @@ MIN_CAL_STARS = 20  # a 5th percentile of fewer values is meaningless
 _CAL_SNR = 50.0  # the ratio of a calibration star then carries only a few per cent of noise
 _CAL_PIXEL_SIGMA = 20.0
 _CAL_OFFSET = 0.75  # raw px between star centre and pixel centre: only well-centred stars show the lowest ratio
+HALO_SHARE = 0.03  # of the clipped height: a star shows more than this about half a star width from its centre
+STAR_EDGE = 0.02  # a saturated star ends where its light has fallen to this share of the clipped height
+MAX_STAR_RADIUS = 250  # raw px
+MAX_CLIPPED = 2_000_000  # more clipped pixels than this are an overexposed frame, not stars
 MIN_RATIO = 0.10  # if even the sharpest stars leave less than this in the neighbours, stars look like hits
 
 # Extra variance because the local level is a median of n pixels: (pi/2)/n, with n = 24 and 30.
@@ -331,6 +339,70 @@ def star_limits(raw: np.ndarray, sky: SkyMesh, p: FrameProducts) -> np.ndarray:
     return out.astype(np.float32)
 
 
+# ---- saturated stars -------------------------------------------------------------------------------------------
+def saturated_stars(raw: np.ndarray, level: float, fwhm: float, bayer: bool) -> np.ndarray:
+    """[n,3] x, y and radius (raw px) of the stars whose light was cut off at ``level``.
+
+    ``fwhm`` is the star width in raw px. Works on the raw pixels of every colour, because the star list only knows the
+    green ones and a red star clips in red first. Clipped pixels without light around them (hits, hot pixels) are not stars.
+    """
+    none = np.empty((0, 3), np.float32)
+    if not math.isfinite(level):
+        return none
+    y, x = np.nonzero(raw >= level)
+    if len(y) == 0 or len(y) > MAX_CLIPPED:
+        return none
+    h, w = raw.shape
+    fwhm = fwhm if math.isfinite(fwhm) else 3.0
+    step = 2 if bayer else 1
+    # The margin keeps the end of one row apart from the start of the next.
+    label = connect(y.astype(np.int64) * (w + EDGE) + x, w + EDGE, 1.5 * step)
+    n = np.bincount(label)
+    cx, cy = np.bincount(label, x) / n, np.bincount(label, y) / n
+    probe = max(2.0, 0.6 * fwhm)
+    found = []
+    for i in range(len(n)):
+        core = step * math.sqrt(n[i] / math.pi)
+        reach = int(min(MAX_STAR_RADIUS, 4 * core + 6 * fwhm + 4))
+        x0, y0 = max(0, int(cx[i]) - reach), max(0, int(cy[i]) - reach)
+        piece = raw[y0 : int(cy[i]) + reach + 1, x0 : int(cx[i]) + reach + 1].astype(np.float32)
+        yy, xx = np.ogrid[: piece.shape[0], : piece.shape[1]]
+        ring = np.rint(np.hypot(xx + x0 - cx[i], yy + y0 - cy[i])).astype(np.intp)
+        light = ring_medians(piece, ring, reach)
+        # The faintest ring is the sky, or the nebula the star stands in.
+        sky = float(np.nanmin(light))
+        height = level - sky
+        if height <= 0 or not light[round(probe)] - sky >= HALO_SHARE * height:
+            continue
+        bright = light - sky >= STAR_EDGE * height
+        bright[: round(probe) + 1] = True
+        end = int(np.argmin(bright)) if not bright.all() else reach
+        found.append((cx[i], cy[i], end + 1.0))
+    return np.array(found, np.float32).reshape(-1, 3)
+
+
+def ring_medians(piece: np.ndarray, ring: np.ndarray, reach: int) -> np.ndarray:
+    """Median value at each whole distance 0..reach, NaN where nothing lies."""
+    order = np.argsort(ring, axis=None, kind="stable")
+    values = piece.ravel()[order]
+    ends = np.cumsum(np.bincount(ring.ravel(), minlength=reach + 1))
+    out = np.full(reach + 1, np.nan)
+    start = 0
+    for r in range(reach + 1):
+        if ends[r] > start:
+            out[r] = np.nanmedian(values[start : ends[r]]) if np.isfinite(values[start : ends[r]]).any() else np.nan
+        start = ends[r]
+    return out
+
+
+def in_discs(x: np.ndarray, y: np.ndarray, discs: np.ndarray) -> np.ndarray:
+    """True for points inside any of the circles [n,3]."""
+    out = np.zeros(len(x), bool)
+    for cx, cy, r in discs:
+        out |= np.hypot(np.asarray(x, float) - cx, np.asarray(y, float) - cy) <= r
+    return out
+
+
 # ---- one frame -----------------------------------------------------------------------------------------------
 @dataclass(slots=True)
 class FramePixels:
@@ -349,6 +421,7 @@ class FramePixels:
     n_missing: int  # NaN
     flat_box: tuple[int, int, int, int] | None  # x0, y0, x1, y1 around blocks of identical values
     flat_share: float  # share of the blocks that hold one single value
+    stars: np.ndarray = field(default_factory=lambda: np.empty((0, 3), np.float32))  # see saturated_stars
 
     @property
     def usable(self) -> bool:
@@ -486,11 +559,12 @@ def examine_frame(
         n_missing=n_missing,
         flat_box=box,
         flat_share=float(flat.mean()),
+        stars=saturated_stars(raw, p.saturation_adu, p.fwhm_px * p.scale, bool(e.bayer_pattern)),
     )
 
 
 # ---- cache -------------------------------------------------------------------------------------------------------
-_ARRAYS = ("bright", "dark", "limits", "row_profile", "col_profile")
+_ARRAYS = ("bright", "dark", "limits", "row_profile", "col_profile", "stars")
 _FLOATS = ("sky_sigma", "sky_level", "minimum", "flat_share")
 _INTS = ("n_tested", "n_minimum", "n_missing")
 
@@ -653,8 +727,10 @@ class PixelLibrary:
     @staticmethod
     def _count(out: SensorSurvey, e: Exposure, f: FramePixels) -> None:
         assert e.id is not None
-        # Plain += is right: an index occurs only once in a list.
-        out.bright[f.bright["index"]] += 1
+        # Plain += is right: an index occurs only once in a list. A pixel under a saturated star says nothing about the
+        # pixel itself, and counting it would turn a star that stays in place into a defect.
+        index = f.bright["index"].astype(np.int64)
+        out.bright[index[~in_discs(index % out.width, index // out.width, f.stars)]] += 1
         out.dark[f.dark["index"]] += 1
         out.frames[e.id] = f.without_lists()
 

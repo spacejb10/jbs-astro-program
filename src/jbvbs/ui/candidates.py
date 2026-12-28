@@ -10,6 +10,8 @@ from typing import Any
 
 from PySide6.QtCore import QItemSelectionModel, QSize, Qt
 from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
     QComboBox,
     QHeaderView,
     QLabel,
@@ -21,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..core.models import Candidate, Exposure, Status
+from ..core.models import Candidate, Category, Exposure, Measurement, Run, Sighting, Status
 from ..reporting import identity as idn
 from ..reporting.content import INTEREST, by_interest
 from ..worker.jobs import CatalogueJob
@@ -30,6 +32,7 @@ from . import format as fmt
 from .background import Latest, run
 from .candidate_compare import ComparisonView
 from .candidate_detail import Detail, DetailView, catalogue_blocker, first_position, kind_and_state
+from .candidate_groups import Group, GroupedModel, is_stale, is_uncertain, members_of, row_key
 from .choices import Choice, ChoiceMenu
 from .context import AppContext
 from .fit_row import FitRow
@@ -37,7 +40,7 @@ from .flow import FlowRow
 from .jobs import JobInfo
 from .page import Page
 from .registry import PageEntry
-from .rows import RowColumn, RowsModel
+from .rows import RowColumn
 from .viewer_canvas import symbol_pixmap
 from .widgets import Dialog, button, column, hline, inform, label, make_table, row
 
@@ -46,10 +49,11 @@ MAX_COMPARED = 4
 NARROW = 900  # below this the list and the details take turns
 _ORDER = {"high": 0, "medium": 1, "low": 2}
 EXPORTS = (("csv", "Tables (zip of CSV files)"), ("json", "Everything (JSON)"))
+NOT_REAL = "Not real"  # the reason that is recorded by the button of the same name
 DONE = {Status.REVIEWED: "marked as reviewed", Status.FOLLOW_UP: "marked for follow-up", Status.NEW: "opened again", Status.DISMISSED: "dismissed"}
 
 COLUMNS = (
-    RowColumn("Number", lambda c: c.uid or "", width=126, icon=lambda c: symbol_pixmap(c.category), tip=lambda c: names.kind_name(c.category)),
+    RowColumn("Number", lambda c: c.uid or "Uncertain", width=126, icon=lambda c: symbol_pixmap(c.category), tip=lambda c: names.kind_name(c.category)),
     RowColumn("Finding", names.list_title, width=200, tip=lambda c: c.title),
     RowColumn("Evidence", lambda c: kit.EVIDENCE_WORDS.get(c.quality, c.quality), lambda c: _ORDER.get(c.quality, 9), width=92,
               tip=lambda c: "\n".join(c.quality_reasons), icon=lambda c: kit.evidence_pixmap(c.quality)),
@@ -62,6 +66,28 @@ class Loaded:
     candidates: list[Candidate] = field(default_factory=list)
     exposures: dict[int, Exposure] = field(default_factory=dict)
     searched: bool = False  # an analysis has completed
+    newest: dict[str, int] = field(default_factory=dict)  # the last completed run of each module
+    uncertain: list[Candidate] = field(default_factory=list)  # lines the last search for trails could not decide on
+    warning: str = ""  # that it found an unlikely number of trails
+
+
+def uncertain_lines(run: Run) -> list[Candidate]:
+    """As candidates, so that they can be shown like one. They have no number and are not stored."""
+    out = []
+    for n, r in enumerate(run.tables.get("uncertain", [])):
+        x1, y1, x2, y2 = (r[k] for k in ("x1", "y1", "x2", "y2"))
+        shape = {"type": "line", "x1": x1, "y1": y1, "x2": x2, "y2": y2}
+        out.append(Candidate(
+            Category.SATELLITE, f"Uncertain line in {r['file']}", "", "low", [str(r["why"])],
+            [Sighting(r["exposure_id"], (x1 + x2) / 2, (y1 + y2) / 2, shape=shape)], f"uncertain:{run.id}:{n}",
+            measurements=[
+                Measurement("Length", r["length_px"], "px"), Measurement("Width", r["width_px"], "px"),
+                Measurement("Strength", r["sigma"], "sigma"), Measurement("Strength needed", r["required_sigma"], "sigma"),
+                Measurement("Share of its light also in other exposures", r["share_in_other_exposures"]),
+            ],
+            extra={"uncertain": True}, engine=run.engine, run_id=run.id,
+        ))  # fmt: skip
+    return out
 
 
 def passes(c: Candidate, words: Sequence[str], category: str, status: str, quality: str, engine: str) -> bool:
@@ -104,14 +130,14 @@ class Head(QWidget):
         self.reviewed = button("Mark reviewed", lambda: page._set_status(Status.REVIEWED))
         self.follow = button("Follow up", lambda: page._set_status(Status.FOLLOW_UP), tip="Mark it as worth another look or another night")
         self.reopen = button("Reopen", lambda: page._set_status(Status.NEW), tip="Set it back to New")
-        self.dismiss = button("Dismiss", page._dismiss, tip="It stays in the records, with your reason")
+        self.not_real = button("Not real", page._not_real, tip="Take it off the list at once. It stays in the records, and you can reopen it")
         self.image = button("Open in viewer", page.detail.open_image, icon="viewer")
         self.curve = button("Light curve", page.detail.open_curve, icon="lightcurves")
         self.more = kit.more_button(tip="More about this candidate")
         first = row(self.back, self.symbol, self.number, self.kind, self.more, spacing=theme.S2)
         first.setStretch(3, 1)
         self.setLayout(column(first, self.title,
-                              FlowRow(self.reviewed, self.follow, self.reopen, self.dismiss, self.image, self.curve),
+                              FlowRow(self.reviewed, self.follow, self.not_real, self.reopen, self.image, self.curve),
                               margins=(theme.S5, theme.S3, theme.S5, theme.S3)))  # fmt: skip
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
 
@@ -122,27 +148,30 @@ class Head(QWidget):
         self.kind.setVisible(bool(chosen))
         if one:
             self.symbol.setPixmap(symbol_pixmap(one.category))
-            self.number.setText(one.uid or "")
-            self.kind.setText(kind_and_state(one))
+            self.number.setText(one.uid or "Uncertain")
+            again = " The newest search did not find it again." if is_stale(one, self.page.data.newest) else ""
+            self.kind.setText(f"{kind_and_state(one)}.{again}" if again else kind_and_state(one))
             self.title.setText(names.display_title(one))
         else:
             self.number.setText(f"{len(chosen):,} candidates selected" if chosen else "Nothing selected")
             self.kind.setText("The buttons apply to all of them." if chosen else "")
-        states = {c.status for c in chosen}
+        states = {c.status for c in chosen if c.id is not None}  # nothing can be decided about an uncertain line
         only_dismissed = states == {Status.DISMISSED}
         self.reviewed.setVisible(bool(states - {Status.REVIEWED}) and not only_dismissed)
         self.follow.setVisible(bool(states - {Status.FOLLOW_UP}) and not only_dismissed)
-        self.dismiss.setVisible(bool(states - {Status.DISMISSED}))
+        self.not_real.setVisible(bool(states - {Status.DISMISSED}))
         self.reopen.setVisible(bool(states - {Status.NEW}))
         ctx = self.page.ctx
         self.image.setVisible(one is not None and first_position(one) is not None and ctx.has_page("viewer"))
         self.curve.setVisible(has_curve and ctx.has_page("lightcurves"))
-        self.more.setVisible(one is not None)
-        if one:
+        self.more.setVisible(bool(states))
+        if states:
             menu = self.more.menu()
             menu.clear()
-            items: list[Any] = [("Add a note", self.page._note)]
-            if one.run_id is not None and ctx.has_page("analysis"):
+            items: list[Any] = [("Add a note", self.page._note)] if one else []
+            if states - {Status.DISMISSED}:
+                items.append(("Dismiss with a reason", self.page._dismiss))
+            if one and one.run_id is not None and ctx.has_page("analysis"):
                 items.append(("Open the analysis run", lambda: ctx.navigate("analysis", run_id=one.run_id)))
             kit.fill_menu(menu, items)
         flow = self.reviewed.parentWidget()
@@ -157,10 +186,10 @@ class CandidatesPage(Page):
         self._detail_task = Latest(self)
         self._goto: int | None = None
         self._ask: dict[str, Any] | None = None  # filters another page asked for
-        self._next: int | None = None  # the candidate to go to once a decision has been saved
+        self._next: Any = None  # the line of the candidate to go to once a decision has been saved
         self._ready = False
         self._reading = False  # in a narrow window: the details are shown instead of the list
-        self.model = RowsModel(COLUMNS)
+        self.model = GroupedModel(COLUMNS)
         self.table = make_table(self.model)
         self.table.setAccessibleName("Candidates")
         self.table.setMinimumWidth(180)
@@ -172,8 +201,14 @@ class CandidatesPage(Page):
         head.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         head.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
         self.table.selectionModel().selectionChanged.connect(lambda *_: self._selection_changed())
-        self.table.clicked.connect(lambda _i: self._read())
-        self.table.activated.connect(lambda _i: self._read())
+        self.table.clicked.connect(lambda i: self._opened(i.row()))
+        self.table.activated.connect(lambda i: self._opened(i.row(), by_key=True))
+        self.warning = label(role="dim", wrap=True)
+        self.warning.hide()
+        self.uncertain = QCheckBox("Show uncertain ones")
+        self.uncertain.setToolTip("Lines too weak or too doubtful to count as findings. They get no number and are in no report.")
+        self.uncertain.toggled.connect(lambda _on: self._filter())
+        self.uncertain.hide()
         self.count = label(role="faint", wrap=True)
         self.saved = exports.SavedNote()
         self.did = label(role="dim")
@@ -182,7 +217,7 @@ class CandidatesPage(Page):
         self.did_row.setLayout(row(self.did, self.go_back, None))
         self.did_row.hide()
         self.left = QWidget()
-        foot = column(self.did_row, self.count, self.saved, spacing=theme.S1, margins=(theme.S3, theme.S2, theme.S3, theme.S2))
+        foot = column(self.warning, self.did_row, self.count, self.uncertain, self.saved, spacing=theme.S1, margins=(theme.S3, theme.S2, theme.S3, theme.S2))
         self.left.setLayout(column(self.table, hline(), foot, spacing=0))
         self.left.layout().setStretch(0, 1)  # type: ignore[union-attr]
         self.detail = DetailView(ctx, self._check)
@@ -292,6 +327,7 @@ class CandidatesPage(Page):
     def on_dataset_changed(self, dataset_id: int | None) -> None:
         self._ready, self._reading, self._next = False, False, None
         self.data = Loaded()
+        self.model.opened.clear()
         self.model.set_rows([])
         self.saved.hide()
         self.did_row.hide()
@@ -308,19 +344,30 @@ class CandidatesPage(Page):
             exposures = store.exposures(ds)
             for e in exposures:
                 e.header = {}
-            searched = any(r.status == "completed" for r in store.runs(ds))
-            return Loaded(by_interest(store.candidates(ds)), {e.id: e for e in exposures if e.id is not None}, searched)
+            done = [r for r in store.runs(ds) if r.status == "completed"]  # newest first
+            newest = {r.engine: r.id for r in reversed(done)}
+            trails = next((r for r in done if r.engine == "satellite"), None)
+            return Loaded(
+                by_interest(store.candidates(ds)), {e.id: e for e in exposures if e.id is not None}, bool(done), newest,
+                uncertain_lines(trails) if trails else [],
+                next((w for w in trails.warnings if "unlikely number" in w), "") if trails else "",
+            )  # fmt: skip
 
         self.latest.run(load, self._loaded, lambda exc: self.show_empty("The candidates could not be read", str(exc), ("Try again", self.refresh)))
 
     def _loaded(self, data: Loaded) -> None:
         self.data, self._ready = data, True
+        self.model.newest = data.newest
+        self.warning.setText(data.warning)
+        self.warning.setVisible(bool(data.warning))
+        self.uncertain.setText(f"Show uncertain ones ({len(data.uncertain):,})")
+        self.uncertain.setVisible(bool(data.uncertain))
         if not data.candidates:
             self._goto = None
         if not data.exposures:
             self.show_no_data()
             return
-        if not data.candidates:
+        if not data.candidates and not data.uncertain:
             go = [("Go to analysis", lambda: self.ctx.navigate("analysis"))] if self.ctx.has_page("analysis") else []
             if data.searched:
                 text = "The completed analyses found nothing above their thresholds. That does not show that nothing is there."
@@ -339,22 +386,24 @@ class CandidatesPage(Page):
             self._show_only(wanted)
 
     def _filter(self) -> None:
-        kept, places = {c.id for c in self.selected()}, self._selected_rows()
+        places = self._selected_rows()
+        kept = {row_key(self.model.rows[n]) for n in places}
         following, self._next = self._next, None
         if following is not None:
             kept = {following}
         words = self.search.text().casefold().split()
         args = [self.category.key or "", self.status.currentData() or "", self.quality.key, self.engine.key]
-        rows = [c for c in self.data.candidates if passes(c, words, *args)]
-        self.model.set_rows(rows)
-        total = len(self.data.candidates)
-        text = fmt.count(total, "candidate") if len(rows) == total else f"{len(rows):,} of {fmt.count(total, 'candidate')}"
+        found = [c for c in self.data.candidates if passes(c, words, *args)]
+        doubtful = [c for c in self.data.uncertain if passes(c, words, args[0], "", *args[2:])] if self.uncertain.isChecked() else []
+        self.model.set_rows([*found, *doubtful])
+        rows, total = self.model.rows, len(self.data.candidates)
+        text = fmt.count(total, "candidate") if len(found) == total else f"{len(found):,} of {fmt.count(total, 'candidate')}"
         self.count.setText(f"{text}. Select 2 to {MAX_COMPARED} to compare them.")
         self._show_chips()
         extra = sum(bool(c.key) for c in (self.quality, self.engine))
         self.more.setText(f"More filters ({extra})" if extra else "More filters")
         self.clear.setVisible(bool(extra or words or self.category.key or self.status.currentData() != OPEN))
-        again = [n for n, c in enumerate(self.model.rows) if c.id in kept]
+        again = [n for n, r in enumerate(rows) if row_key(r) in kept]
         nearby = [min(places[0], len(rows) - 1)] if places and rows else [0]  # what was selected has left the list
         self._select(again or (nearby if rows else []))
 
@@ -376,19 +425,45 @@ class CandidatesPage(Page):
         self._selection_changed()
 
     def selected(self) -> list[Candidate]:
-        return [self.model.rows[n] for n in self._selected_rows()]
+        """Every candidate that is selected. A selected group stands for all of its members."""
+        chosen = [c for n in self._selected_rows() for c in members_of(self.model.rows[n])]
+        return list({id(c): c for c in chosen}.values())
+
+    def _opened(self, n: int, by_key: bool = False) -> None:
+        """A click or the Enter key on a line: groups open and close, a candidate is read."""
+        r = self.model.rows[n]
+        if not isinstance(r, Group):
+            self._read()
+            return
+        # A double click also "activates" the line, after its first click has already opened the group.
+        if by_key and QApplication.mouseButtons() != Qt.MouseButton.NoButton:
+            return
+        if QApplication.keyboardModifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier):
+            return  # selecting several lines
+        self.model.toggle(r)
+        self._select([next(i for i, x in enumerate(self.model.rows) if row_key(x) == r.key)])
+
+    def _after(self, n: int, by: int = 1) -> int | None:
+        """The next line to look at. The members of an open group are visited one by one, without their heading."""
+        n += by
+        while 0 <= n < len(self.model.rows):
+            r = self.model.rows[n]
+            if not (isinstance(r, Group) and r.is_open):
+                return n
+            n += by
+        return None
 
     def step(self, by: int) -> None:
         rows = self._selected_rows()
-        n = (rows[0] if by < 0 else rows[-1]) + by if rows else 0
-        if 0 <= n < len(self.model.rows):
+        n = self._after((rows[0] if by < 0 else rows[-1]) if rows else -1, by if rows else 1)
+        if n is not None:
             self._select([n])
 
     def _show_only(self, candidate_id: int) -> None:
-        if not any(c.id == candidate_id for c in self.model.rows):
+        if not any(c.id == candidate_id for c in self.model.items):
             self._set_filters(status="")  # the wanted candidate is hidden by a filter
             self._filter()
-        n = next((n for n, c in enumerate(self.model.rows) if c.id == candidate_id), None)
+        n = self.model.reveal(candidate_id)
         if n is not None:
             self._select([n])
             self._read()
@@ -444,14 +519,20 @@ class CandidatesPage(Page):
     # ---- the selection -------------------------------------------------------------------------
     def _selection_changed(self) -> None:
         chosen, rows = self.selected(), self._selected_rows()
-        self.export.setEnabled(bool(chosen))
-        self.report.setEnabled(bool(chosen))
+        stored = [c for c in chosen if c.id is not None]
+        self.export.setEnabled(bool(stored))
+        self.report.setEnabled(bool(stored))
         self.stepper.set_position(rows[0] if len(rows) == 1 else None, len(self.model.rows))
         self.head.show_selection(chosen, bool(len(chosen) == 1 and chosen[0].lightcurve_key))
         if len(chosen) == 1:
             self._load_detail(chosen[0])
             return
         self._detail_task.cancel()
+        if len(rows) == 1:
+            group = self.model.rows[rows[0]]
+            self.side.setCurrentWidget(self.detail)
+            self.detail.say(f"{len(chosen):,} similar findings: {group.title}", self._about(group))
+            return
         if 2 <= len(chosen) <= MAX_COMPARED:
             self.comparison.show_candidates(chosen, self.data.exposures)
             self.side.setCurrentWidget(self.comparison)
@@ -466,6 +547,16 @@ class CandidatesPage(Page):
         else:
             self.detail.say("No candidate selected", "Choose one from the list.")
 
+    @staticmethod
+    def _about(group: Group) -> str:
+        n, first = len(group.members), group.members[0]
+        if is_uncertain(first):
+            return f"{names.opening(first)} Click the line in the list to see each of the {n:,}."
+        text = f"The first of them: {names.opening(first)}\n\nClick the line in the list to see each of the {n:,}. The buttons above apply to all of them."
+        if group.key[0] == "stale":
+            text = f"The newest search with this module did not find them again. They come from an earlier one.\n\n{text}"
+        return text
+
     def _reload_detail(self) -> None:
         if len(chosen := self.selected()) == 1:
             self._load_detail(chosen[0])
@@ -474,7 +565,9 @@ class CandidatesPage(Page):
         store = self.ctx.store
 
         def load(_wanted: Any) -> Detail:
-            fresh = store.candidate(c.id or -1) or c
+            if c.id is None:
+                return Detail(c)
+            fresh = store.candidate(c.id) or c
             return Detail(fresh, store.history(candidate_id=c.id), store.lightcurve_for(fresh))
 
         def done(d: Detail) -> None:
@@ -500,25 +593,41 @@ class CandidatesPage(Page):
         if not chosen:
             return
         ids = [c.id for c in chosen if c.id is not None]
-        after = self.model.rows[self._selected_rows()[-1] + 1 :]
+        before = [(c.id, c.status, c.status_reason) for c in chosen if c.id is not None]
+        n = self._after(self._selected_rows()[-1])
+        while n is not None and all(c.id in ids for c in members_of(self.model.rows[n])):  # a group with its members open
+            n = self._after(n)
+        after = None if n is None else row_key(self.model.rows[n])
+
+        def undo() -> None:
+            def put_back() -> None:
+                for i, old, why in before:
+                    store.set_status(i, old, why)
+
+            self._write(put_back, self.did_row.hide)
 
         def work() -> None:
             for i in ids:
                 store.set_status(i, status, reason)
 
         def done() -> None:
-            self._next = after[0].id if after else None
+            self._next = after
             who = chosen[0].uid if len(chosen) == 1 else fmt.count(len(chosen), "candidate")
             self.did.setText(f"{who} {DONE[Status(status)]}.")
             self.go_back.clicked.disconnect()
-            self.go_back.clicked.connect(lambda _c=False, i=ids[0]: self._show_only(i))
-            self.go_back.setVisible(len(chosen) == 1 and bool(after))
+            alone = len(chosen) == 1
+            self.go_back.setText("Go back to it" if alone else "Undo")
+            self.go_back.clicked.connect(lambda _c=False, i=ids[0]: self._show_only(i) if alone else undo())
+            self.go_back.setVisible(not alone or after is not None or status == Status.DISMISSED)
             self.did_row.show()
 
         self._write(work, done)
 
+    def _not_real(self) -> None:
+        self._set_status(Status.DISMISSED, NOT_REAL)
+
     def _dismiss(self) -> None:
-        n = len(self.selected())
+        n = sum(c.id is not None for c in self.selected())
         reason = ask_long_text(
             self.window(), "Dismiss this candidate" if n == 1 else f"Dismiss {n:,} candidates",
             f"{'It stays' if n == 1 else 'They stay'} in the records and in reports, with your reason. You can reopen "
@@ -557,7 +666,7 @@ class CandidatesPage(Page):
 
     # ---- export --------------------------------------------------------------------------------
     def _export(self, kind: str) -> None:
-        chosen = self.selected()
+        chosen = [c for c in self.selected() if c.id is not None]
         if not chosen:
             return
         from ..reporting.candidates import FORMATS, export_candidates

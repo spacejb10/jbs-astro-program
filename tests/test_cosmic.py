@@ -276,3 +276,44 @@ def test_result_table_runs_from_most_pixels_to_fewest():
     out = EngineResult()
     cosmic.CosmicRayEngine._table(out, cosmic._Tally(rows=rows))
     assert [(r["pixels"], r["sharpness_sigma"]) for r in out.tables["events"]] == [(15, 9.0), (3, 50.0), (3, 40.0), (1, 60.0)]
+
+
+# ---- stars that fill the pixels ------------------------------------------------------------------------------------
+def test_an_event_on_a_saturated_star_is_a_star_with_or_without_other_frames():
+    a = np.array
+    for n_other in (0, 10):
+        got = cosmic.classify(n_other, a([0, 0]), a([0.0, 0.0]), True, a([0, 0]), None, a([False, False]), a([2.0, 2.0]), a([True, False]))
+        assert got.tolist() == [cosmic.STAR, cosmic.HIT if n_other else cosmic.UNVERIFIED]
+
+
+def test_what_lies_inside_the_circles_of_saturated_stars():
+    discs = np.array([[10.0, 10.0, 3.0], [50.0, 10.0, 12.0]])
+    x, y = np.array([13, 14, 61, 63, 30]), np.array([10, 10, 10, 10, 10])
+    assert det.in_discs(x, y, discs).tolist() == [True, False, True, False, False]
+    assert not det.in_discs(x, y, np.empty((0, 3))).any()
+
+
+def test_without_a_saturation_level_there_are_no_saturated_stars():
+    raw = np.zeros((40, 40), np.uint16)
+    assert det.saturated_stars(raw, math.inf, 3.0, False).shape == (0, 3)
+    assert det.saturated_stars(raw, 100.0, 3.0, False).shape == (0, 3)
+
+
+def test_the_edge_of_a_large_star_is_compared_with_its_whole_size():
+    """The star list holds the centre only. The clipped core of a very bright star is far wider than the search radius,
+    so an event at its edge used to have no partner in any other frame."""
+    star = np.zeros(1, SOURCE_DTYPE)
+    star["x"], star["y"], star["flux"], star["peak"], star["snr"], star["fwhm"] = 60, 30, 1e6, 1e4, 1000, 12
+    star["a"] = star["b"] = 6
+    both = [Exposure(path=f"{i}.fit", id=i) for i in (1, 2, 3, 4)]
+    group = SimpleNamespace(exposures=both)
+
+    def counted(clipped, x):
+        star["saturated"] = clipped
+        sky = cosmic.SkyIndex(group, {i: products(exposure_id=i, sources=star.copy(), transform=np.eye(3)) for i in (1, 2, 3, 4)})
+        return sky.count(1, np.array([x]), np.array([30.0]))[0][0]
+
+    assert counted(True, 60.0) == counted(False, 60.0) == 3
+    assert counted(False, 72.0) == 0
+    assert counted(True, 72.0) == 3  # at the edge of the core
+    assert counted(True, 90.0) == 0  # a hit elsewhere

@@ -176,7 +176,7 @@ def open_file(path: Path) -> Recording:
             r = _csv(path)
         else:
             raise ValueError("files of this kind cannot be read")
-    except (OSError, ValueError, KeyError, TypeError, IndexError, EOFError, struct.error, tarfile.TarError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, RecursionError, EOFError, struct.error, tarfile.TarError) as exc:
         raise JbvbsError(f"{path.name} could not be opened: {exc}.") from exc
     r.size = size if r.data is None or r.data == path else r.data.stat().st_size
     if r.facts.kind in (AUDIO, IQ, "") and r.count < 64:

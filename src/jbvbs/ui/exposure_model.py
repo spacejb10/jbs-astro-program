@@ -12,7 +12,7 @@ from PySide6.QtGui import QColor
 from ..core.models import Exposure
 from . import format as fmt
 from . import icons, theme
-from .widgets import Index, sort_missing_last
+from .widgets import Index, plain_tip, sort_missing_last
 
 RATINGS = {"good": "Good", "check": "To check", "poor": "Poor"}
 
@@ -184,7 +184,7 @@ class ExposureModel(QAbstractTableModel):
     def headerData(
         self, section: int, orientation: Qt.Orientation, role: int = Qt.ItemDataRole.DisplayRole
     ) -> Any:
-        if orientation is Qt.Orientation.Horizontal:
+        if orientation is Qt.Orientation.Horizontal and 0 <= section < len(COLUMNS):
             if role == Qt.ItemDataRole.DisplayRole:
                 return COLUMNS[section].title
             if role == Qt.ItemDataRole.ToolTipRole:
@@ -194,6 +194,8 @@ class ExposureModel(QAbstractTableModel):
         return None
 
     def data(self, index: Index, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
+        if not (0 <= index.row() < len(self._rows) and 0 <= index.column() < len(COLUMNS)):
+            return None
         e, c = self._rows[index.row()], index.column()
         if role == Qt.ItemDataRole.DisplayRole:
             return COLUMNS[c].text(e, self.extra)
@@ -201,8 +203,8 @@ class ExposureModel(QAbstractTableModel):
             return self._marks["excluded" if e.excluded else "issues" if e.issues else "used"] if e.is_light or e.excluded else None
         if role == Qt.ItemDataRole.ToolTipRole:
             if c == AT["file"]:
-                return e.path
-            return "\n".join([status(e), *e.issues]) if c == AT["status"] and (e.issues or e.excluded) else None
+                return plain_tip(e.path)
+            return plain_tip("\n".join([status(e), *e.issues])) if c == AT["status"] and (e.issues or e.excluded) else None
         if role == Qt.ItemDataRole.TextAlignmentRole and COLUMNS[c].right:
             return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         if role == Qt.ItemDataRole.FontRole:

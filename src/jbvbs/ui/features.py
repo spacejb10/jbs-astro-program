@@ -50,7 +50,7 @@ FEATURES: tuple[Feature, ...] = (
     _module("Find cosmic rays", "cosmic_ray", "Particles that hit the sensor", "radiation muon particle hit pixel"),
     _module("Check my exposures for problems", "forensics", "Focus, tracking, sky, sensor defects and changed settings", "image forensics quality hot pixel bad blurry star size sky glow dust clouds cloudy"),
     _module("Look for anything unusual", "discovery", "Scans everything, and names the module to use next", "discovery mode odd strange"),
-    Feature("Candidates", "candidates", "Judge each finding: its evidence, and what else it could be", "review finding result confirm dismiss catalogue check simbad gaia"),
+    Feature("Candidates", "candidates", "Judge each finding: its evidence, and what else it could be", "review finding result confirm dismiss not real false wrong uncertain group maths catalogue check simbad gaia"),
     Feature("Light curves", "lightcurves", "Brightness of a star over time, folded on a period, or with a predicted transit", "graph plot magnitude period phase airmass csv export"),
     Feature("Reports", "reports", "Write what was found as a web page, a PDF or tables", "export pdf html csv save share print"),
     # the sky
@@ -88,6 +88,7 @@ FEATURES: tuple[Feature, ...] = (
     _view("Turn on online lookups", "settings", "catalogues", "What may be asked online, and exactly what is sent", "internet network privacy offline catalogue gaia simbad connection"),
     _view("Speed and memory", "settings", "performance", "How much of the computer an analysis may use", "slow fast heat hot cpu ram performance processor"),
     _view("Where my data is kept", "settings", "storage", "The folder with your results, and how much room it takes", "storage disk space folder backup cache clear"),
+    _view("Delete my name and place", "settings", "storage", "Also the saved copies of what was fetched. Your results stay", "privacy forget erase remove location cache personal"),
     _view("Keyboard shortcuts", "settings", "application", "Also the version, the log files and Restore defaults", "keys hotkey help version reset about"),
 )  # fmt: skip
 

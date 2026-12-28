@@ -10,7 +10,7 @@ That is a first trial, not a validation: the share of real events that is missed
 Causes of false findings that were fixed:
 
 - **Nebula.** Knots and filaments are in no star list, so they looked like moving or missing sources. Detections are now also compared
-  with the light of the combined image, and every line is compared with neighbouring frames. A real object crossing a bright nebula
+  with the light of the combined image, and every line is compared with other frames. A real object crossing a bright nebula
   is therefore harder to find than one on empty sky.
 - **Focus.** Stars beside a nebula, a neighbour or the border seemed to change with the star width. If that explains at least half of the
   variation, the star is named in the notes instead of being reported.
@@ -48,7 +48,7 @@ LibRaw unpacks them. Nothing is developed: no white balance, no brightening, no 
 - **Not supported:** reduced sizes (sRAW, mRAW), colour DNG files, Fujifilm X-Trans sensors, JPEG.
 - **Sky positions** always need "Find sky positions". ASTAP gets a temporary FITS copy, which is deleted afterwards.
 
-## Image forensics (version 1.2)
+## Image forensics (version 1.3)
 
 Each frame is measured for sky level and gradient, star size and shape, saturation, dimming, position and rotation, and is compared with the others of its group. The raw pixels of all frames from one camera are compared at fixed sensor positions: a pixel that is brighter or darker than its surroundings in frame after frame is a sensor defect, not a star. Slow changes over the session are tested with a rank test that ignores single bad frames. One finding is reported per condition, with all frames it concerns.
 
@@ -59,9 +59,9 @@ Needs at least 1 exposure.
 | Map sensor defects | on |
 | Strictness of frame comparison | 1.0 |
 
-## Cosmic rays (version 1.4)
+## Cosmic rays (version 1.5)
 
-Starlight is always blurred over several pixels, whereas a particle passing through the sensor leaves an unblurred spot or thin track. Every raw pixel is compared with its neighbours, each against the sky level of its own colour, and is kept when it is sharper than the sharpest stars of the same frame allow. Connected pixels are joined into events. An event that repeats at the same sensor pixel in other frames is a hot or unstable pixel; one that has a star at the same place in the sky is not a hit; one on a long streak belongs to a trail. What remains was seen once, as a cosmic-ray hit would be. Natural radioactivity in the camera leaves identical marks.
+Starlight is always blurred over several pixels, whereas a particle passing through the sensor leaves an unblurred spot or thin track. Every raw pixel is compared with its neighbours, each against the sky level of its own colour, and is kept when it is sharper than the sharpest stars of the same frame allow. Connected pixels are joined into events. An event that repeats at the same sensor pixel in other frames is a hot or unstable pixel; one that has a star at the same place in the sky is not a hit; one on a long streak belongs to a trail. Whatever lies on or right beside a saturated star is left out, because the cut-off core looks sharp. What remains was seen once, as a cosmic-ray hit would be. Natural radioactivity in the camera leaves identical marks.
 
 Hits are listed from the most pixels to the fewest, whatever their evidence rating. The largest ones are chosen when there are more than the list holds.
 
@@ -73,9 +73,9 @@ Needs at least 1 exposure.
 | Noise events accepted per run | 1.0 |
 | Most events listed as candidates | 50 |
 
-## Satellite trails (version 1.1)
+## Satellite trails (version 1.2)
 
-Known stars are hidden and the light along every possible straight line is added up, so trails too faint to see in single pixels are found as well. The threshold takes the very large number of lines tried into account. Each trail is then followed to both ends on the original pixels and its width, brightness, fading and flashing are measured. The same place is checked in the neighbouring frames, which separates a passing object from sensor defects, diffraction spikes and galaxies. Width, shape and parallel lines help to tell satellites, aircraft, meteors and cosmic-ray tracks apart.
+Known stars are hidden and the light along every possible straight line is added up, so trails too faint to see in single pixels are found as well. The threshold takes the very large number of lines tried into account. Each trail is then followed to both ends on the original pixels and its width, brightness, fading and flashing are measured. The same place is checked in up to seven other frames, near and far in time, which separates a passing object from sensor defects, diffraction spikes, nebulae and galaxies. Weak lines that stay undecided are counted but not listed. Width, shape and parallel lines help to tell satellites, aircraft, meteors and cosmic-ray tracks apart.
 
 Needs at least 1 exposure.
 
@@ -220,7 +220,10 @@ of 5 raw pixels. In a first small trial it stayed within that error of the ASIAI
 - **Transits:** only the strongest dip of each star is reported. The repeating search covers the 30 best stars. A dip seen once is never
   rated above medium. The shape is a trapezoid without limb darkening, so the planet-to-star size is approximate.
 - **Satellites:** curved, very short or strongly defocused trails can be missed, and so can trails almost exactly along sensor rows or
-  columns. Satellites are not identified by name.
+  columns. Satellites are not identified by name. Weak lines over a nebula or galaxy are not listed when too few frames can decide:
+  "Show uncertain ones" on the Candidates page shows them.
+- **Cosmic rays:** a hit on or right beside a saturated star is not reported. In a single exposure, or without alignment, a bright
+  star that is not quite saturated can still look like a hit, because nothing can be compared.
 - **Moving objects:** only straight paths at constant speed. MPC lines are drafts to check, not submissions.
 - **Transients:** events shorter than three frames are not reported. One night alone cannot reveal a supernova. Different filters or
   cameras are never compared with each other.

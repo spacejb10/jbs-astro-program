@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import APP_NAME, __version__
-from ..core import hardware, paths
+from ..core import forget, hardware, paths
 from ..core.settings import Settings
 from . import background, greeting, palettes, theme
 from . import format as fmt
@@ -66,7 +66,7 @@ ONLINE_TEXT = (
     "its sky coordinates (right ascension and declination) and the search radius are sent to public astronomy services: the "
     "Gaia archive (ESA), SIMBAD and VizieR (CDS, Strasbourg, or its mirrors at Harvard in the USA and IDIA in South Africa when "
     "Strasbourg does not answer) and, for moving objects, flashes and unexplained findings and with the observation times, "
-    "SkyBoT (IMCCE, Paris).",
+    "SkyBoT (IMCCE, Paris), which gets the coordinates rounded to 0.1 degrees.",
     "The NASA Exoplanet Archive is only asked for its complete lists of planets, which are searched on this computer, and for "
     "the published details of a star by its name. The Sky events page fetches complete lists too, of planets from there and of "
     "variable stars from VizieR, only when you ask for it. What you look for in them stays on this computer. Only if you agree there, the positions of the stars you click are sent to "
@@ -75,6 +75,7 @@ ONLINE_TEXT = (
     "space station from CelesTrak. They are the same for everybody. What they mean for your place is worked out on this computer, and your place is not sent.",
     "The Radio page fetches what you open there: recordings of the Sun from the e-CALLISTO network (FHNW, Switzerland), the list of pulsars from ATNF (CSIRO, Australia), "
     "pulse shapes from Jodrell Bank (UK) by the pulsar's name, and the map and hydrogen of the sky from CDS (Strasbourg) by the spot you click. The examples come from Zenodo (CERN, Switzerland) and e-CALLISTO. Your place and your own recordings are never sent.",
+    "The Planets page fetches one general list, the place of Jupiter's Red Spot, from projectpluto.com when you ask for it there.",
     "The Deep Sky page sends the centre of the picture you open there, rounded to a hundredth of a degree, and the radius of its field to "
     "VizieR and SIMBAD, and the place of a star or empty spot you click in it to VizieR. The picture itself is never sent.",
     "Like any website, these services also see your internet address. Images, file names, your site location and your results "
@@ -468,6 +469,8 @@ class SettingsPage(Page):
         self.cache_text = label("Measuring", "dim")
         self.clear = button("Clear stored measurements", self._clear_cache)
         self.cache_result = NoteList()
+        self.forget = button("Delete my name, place and saved copies", self._forget)
+        self.forget_result = NoteList()
         self.folder = ElidedLabel()
         self.folder.setFont(theme.mono_font())
         line = row(self.folder, button("Open folder", self._open_folder), spacing=theme.S3)
@@ -492,6 +495,18 @@ class SettingsPage(Page):
             ),
             row(self.cache_text, None, self.clear),
             self.cache_result,
+            hline(),
+            column(
+                label("Name, place and saved copies", "heading"),
+                label(
+                    "Deletes your name, your observing place (also the one stored with your exposures), the list of recently opened files, and "
+                    "everything that can be fetched or calculated again. Datasets, results, reports and your own files are kept.",
+                    "faint",
+                    wrap=True,
+                ),
+            ),
+            row(self.forget, None),
+            self.forget_result,
         )
 
     def _build_application(self) -> QWidget:
@@ -732,6 +747,8 @@ class SettingsPage(Page):
         busy = self.ctx.jobs.busy
         self.clear.setEnabled(not busy)
         self.clear.setToolTip("Not available while a job is running" if busy else "")
+        self.forget.setEnabled(not busy)
+        self.forget.setToolTip(self.clear.toolTip())
 
     def _clear_cache(self) -> None:
         if not confirm(
@@ -756,6 +773,32 @@ class SettingsPage(Page):
             self._measure_cache()
 
         background.run(self, lambda: clear_folder(paths.cache_dir()), done, failed)
+
+    def _forget(self) -> None:
+        if not confirm(
+            self,
+            "Delete your name, place and saved copies?",
+            "This cannot be undone. Your results stay, but a new analysis cannot use your place until you enter it again or import the "
+            "exposures again. Backups, reports and logs you already have are not changed, and airmass values in stored light curves stay. "
+            "Your FITS files may hold your place as well; they are never changed.",
+            "Delete",
+            danger=True,
+        ):
+            return
+        self.forget.setEnabled(False)
+
+        def finish(notes: list[str], role: str) -> None:
+            self.forget_result.set_texts(notes, role)
+            self._load()
+            self.ctx.settings_changed.emit()
+            self._measure_cache()
+
+        def done(kept: list[str]) -> None:
+            stayed = f"{fmt.count(len(kept), 'item')} could not be deleted, probably because a file is in use."
+            finish([stayed] if kept else ["Deleted."], "warn" if kept else "info")
+
+        store, cfg = self.ctx.store, self.ctx.settings
+        background.run(self, lambda: forget.everything(store, cfg), done, lambda exc: finish([f"Not everything could be deleted: {exc}"], "error"))
 
     def _open_folder(self) -> None:
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.home())))

@@ -31,6 +31,7 @@ from .widgets import (
     column,
     label,
     make_table,
+    plain_tip,
     row,
 )
 
@@ -92,7 +93,7 @@ class RunView(Scroll):
         error, technical = run_facts.plain_error(run.error)
         if error:
             notes = NoteList([error], "error" if run_facts.went_wrong(run.status) else "info")
-            notes.setToolTip(technical)
+            notes.setToolTip(plain_tip(technical))
             add(notes)
         if run.warnings:
             add(NoteList(run.warnings, "warn"))

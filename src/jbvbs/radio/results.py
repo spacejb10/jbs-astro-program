@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from ..reporting.text import csv_comment, csv_value
 from .recording import EPOCH, KINDS, Facts, Recording
 
 
@@ -22,18 +23,21 @@ def utc(jd: float) -> str:
 def table(r: Recording, title: str, columns: Sequence[str], rows: Iterable[Sequence[Any]], notes: Sequence[str] = (), with_place: bool = False) -> str:
     f, out = r.facts, io.StringIO()
     about = [title, f"File: {r.name} ({r.form})", f"Kind: {KINDS.get(f.kind, 'not stated')}", f"Beginning: {utc(f.start) if f.start is not None else 'not known'}"]
+    place = None
     if f.centre is not None:
         about.append(f"Frequency: {f.centre / 1e6:.6f} MHz")
     if f.rate:
         about.append(f"Samples a second: {f.rate:g}")
     if f.place is not None:
-        about.append(f"Place: {f.place[0]:.4f}, {f.place[1]:.4f}" if with_place else "Place: known, left out")
+        place = f"Place: {f.place[0]:.4f}, {f.place[1]:.4f}" if with_place else "Place: known, left out"
+        about.append(place)
     for line in [*about, *notes]:
-        out.write("# " + " ".join(str(line).split()) + "\n")
+        text = " ".join(str(line).split())
+        out.write(("# " + text if line == place else csv_comment(text)) + "\n")  # the place is two numbers, and a minus belongs to them
     w = csv.writer(out, lineterminator="\n")
     w.writerow(columns)
     for row in rows:
-        w.writerow([f"{v:.6g}" if isinstance(v, float) else v for v in row])
+        w.writerow([f"{v:.6g}" if isinstance(v, float) else csv_value(v) for v in row])
     return out.getvalue()
 
 

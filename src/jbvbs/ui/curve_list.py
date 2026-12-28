@@ -20,7 +20,7 @@ from .choices import usual_order
 from .curve_plot import MAX_CURVES, star_name
 from .names import display_title, module_name
 from .rows import RowColumn, RowsModel
-from .widgets import column, label, make_table, row
+from .widgets import column, label, make_table, plain_tip, row
 
 LATEST, RUN, SET = "latest", "run", "set"  # kinds of source
 CANDIDATE, CHECK, COMPARISON = "Candidate", "Check", "Comparison"
@@ -227,7 +227,7 @@ class StarList(QWidget):
         self.source_box.clear()
         for source, text in items:
             self.source_box.addItem(text, source)
-            self.source_box.setItemData(self.source_box.count() - 1, text, Qt.ItemDataRole.ToolTipRole)
+            self.source_box.setItemData(self.source_box.count() - 1, plain_tip(text), Qt.ItemDataRole.ToolTipRole)
         self.source_box.blockSignals(False)
 
     def available(self) -> list[Source]:

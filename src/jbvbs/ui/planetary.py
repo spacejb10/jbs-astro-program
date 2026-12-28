@@ -41,6 +41,7 @@ from .widgets import (
     inform,
     label,
     make_table,
+    plain_tip,
     row,
     tool,
 )
@@ -926,7 +927,7 @@ class PlanetaryPage(Page):
             elif n.sunset is not None and n.sunrise is not None:
                 words.insert(0, f"Tonight the Sun sets at {clock(n.sunset, self.system.key)} and rises at {clock(n.sunrise, self.system.key)}.")
         self.status.setText(" ".join(words))
-        self.status.setToolTip(self.status.text())
+        self.status.setToolTip(plain_tip(self.status.text()))
 
     def _credits(self) -> None:
         parts = [f"{b.title}: {b.picture}.\n{b.credit}. {b.licence}.\n{b.address}\nChanged: {b.changes}" for b in maps.BODIES.values() if b.picture]

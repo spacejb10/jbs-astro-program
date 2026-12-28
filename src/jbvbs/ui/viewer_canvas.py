@@ -12,7 +12,7 @@ from ..core.models import Candidate, Category
 from . import icons, kit, names, theme
 from .legend import Key, draw_swatch
 from .viewer_scene import ImageScene
-from .widgets import EmptyState, button, column, label, row, tool
+from .widgets import EmptyState, button, column, label, plain_tip, row, tool
 
 CARD_W = 292
 HINT = "Point at the picture to read stored values"
@@ -212,7 +212,7 @@ class Canvas(QWidget):
 
     def set_excluded(self, reason: str | None) -> None:
         self._excluded_text.setText("Excluded from analysis" if reason is not None else "")
-        self.excluded.setToolTip(reason or "")
+        self.excluded.setToolTip(plain_tip(reason or ""))
         self.excluded.setVisible(reason is not None)
         self.arrange()
 

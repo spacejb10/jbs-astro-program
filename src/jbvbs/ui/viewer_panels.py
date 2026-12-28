@@ -27,7 +27,7 @@ from . import format as fmt
 from . import kit, names, theme
 from .viewer_canvas import symbol_pixmap
 from .viewer_scene import Mark
-from .widgets import KeyValues, NoteList, button, clear_layout, column, hline, label
+from .widgets import KeyValues, NoteList, button, clear_layout, column, hline, label, plain_tip
 
 STRETCHES = (("auto", "Automatic"), ("asinh", "Compress highlights"), ("linear", "Linear"))
 STRETCH_TIPS = {
@@ -297,7 +297,7 @@ class InfoPanel(QWidget):
             [f"Excluded from analysis: {e.exclude_reason or 'no reason recorded'}"] if e.excluded else [], "warn"
         )
         self.file.setText(e.name)
-        self.file.setToolTip(e.path)
+        self.file.setToolTip(plain_tip(e.path))
         self.facts.set_rows([
             ("Start (UTC)", fmt.date_time(e.date_obs)),
             ("Exposure time", fmt.with_unit(e.exposure_s, "s")),

@@ -1,6 +1,6 @@
 """Everything stored about one candidate: what was seen, why it is rated so, and what else could explain it.
 
-The order is the order of the questions a reader asks. Facts that are only looked up now and then are folded.
+One plain sentence comes first, then the picture. The numbers behind it wait under "Show the maths".
 """
 
 from __future__ import annotations
@@ -22,10 +22,21 @@ from . import kit, names, theme
 from .candidates_table import first_position
 from .context import AppContext
 from .curve_plot import CurvePlot, Options
-from .cutouts import CutoutStrip, centre_and_half, pick
+from .cutouts import CutoutStrip, centre_and_half, line_of, pick
 from .figure_strip import measurement_tip
 from .rows import RowColumn, RowsModel
-from .widgets import NoteList, Scroll, Section, button, clear_layout, column, label, make_table, row
+from .widgets import (
+    NoteList,
+    Scroll,
+    Section,
+    button,
+    clear_layout,
+    column,
+    label,
+    make_table,
+    plain_tip,
+    row,
+)
 
 # Things in the sky, which a catalogue could know. The others come from the camera, the air or something passing by.
 SKY = (Category.VARIABLE_STAR, Category.TRANSIT, Category.MOVING_OBJECT, Category.TRANSIENT, Category.ANOMALY)
@@ -116,26 +127,35 @@ def sighting_columns(c: Candidate, exposures: dict[int, Exposure]) -> list[RowCo
 class MeasurementGrid(QWidget):
     """Name, value with uncertainty, and where the number comes from. ``notes``: also what the module wrote about it."""
 
+    NAME_W = 210  # longer names wrap
+    VALUE_W = 190
+
     def __init__(self, items: Sequence[Measurement], notes: bool = True):
         super().__init__()
         grid = QGridLayout(self)
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setHorizontalSpacing(theme.S4)
         grid.setVerticalSpacing(6)
-        grid.setColumnStretch(0, 4)
-        grid.setColumnStretch(1, 4)
+        # Names end where the values begin, and whatever room is left stays at the right.
+        grid.setHorizontalSpacing(theme.S3)
+        grid.setColumnStretch(3, 1)
         top = Qt.AlignmentFlag.AlignTop
+        metrics = self.fontMetrics()
+        name_w = min(self.NAME_W, max((metrics.horizontalAdvance(m.name) + 12 for m in items), default=0))
         for r, m in enumerate(items):
             value = label(fmt.measurement(m), "missing" if fmt.missing(m.value) else None, wrap=True, selectable=True)
             value.setFont(theme.ui_font(13, tabular=True))
+            value.setMinimumWidth(min(self.VALUE_W, value.fontMetrics().horizontalAdvance(value.text()) + 4))
             name = label(m.name, "dim", wrap=True)
+            name.setFixedWidth(name_w)
+            name.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
             for w in (name, value):
-                w.setToolTip(measurement_tip(m))
+                w.setToolTip(plain_tip(measurement_tip(m)))
             grid.addWidget(name, 2 * r, 0, top)
             grid.addWidget(value, 2 * r, 1, top)
             grid.addWidget(kit.origin_tag(m.provenance), 2 * r, 2, top)
             if m.note and notes:
-                grid.addWidget(label(m.note, "faint", wrap=True), 2 * r + 1, 0, 1, 3)
+                grid.addWidget(label(m.note, "faint", wrap=True), 2 * r + 1, 0, 1, 4)
         grid.setRowStretch(2 * len(items), 1)
 
 
@@ -199,8 +219,9 @@ class DetailView(Scroll):
         same = self.detail is not None and self.detail.candidate.id == c.id
         self.detail, self.exposures = d, exposures
         clear_layout(self._lay)
-        parts = [self._seen(d), self._reasons(c), self._causes(c), self._interpretation(c)]
-        if in_the_sky(c):
+        first = label(names.opening(c), "heading", wrap=True, selectable=True)
+        parts = [first, self._seen(d), self._causes(c), self._interpretation(c)]
+        if in_the_sky(c) and c.id is not None:
             parts.insert(3, self._catalogues(c))
         for w in parts:
             if w is not None:
@@ -213,7 +234,7 @@ class DetailView(Scroll):
 
     # ---- open parts ----------------------------------------------------------------------------
     def _seen(self, d: Detail) -> QWidget:
-        """The picture or the light curve, the numbers that matter, and when it was seen."""
+        """The picture or the light curve, and when it was seen."""
         c = d.candidate
         box = QWidget()
         parts: list[Any] = []
@@ -226,20 +247,13 @@ class DetailView(Scroll):
             parts.append(plot)
         facts = QWidget()
         line = f"Seen in {seen_in(c)}, {time_span(c)}." if c.sightings else "Not tied to an exposure."
-        if (at := position_text(c)).startswith("x"):
-            # The title of a particle hit names its brightest pixel, which need not be in the middle.
-            line += f" Middle at {at}." if c.category == Category.COSMIC_RAY else f" First position {at}."
-        if (sky := sky_position(c)) is not None:
-            line += f" RA {fmt.ra(sky[0])}, Dec {fmt.dec(sky[1])} (calculated)."
-        key = key_values(c)
-        facts.setLayout(column(*([MeasurementGrid(key, notes=False)] if key else []), label(line, "faint", wrap=True, selectable=True),
-                               None, spacing=theme.S3))  # fmt: skip
+        facts.setLayout(column(label(line, "dim", wrap=True, selectable=True), None, spacing=theme.S3))
         placed = [s for s in c.sightings if centre_and_half(s) is not None and s.exposure_id in self.exposures]
         if placed:
             strip = CutoutStrip(self.ctx)
             strip.kept = self._pixels
             strip.show_candidate(c, self.exposures)
-            if len(pick(placed)) == 1:
+            if len(pick(placed)) == 1 and line_of(placed[0]) is None:
                 strip.setFixedWidth(212)
                 beside = row(strip, facts, spacing=theme.S5)
                 beside.setStretch(1, 1)
@@ -251,12 +265,33 @@ class DetailView(Scroll):
         box.setLayout(column(*parts, spacing=theme.S3))
         return box
 
-    def _reasons(self, c: Candidate) -> QWidget | None:
-        if not c.quality_reasons:
-            return None
-        s = Section("What your own data show" if c.category in idn.IDENTIFIED else "Why the evidence has this rating", kit.evidence_tag(c.quality))
-        s.add(bullets(c.quality_reasons))
-        return s
+    def _maths(self, c: Candidate) -> QWidget:
+        """Every number and how it was found, for those who want to check them."""
+        f = kit.Fold("Show the maths", "The measurements, and why the evidence has this rating", memory="candidate.maths")
+        if c.quality_reasons:
+            s = Section("What your own data show" if c.category in idn.IDENTIFIED else "Why the evidence has this rating", kit.evidence_tag(c.quality))
+            s.add(bullets(c.quality_reasons))
+            f.add(s)
+        where = []
+        if (at := position_text(c)).startswith("x"):
+            # The title of a particle hit names its brightest pixel, which need not be in the middle.
+            where.append(f"Middle at {at}." if c.category == Category.COSMIC_RAY else f"First position {at}.")
+        if (sky := sky_position(c)) is not None:
+            where.append(f"RA {fmt.ra(sky[0])}, Dec {fmt.dec(sky[1])} (calculated).")
+        if c.measurements or where:
+            s = Section("Measurements")
+            if where:
+                s.add(label(" ".join(where), "dim", wrap=True, selectable=True))
+            key = key_values(c)
+            s.add(MeasurementGrid([*key, *(m for m in c.measurements if not any(m is k for k in key))]))
+            f.add(s)
+        if (more := self._statements(c)) is not None:
+            f.add(more)
+        if c.method:
+            s = Section("Method")
+            s.add(label(c.method, "dim", wrap=True, selectable=True))
+            f.add(s)
+        return f
 
     def _causes(self, c: Candidate) -> QWidget | None:
         rows = idn.checks(c)
@@ -363,12 +398,10 @@ class DetailView(Scroll):
     def _folds(self, d: Detail) -> list[QWidget | None]:
         c = d.candidate
         return [
+            self._maths(c),
             self._fold("Suggested follow-up", "next", c.follow_up, lambda: bullets(c.follow_up)),
-            self._fold("All measurements", "values", c.measurements, lambda: MeasurementGrid(c.measurements)),
-            self._statements(c),
             self._fold("Exposures", "exposures", c.sightings, lambda: self._sightings(c), seen_in(c)),
-            self._fold("Method", "method", [c.method] if c.method else [], lambda: label(c.method, "dim", wrap=True, selectable=True), ""),
-            self._log(d),
+            self._log(d) if c.id is not None else None,
         ]
 
     @staticmethod
@@ -435,7 +468,9 @@ class DetailView(Scroll):
     def open_sighting(self, s: Any) -> None:
         if self.detail is None or not self.ctx.has_page("viewer"):
             return
-        kwargs: dict[str, Any] = {"exposure_id": s.exposure_id, "candidate_id": self.detail.candidate.id}
+        kwargs: dict[str, Any] = {"exposure_id": s.exposure_id}
+        if self.detail.candidate.id is not None:
+            kwargs["candidate_id"] = self.detail.candidate.id
         if s.x is not None and s.y is not None:
             kwargs.update(x=s.x, y=s.y)
         self.ctx.navigate("viewer", **kwargs)
@@ -443,5 +478,7 @@ class DetailView(Scroll):
 
 def kind_and_state(c: Candidate) -> str:
     """ "Possible cosmic-ray event. Dismissed: thin cloud"."""
+    if c.id is None:
+        return "Too uncertain to be listed"
     state = fmt.STATUS_LABELS.get(c.status, c.status) + (f": {c.status_reason}" if c.status_reason else "")
     return f"{names.kind_name(c.category)}. {state}"

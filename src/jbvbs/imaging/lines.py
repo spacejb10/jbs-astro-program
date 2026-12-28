@@ -620,6 +620,31 @@ def trace(
     )
 
 
+def surroundings(data: np.ndarray, seg: Segment, core: int, hidden: Hidden, noise: float) -> tuple[float, float]:
+    """(contrast, structure) of a line among its parallels. NaN where too little is visible.
+
+    The light of the line above its two sides is compared with the same number for parallel tracks beside it. On empty
+    sky those differ by pixel noise only and ``structure`` is about 1; filaments of a nebula or the arms of a galaxy
+    make it much larger. ``contrast`` is the line's own light in units of what the parallels show. Medians are used, so
+    a second trail running alongside does no harm.
+    """
+    wide, tracks = 2 * core + 1, 9
+    half = tracks * wide + core
+    strip = straighten(data, seg, half, hidden)
+    count = np.isfinite(strip).sum(axis=0)
+    mean = np.where(count >= 0.3 * strip.shape[0], _nan(np.nanmean, strip, axis=0), np.nan)
+    track = mean.reshape(2 * tracks + 1, wide).mean(axis=1) * wide
+    ridge = track[1:-1] - (track[:-2] + track[2:]) / 2
+    middle = len(ridge) // 2
+    beside = np.delete(ridge, [middle - 1, middle, middle + 1])
+    beside = np.abs(beside[np.isfinite(beside)])
+    if not np.isfinite(ridge[middle]) or beside.size < 5:
+        return math.nan, math.nan
+    expected = noise * math.sqrt(1.5 * wide / float(np.median(count)))
+    scatter = MAD_TO_SIGMA * float(np.median(beside))
+    return float(ridge[middle]) / max(scatter, expected), scatter / expected
+
+
 def light_along(data: np.ndarray, seg: Segment, core: int, hidden: Hidden) -> tuple[float, float, float] | None:
     """(mean light per pixel of length, its error, share of the length measured) at a given place, without searching.
 

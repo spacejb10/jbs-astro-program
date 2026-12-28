@@ -225,6 +225,8 @@ class Client:
         if wait > 0:
             self._pause(wait)
         self.check()
+        if not self.settings.online_enabled:  # switched off since this question began
+            raise OfflineMiss("Online lookups were switched off.")
         if self.transport is None:
             self.transport = http_transport()
         try:

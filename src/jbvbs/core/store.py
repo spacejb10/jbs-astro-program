@@ -660,6 +660,23 @@ class Store:
                 out[r["group_key"]] = p
         return list(out.items())
 
+    def forget_private(self) -> None:
+        """Take the observing place and the observer's name out of every stored exposure, and empty the saved catalogue answers."""
+        from .privacy import SITE_KEY, clean
+
+        def tidy(body: dict[str, Any]) -> dict[str, Any]:
+            header = {k: v for k, v in (body.get("header") or {}).items() if not SITE_KEY.fullmatch(k) and k not in ("OBSERVER", "AUTHOR")}
+            gone = {"site_lat_deg": None, "site_lon_deg": None, "site_elev_m": None}
+            return {**body, **gone, "header": header, "issues": [clean(i) for i in body.get("issues") or []]}
+
+        self._con.execute("PRAGMA secure_delete=ON")  # overwrite, not only mark as free
+        with self._tx() as c:
+            for r in c.execute("SELECT id, body FROM exposures").fetchall():
+                c.execute("UPDATE exposures SET body=? WHERE id=?", (_dump(tidy(json.loads(r["body"]))), r["id"]))
+            c.execute("DELETE FROM catalogue_cache")
+        self._con.execute("VACUUM")
+        self._con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
     # ---- catalogue cache -----------------------------------------------------------------------
     def cache_get(self, service: str, key: str, max_age_days: float | None = None) -> tuple[str, Any] | None:
         """(fetched timestamp, payload) or None when missing or older than max_age_days."""

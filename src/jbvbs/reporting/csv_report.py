@@ -17,6 +17,7 @@ from .candidates import add_tables
 
 ROUNDED = (
     "- The observing site is rounded to 0.1 degrees and its elevation is left out. Files are named without their folders.",
+    "- The exact positions and times of satellites and other things near the Earth are included. An expert could work out the site from them.",
     "- Airmass is left out of the light curves, and BJD is rounded to 6 decimals (0.09 s), because the site could be worked out from them.",
 )
 EXACT = (

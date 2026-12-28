@@ -21,6 +21,7 @@ from ..reporting import curves as cv
 from . import format as fmt
 from . import kit, theme
 from .legend import Key
+from .widgets import plain_tip
 
 EXTRAS = ("sky", "raw_flux", "zero_point", "airmass", "fwhm", "x", "y")
 BELOW, BESIDE, OVER = "below", "beside", "over"
@@ -178,7 +179,7 @@ class GraphMenu(QMenu):
             a = self.addAction(short_name(key))
             a.setCheckable(True)
             a.setChecked(key in self.keys)
-            a.setToolTip(cv.aux_label(key))
+            a.setToolTip(plain_tip(cv.aux_label(key)))
             a.toggled.connect(lambda on, k=key: self._tick(k, on))
             self.boxes[key] = a
         self.addSeparator()

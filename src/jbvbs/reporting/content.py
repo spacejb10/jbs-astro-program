@@ -389,8 +389,8 @@ def _observations(d: Data, lim: Limits) -> list[Block]:
         Para("Read from the files (observed) unless a line says otherwise.", "dim"),
         Heading(2, "Camera and telescope"),
         Facts([
-            ("Camera", _tally(e.camera for e in ex)),
-            ("Telescope", _tally(e.telescope for e in ex)),
+            ("Camera", _tally(privacy.model(e.camera) for e in ex)),
+            ("Telescope", _tally(privacy.model(e.telescope) for e in ex)),
             ("Focal length", _span((e.focal_length_mm for e in ex), "mm")),
             ("Pixel size", _span((e.pixel_size_um for e in ex), "µm")),
             ("Image size", _tally(f"{e.width} x {e.height} px" if e.width and e.height else None for e in ex)),

@@ -23,7 +23,7 @@ from .registry import PageEntry
 from .viewer_canvas import HINT, Canvas, FullView, absent_text
 from .viewer_panels import AdjustPanel, ExposurePicker, InfoPanel, MarksPanel
 from .viewer_scene import Mark, extent, pixel_at
-from .widgets import tool
+from .widgets import plain_tip, tool
 
 MAX_SIDE = 2048  # overview size; stored pixels are drawn one for one when zoomed in
 DIM_AFTER_MS = 120  # quick answers should not flicker
@@ -349,7 +349,7 @@ class ViewerPage(Page):
         if e is None:
             return
         self.picker.setCurrentIndex(i or 0)
-        self.picker.setToolTip(f"{e.name}\nStarted {fmt.date_time(e.date_obs)} UTC" if e.date_obs else e.name)
+        self.picker.setToolTip(plain_tip(f"{e.name}\nStarted {fmt.date_time(e.date_obs)} UTC" if e.date_obs else e.name))
         self.stepper.set_position(i, len(self.exposures))
         if self.full is not None:
             self._full_stepper.set_position(i, len(self.exposures))
@@ -378,7 +378,7 @@ class ViewerPage(Page):
         else:
             text, tip = "Stored pixels", "Each square is one pixel of the file."
         self.readout.note.setText(text)
-        self.readout.note.setToolTip(tip)
+        self.readout.note.setToolTip(plain_tip(tip))
 
     def _show_zoom(self, zoom: float) -> None:
         if self.loaded is None:  # there is no picture yet whose pixels could be counted
