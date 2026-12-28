@@ -7,8 +7,8 @@ pictures, and helps you plan what to look at: planets, the Moon, the Sun and the
 
 ## Download
 
-Get `JBAP.Setup.1.7.0.exe` from the [latest release](../../releases/latest) and double-click it. You need Windows 11, or Windows 10
-version 1809 or newer, 64-bit, and about 310 MB. Nothing else: no Python and no administrator password.
+Get `JBAP.Setup.1.8.0.exe` from the [latest release](../../releases/latest) and double-click it. You need Windows 11, or Windows 10
+version 1809 or newer, 64-bit, and about 315 MB. Nothing else: no Python and no administrator password.
 
 Windows may show a blue "Windows protected your PC" window, because the program has no paid signature. If you downloaded it from this
 page, choose **More info**, then **Run anyway**. The release lists a SHA-256 checksum, so that you can check the file.
@@ -17,7 +17,7 @@ page, choose **More info**, then **Run anyway**. The release lists a SHA-256 che
 
 | | |
 |---|---|
-| **Your images** | Import FITS exposures, look at them at full size, see which are good. Open a stacked picture and see which galaxies, nebulae, clusters and stars are in it, and how far away |
+| **Your images** | Import FITS exposures or raw photos from a DSLR, look at them at full size, see which are good. Open a stacked picture and see which galaxies, nebulae, clusters and stars are in it, and how far away |
 | **Find what changed** | Variable stars, exoplanet transits, satellites, moving objects, flashes, cosmic rays and faults in the images, each with its evidence and its ordinary explanations. Reports as a web page, PDF or tables |
 | **Sky events** | When known variable stars and planet transits are predicted |
 | **Planetary** | Which planets are worth a look, Jupiter's moons, shadows and Red Spot, Saturn's rings, every planet as a globe |
@@ -42,6 +42,8 @@ colour camera. Obvious false findings were traced to their causes and fixed, but
 with it yet, and how much it misses is unknown. Treat every candidate as a lead to check, never as a discovery.
 
 It was made for exposures from the ZWO ASIAIR. FITS files of other programs should open, but were hardly tried.
+**Raw photos from DSLR and mirrorless cameras are new and have not been tried on real photos yet**, only on files with number patterns.
+If you try it, please open an issue and say which camera it was and whether it worked.
 It has only been run on the computer it was built on, with Windows 11.
 
 - Measured, calculated, modelled and catalogue values are labelled as such. Missing measurements stay missing.
@@ -50,7 +52,9 @@ It has only been run on the computer it was built on, with Windows 11.
 
 ## First steps
 
-1. **Datasets, Import:** choose a folder of FITS exposures (`.fit`, `.fits`, `.fts`, also `.gz` and `.fz`). Single subs are best: a finished
+1. **Datasets, Import:** choose a folder of FITS exposures (`.fit`, `.fits`, `.fts`, also `.gz` and `.fz`) or raw photos (`.cr2`, `.cr3`, `.nef`,
+   `.arw`, `.dng`, `.pef`, `.orf`, `.rw2`, `.raf`). Set the camera's clock and time zone correctly, use full RAW, and sort calibration photos
+   into folders called Darks, Flats and Bias. Fujifilm X-Trans sensors and JPEG are not supported. Single subs are best: a finished
    stack has lost the changes over time that most searches need.
 2. **Analysis, Run combined analysis.**
 3. **Candidates:** look at the evidence of each, then mark it for follow-up or dismiss it.
@@ -70,7 +74,7 @@ These are the numbers needed to run at all. Useful transit or variable star resu
 
 ## Your files and your privacy
 
-- Your FITS files are only read. They are never changed, moved or renamed.
+- Your files are only read. They are never changed, moved or renamed.
 - There is no account, no tracking and no advertising.
 - It connects to the internet only if you allow online lookups in Settings, or press a button that says it fetches something. Settings
   lists what is sent and where. Your name and your observing site are never sent.

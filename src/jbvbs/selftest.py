@@ -41,7 +41,7 @@ def _libraries() -> str:
     names = (
         "numpy", "scipy.optimize", "scipy.signal", "scipy.ndimage", "astropy.io.fits", "astropy.wcs", "astropy.time",
         "astropy.coordinates", "sep", "matplotlib.figure", "reportlab.pdfgen.canvas", "plotly.offline", "requests",
-        "psutil", "sqlite3", "ssl",
+        "psutil", "sqlite3", "ssl", "rawpy", "exifread",
     )  # fmt: skip
     for name in names:
         import_module(name)
@@ -111,6 +111,38 @@ def _maps() -> str:
     if recording.look(recording.open_file(sound)) is None:
         raise RuntimeError("a recording could not be shown")
     return f"6 planet maps, rings, {craters} places on the Moon, meteors, Jupiter, a recording, {len(examples.EXAMPLES)} examples listed"
+
+
+def _raw_photo() -> str:
+    """LibRaw is a file of its own beside the program. The photo written here is a plain number pattern in the DNG layout."""
+    import numpy as np
+    import tifffile
+
+    from .ingest.reader import read_exposure, read_raw
+    from .worker.jobs import ImportJob
+
+    y, x = np.mgrid[:160, :240]
+    data = (np.array([[1000, 2000], [2000, 3000]])[y % 2, x % 2] + x).astype(np.uint16)
+    tags = [
+        (50706, "B", 4, (1, 4, 0, 0), True), (50708, "s", 0, "Self test", True), (271, "s", 0, "Self", True), (272, "s", 0, "Self test", True),
+        (33421, "H", 2, (2, 2), True), (33422, "B", 4, (0, 1, 1, 2), True), (33434, "2I", 1, (30, 1), True),
+        (50721, "2i", 9, (1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1), True), (36867, "s", 0, "2024:01:02 22:30:00", True),
+    ]  # fmt: skip
+    path = Path(os.environ["JBVBS_HOME"]) / "self-test.dng"
+    tifffile.imwrite(path, data, photometric=32803, extratags=tags, metadata=None)
+    e = read_exposure(path)
+    if e.bayer_pattern != "RGGB" or e.date_obs is None or e.exposure_s != 30 or not np.array_equal(read_raw(e), data):
+        raise RuntimeError(f"a raw photo was not read correctly: {e.bayer_pattern}, {e.date_obs}, {e.exposure_s}")
+    from .core.store import Store
+
+    store = Store()
+    ds = store.create_dataset("Self-test photo")
+    _job(ImportJob(ds, [str(path)]))
+    if len(store.exposures(ds)) != 1:
+        raise RuntimeError("the raw photo was not imported")
+    import rawpy
+
+    return f"read and imported, LibRaw {'.'.join(map(str, rawpy.libraw_version))}"
 
 
 def _pages() -> str:
@@ -193,6 +225,7 @@ def run_self_test(result_path: str) -> int:
     check("analysis modules", _modules)
     check("sky events", _sky)
     check("maps and calculations", _maps)
+    check("raw photo", _raw_photo)
     check("pages", _pages)
     if folder := os.environ.get("JBVBS_TEST_SUBS"):
         check("import, analysis and reports", lambda: _real_data(folder))

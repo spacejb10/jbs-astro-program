@@ -23,9 +23,10 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from ..core import paths
-from ..core.errors import Cancelled, JbvbsError
+from ..core.errors import Cancelled, FitsReadError, JbvbsError
 from ..core.models import Exposure
 from ..core.settings import Settings
+from .raw import is_raw_name
 
 if TYPE_CHECKING:
     from astropy.wcs import WCS
@@ -216,17 +217,19 @@ class Attempt:
     any_scale: bool = False  # do not trust the focal length and pixel size in the header
 
 
-def attempts(position: tuple[float, float] | None) -> list[Attempt]:
-    """What is tried in turn for one exposure, quickest first."""
+def attempts(position: tuple[float, float] | None, any_scale: bool = False) -> list[Attempt]:
+    """What is tried in turn for one exposure, quickest first. ``any_scale``: the file does not say how large its field is."""
     if position is None:
-        return [Attempt(ALL_SKY_DEG, None)]
+        return [Attempt(ALL_SKY_DEG, None, any_scale)]
     return [Attempt(NEAR_DEG, position), Attempt(WIDE_DEG, position, any_scale=True)]
 
 
-def command(exe: Path, e: Exposure, out: Path, database: Path | None, a: Attempt) -> list[str]:
+def command(
+    exe: Path, e: Exposure, out: Path, database: Path | None, a: Attempt, source: Path | None = None
+) -> list[str]:
     """ASTAP's arguments. Never -update, which would write into the user's file."""
     half = bool(e.bayer_pattern) or e.height > LARGE_PX
-    args = [str(exe), "-f", str(Path(e.path)), "-o", str(out), "-wcs", "-sip", "n", "-r", f"{a.radius:g}"]
+    args = [str(exe), "-f", str(source or Path(e.path)), "-o", str(out), "-wcs", "-sip", "n", "-r", f"{a.radius:g}"]
     args += ["-z", "2" if half and not a.any_scale else "0", "-threads", "1"]
     if a.position is not None:
         ra, dec = a.position
@@ -283,6 +286,23 @@ def explain(code: int | None, error: str) -> str:
     return "The star pattern could not be matched with the sky. Clouds, trailed stars or a wrong focal length can cause this."
 
 
+def fits_copy(e: Exposure, folder: Path) -> Path:
+    """A raw photo as a FITS file in ``folder``, since ASTAP needs a second program for raw photos. Same pixels, same places."""
+    from astropy.io import fits
+
+    from .reader import read_raw
+
+    hdu = fits.PrimaryHDU(read_raw(e))
+    for key in ("FOCALLEN", "XPIXSZ", "EXPTIME", "DATE-OBS", "BAYERPAT"):
+        if e.header.get(key) is not None:
+            hdu.header[key] = e.header[key]
+    if "XPIXSZ" in hdu.header:
+        hdu.header["YPIXSZ"] = hdu.header["XPIXSZ"]
+    path = folder / "photo.fits"
+    hdu.writeto(path)
+    return path
+
+
 def _state(path: Path) -> tuple[int, int]:
     s = path.stat()
     return s.st_size, s.st_mtime_ns
@@ -304,7 +324,10 @@ def solve_exposure(
         ) as folder:
             out = Path(folder) / "result"
             try:
-                code = run_quietly(command(exe, e, out, database, a), Path(folder), cancelled, TIMEOUT_S)
+                copy = fits_copy(e, Path(folder)) if is_raw_name(e.path) else None
+                code = run_quietly(command(exe, e, out, database, a, copy), Path(folder), cancelled, TIMEOUT_S)
+            except FitsReadError as exc:
+                return None, str(exc)
             except OSError as exc:
                 raise JbvbsError(f"ASTAP could not be started ({exc.strerror or exc}). {INSTALL}") from exc
             finally:
@@ -364,7 +387,8 @@ def solve_dataset(
         position = known.get(setup)
         if e.ra_deg is not None and e.dec_deg is not None:
             position = (e.ra_deg, e.dec_deg)
-        tries = attempts(position)
+        unknown_scale = is_raw_name(e.path) and not (e.focal_length_mm and e.pixel_size_um)
+        tries = attempts(position, unknown_scale)
         if setup in known or failures.get(setup, 0) >= MAX_LONG_FAILURES:
             tries = [a for a in tries if a.radius <= NEAR_DEG]
         if not tries:

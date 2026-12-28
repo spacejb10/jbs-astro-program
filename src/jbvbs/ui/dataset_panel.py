@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLineEdit, QSizePolicy, QWidget
 
 from ..core.models import Exposure
+from ..ingest.raw import is_raw_name
 from . import background, theme
 from . import exposure_model as em
 from . import format as fmt
@@ -64,7 +65,7 @@ class ExposurePanel(QWidget):
         self.find.setClearButtonEnabled(True)
         self.find.textChanged.connect(self._show_header)
         self.header_table = make_table(sortable=False)
-        self.header_table.setAccessibleName("Original FITS header")
+        self.header_table.setAccessibleName("Original header")
         self.header_table.setFont(theme.mono_font())
         self.header_table.verticalHeader().setDefaultSectionSize(26)
         self.header_table.setFixedHeight(360)
@@ -153,12 +154,12 @@ class ExposurePanel(QWidget):
         self.groups["Time"].set_rows([
             ("Mid-exposure", f"JD {e.jd_utc_mid:.6f}" if e.jd_utc_mid is not None else fmt.NOT_RECORDED,
              "Julian Date (UTC) of the middle of the exposure, calculated from start and exposure time"),
-            ("Time source", e.time_source or fmt.NOT_RECORDED, "The header entry the time was read from"),
+            ("Time source", e.time_source or fmt.NOT_RECORDED, "The header entry or clock the time was read from"),
         ])  # fmt: skip
         self.groups["Camera and optics"].set_rows([
             ("Camera", e.camera or fmt.NOT_RECORDED),
             ("Telescope or mount", e.telescope or fmt.NOT_RECORDED, "As written in the header"),
-            ("Gain", fmt.number(e.gain)),
+            ("ISO" if is_raw_name(e.path) else "Gain", fmt.number(e.gain)),
             ("Offset", fmt.number(e.offset)),
             ("Electrons per count", fmt.number(e.egain, 4), "Electrons per ADU, the unit of the stored pixel values"),
             ("Sensor temp.", w(e.ccd_temp, "°C", 3)),

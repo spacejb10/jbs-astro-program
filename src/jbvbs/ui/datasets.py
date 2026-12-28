@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from ..core.errors import JbvbsError
 from ..core.models import Exposure, Session
+from ..ingest.raw import is_raw_name
 from ..worker.jobs import ImportJob
 from . import exposure_model as em
 from . import format as fmt
@@ -47,8 +48,11 @@ from .widgets import (
     row,
 )
 
-UNTOUCHED = "Your FITS files are only read. Nothing here moves, renames, changes or deletes them."
-FITS_FILTER = "FITS images (*.fit *.fits *.fts *.fit.gz *.fits.gz *.fit.fz *.fits.fz);;All files (*)"
+UNTOUCHED = "Your files are only read. Nothing here moves, renames, changes or deletes them."
+FITS_FILTER = (
+    "Exposures (*.fit *.fits *.fts *.fit.gz *.fits.gz *.fit.fz *.fits.fz *.cr2 *.cr3 *.nef *.nrw *.arw *.dng *.pef *.orf *.rw2 *.raf);;"
+    "All files (*)"
+)
 REASONS = [
     "Clouds",
     "Tracking or guiding error",
@@ -67,13 +71,15 @@ def without_sky(e: Exposure) -> bool:
 
 def settings_text(exposures: list[Exposure]) -> tuple[str, str]:
     """The camera, and which settings are the same in all light exposures or differ between them."""
+    if not exposures:
+        return fmt.NOT_RECORDED, ""
     lights = [e for e in exposures if e.is_light] or exposures
     cameras = Counter(e.camera for e in lights if e.camera)
     camera = ", ".join(cameras) or fmt.NOT_RECORDED
     parts = []
     for name, values in (
         ("exposure times", [fmt.with_unit(e.exposure_s, "s") for e in lights]),
-        ("gain", [fmt.number(e.gain) for e in lights]),
+        ("ISO" if all(is_raw_name(e.path) for e in lights) else "gain", [fmt.number(e.gain) for e in lights]),
         ("filter", [e.filter or fmt.NOT_RECORDED for e in lights]),
     ):
         kinds = list(dict.fromkeys(values))
@@ -282,7 +288,7 @@ class DatasetsPage(Page):
             self.veil.lift()
             self.show_empty(
                 "No exposures yet",
-                "Import a folder of FITS exposures to begin, or drop files and folders anywhere on this page. "
+                "Import a folder of exposures (FITS, or raw photos from a DSLR) to begin, or drop files and folders anywhere on this page. "
                 + UNTOUCHED,
                 ("Import a folder", self.import_folder),
                 ("Import files", self.import_files),
@@ -389,7 +395,7 @@ class DatasetsPage(Page):
         elif self._loaded_dataset == self.ctx.dataset_id:
             self._none.set(
                 self.icon, "This dataset has no exposures yet",
-                f"Import a folder or single FITS files, or drop them anywhere on this page. {UNTOUCHED}",
+                f"Import a folder or single files (FITS, or raw photos from a DSLR), or drop them anywhere on this page. {UNTOUCHED}",
                 ("Import a folder", self.import_folder), ("Import files", self.import_files),
             )  # fmt: skip
             self._area.setCurrentWidget(self._none)
@@ -635,7 +641,7 @@ class DatasetsPage(Page):
             self,
             f"Remove “{d.name}”?",
             f"This removes the index of {fmt.count(d.n_exposures, 'exposure')} together with its analysis runs, "
-            "candidates and notes. It cannot be undone.\n\nThe FITS files themselves are not touched.",
+            "candidates and notes. It cannot be undone.\n\nThe files themselves are not touched.",
             "Remove dataset",
             danger=True,
         ):
@@ -647,12 +653,12 @@ class DatasetsPage(Page):
 
     # ---- importing -----------------------------------------------------------------------------
     def import_folder(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Choose a folder of FITS exposures")
+        folder = QFileDialog.getExistingDirectory(self, "Choose a folder of exposures")
         if folder:
             self.import_paths([folder])
 
     def import_files(self) -> None:
-        files, _ = QFileDialog.getOpenFileNames(self, "Choose FITS exposures", "", FITS_FILTER)
+        files, _ = QFileDialog.getOpenFileNames(self, "Choose exposures", "", FITS_FILTER)
         if files:
             self.import_paths(files)
 

@@ -477,7 +477,7 @@ class SettingsPage(Page):
                 label("Your data", "heading"),
                 label(
                     "The investigation database, results, reports, backups and logs. The folder is separate from the application: "
-                    "updating or removing the application does not touch it. Your FITS files stay where they are.",
+                    "updating or removing the application does not touch it. Your exposures stay where they are.",
                     "faint",
                     wrap=True,
                 ),

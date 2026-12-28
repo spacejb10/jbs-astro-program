@@ -25,7 +25,7 @@ from ..core.models import Exposure
 from ..core.settings import Settings
 from . import platesolve
 from .headers import parse_header, shift_pattern
-from .reader import content_id, is_fits_name, read_exposure, read_raw
+from .reader import content_id, is_image_name, read_exposure, read_raw
 
 if TYPE_CHECKING:
     from astropy.wcs import WCS
@@ -126,13 +126,13 @@ class Picture:
 
 
 def is_picture_name(name: str) -> bool:
-    return is_fits_name(name) or name.lower().endswith(TIFF_NAMES + PHOTO_NAMES)
+    return is_image_name(name) or name.lower().endswith(TIFF_NAMES + PHOTO_NAMES)
 
 
 def open_picture(path: str | Path) -> Picture:
     path = Path(path)
     if not is_picture_name(path.name):
-        raise FitsReadError(f"{path.name} cannot be opened here. FITS, TIFF, PNG and JPEG pictures can.")
+        raise FitsReadError(f"{path.name} cannot be opened here. FITS, TIFF, PNG and JPEG pictures and raw photos can.")
     try:
         kind = path.suffix.lower()
         p = _open_tiff(path) if kind in TIFF_NAMES else _open_photo(path) if kind in PHOTO_NAMES else _open_fits(path)

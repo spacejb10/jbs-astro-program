@@ -126,6 +126,12 @@ credits stand under Lunar, three dots, Credits. None of these organisations has 
 - Phases, rising and setting: US Naval Observatory. How the Moon stands: JPL Horizons. Eclipses: "Eclipse Predictions by Fred Espenak,
   NASA's GSFC". Hidden stars: tables for 2026 by RASC and IOTA. Lunar X: Ian Musgrave, Astroblog.
 
+# Raw photos from cameras
+
+- Unpacked by [LibRaw](https://www.libraw.org) (LibRaw LLC, based on dcraw by Dave Coffin; LGPL 2.1) through
+  [rawpy](https://pypi.org/project/rawpy/) (MIT licence). Camera settings read with [ExifRead](https://pypi.org/project/ExifRead/) (BSD licence).
+  They come with the application.
+
 # The Radio page
 Nothing below is part of the app: each is fetched when the user asks for it, then kept on that computer with its date.
 

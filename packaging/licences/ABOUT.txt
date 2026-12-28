@@ -7,6 +7,8 @@ Maps, pictures and catalogues: CREDITS.txt.
 Under the GNU Lesser General Public License, version 3 (its text is at the end; it adds to the GPL in LICENSE.txt):
   Qt 6 and PySide6 (Copyright The Qt Company Ltd. and others)   source: https://code.qt.io and https://download.qt.io
   SEP (Copyright Kyle Barbary and others, from Source Extractor by Emmanuel Bertin)   source: https://github.com/sep-developers/sep
+Under the GNU Lesser General Public License, version 2.1 (its text follows below, under rawpy):
+  LibRaw (Copyright LibRaw LLC, based on dcraw by Dave Coffin)   source: https://github.com/LibRaw/LibRaw
 They are used unchanged, as separate files in the "_internal" folder, and may be replaced there by your own version.
 
 Libraries in this build, whose licences follow below:

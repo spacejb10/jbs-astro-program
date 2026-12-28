@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QFileDialog, QMenu, QPushButton, QWidget
 from ..core import paths
 from ..core.errors import JbvbsError
 from ..core.models import Candidate, LightCurve
+from ..ingest.raw import RAW_NAMES
 from ..reporting.text import safe_filename
 from . import theme
 from .widgets import ElidedLabel, button, confirm, row, set_prop
@@ -31,7 +32,7 @@ def holds_fits(folder: Path, limit: int = 20_000) -> bool:
     """Whether exposures lie directly in this folder."""
     try:
         with os.scandir(folder) as entries:
-            return any(e.name.lower().endswith(_FITS_NAMES) for _, e in zip(range(limit), entries, strict=False))
+            return any(e.name.lower().endswith(_FITS_NAMES + RAW_NAMES) for _, e in zip(range(limit), entries, strict=False))
     except OSError:
         return False
 
@@ -41,7 +42,7 @@ def folder_is_fine(parent: QWidget | None, folder: Path) -> bool:
     return not holds_fits(folder) or confirm(
         parent,
         "Save among your exposures?",
-        f"{folder} holds FITS exposures. The export would be a new file beside them. No exposure is changed.",
+        f"{folder} holds exposures. The export would be a new file beside them. No exposure is changed.",
         "Save here",
     )
 

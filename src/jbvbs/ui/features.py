@@ -34,7 +34,7 @@ FEATURES: tuple[Feature, ...] = (
     Feature("Home", "home", "The start screen, with a tile for each area", "start main menu overview"),
     # your images
     Feature("Dashboard", "dashboard", "What was found in your exposures, how good the night was, and what to do next", "summary result overview quality night"),
-    Feature("Import exposures", "datasets", "Open a folder of FITS exposures. They are only read, never changed", "add load open files fits subs lights asiair folder raw start", {"import_now": True}),
+    Feature("Import exposures", "datasets", "Open a folder of exposures: FITS files, or raw photos from a DSLR. They are only read, never changed", "add load open files fits subs dslr mirrorless camera photos cr2 cr3 nef arw dng canon nikon sony lights asiair folder raw start", {"import_now": True}),
     Feature("Datasets", "datasets", "All exposures in a table. Leave out bad ones, sort them into sessions", "manage exclude delete rename session list subs frames header"),
     Feature("Image viewer", "viewer", "One exposure at full size: zoom, brightness, and marks on what was found", "look picture photo zoom stretch pixel frame sub"),
     Feature("Timeline", "timeline", "When each exposure was taken, and in which ones something was found", "time when gaps night order"),

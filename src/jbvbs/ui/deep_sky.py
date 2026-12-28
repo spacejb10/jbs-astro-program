@@ -36,7 +36,10 @@ from .page import Page
 from .registry import PageEntry
 from .widgets import ElidedLabel, KeyValues, button, column, confirm, inform, label, row, tool
 
-FILES = "Pictures (*.fit *.fits *.fts *.fit.gz *.fits.gz *.fits.fz *.tif *.tiff *.png *.jpg *.jpeg);;All files (*)"
+FILES = (
+    "Pictures (*.fit *.fits *.fts *.fit.gz *.fits.gz *.fits.fz *.tif *.tiff *.png *.jpg *.jpeg "
+    "*.cr2 *.cr3 *.nef *.nrw *.arw *.dng *.pef *.orf *.rw2 *.raf);;All files (*)"
+)
 KINDS = "deepsky.kinds"
 WIDE = 980  # from here on the filters fit beside the sorting
 WHAT_IS_SENT = (

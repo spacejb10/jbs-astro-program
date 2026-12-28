@@ -378,7 +378,7 @@ def _observations(d: Data, lim: Limits) -> list[Block]:
     if timed and len(timed) < len(lights):
         total += f" ({len(lights) - len(timed):,} light frames have no recorded exposure time)"
     out += [
-        Para("Read from the FITS headers (observed) unless a line says otherwise.", "dim"),
+        Para("Read from the files (observed) unless a line says otherwise.", "dim"),
         Heading(2, "Camera and telescope"),
         Facts([
             ("Camera", _tally(e.camera for e in ex)),

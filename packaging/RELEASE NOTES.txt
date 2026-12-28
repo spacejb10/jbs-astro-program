@@ -1,3 +1,14 @@
+JB's Astro Program 1.8.0
+========================
+28 December 2026.
+- New, please test: raw photos from DSLR and mirrorless cameras (.cr2, .cr3, .nef, .arw, .dng, .pef, .orf, .rw2, .raf) can be imported,
+  viewed and searched like FITS files. This has not been tried on real photos yet. If you try it, please open an issue and say which
+  camera you used and whether it worked. JPEG, reduced-size RAW and Fujifilm X-Trans sensors are not supported.
+- Before you use a DSLR: set its clock and time zone, switch noise reduction off, and sort calibration photos into folders called
+  Darks, Flats and Bias.
+- Installing it over an older version keeps your data.
+
+
 JB's Astro Program 1.7.0
 ========================
 28 December 2026.

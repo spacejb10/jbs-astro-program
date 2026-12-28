@@ -6,15 +6,16 @@ UTC, None/NaN for missing). This page lists the functions each module must expos
 
 ## Layers (imports only go downwards)
 `ui` -> `worker` -> `engines`, `reporting` -> `photometry`, `catalogues` -> `imaging` -> `ingest` -> `core`.
-Only `ui` may import Qt. `core` may not import numpy. `ui` may import `ingest.reader`,
+Only `ui` may import Qt. `core` may not import numpy. `ui` may import `ingest.reader`, `ingest.raw`,
 `imaging.display`, `imaging.types`, `reporting` and `catalogues.links`; everything else goes through jobs.
 
 ## Non-negotiable scientific rules
-1. Never write to, rename or move a user's FITS file. Open read-only.
+1. Never write to, rename or move a user's exposure (FITS or raw photo). Open read-only.
 2. No synthetic astronomical data anywhere: no fake FITS exposures, star fields, light curves,
    injected transits or trails, sample candidates or demo reports. That includes tests, docstrings,
    screenshots and scratch scripts. Tests may use plain arithmetic: hand-worked numbers, coordinate
-   geometry, header keyword dictionaries, small integer arrays for array-shape helpers, empty input.
+   geometry, header keyword dictionaries, small integer arrays for array-shape helpers, files with
+   plain number patterns to test reading (`tests/test_raw_photos.py`), empty input.
    Never feed made-up arrays to a detector to see whether it "finds" something.
 3. No claim that anything was validated on data. Say "tried on one night, not validated", and name what was never tested.
 4. No interpolation of missing measurements. Gaps stay NaN/None. Flagged points are kept and flagged.

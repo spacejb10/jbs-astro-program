@@ -1,7 +1,7 @@
 # PyInstaller recipe. Run it through packaging/build.py, which also makes the icon and the version details.
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 
 ROOT = Path(SPECPATH).parent
 WORK = ROOT / "build" / "packaging"
@@ -23,6 +23,7 @@ a = Analysis(
     [str(ROOT / "packaging/launch.py")],
     pathex=[str(ROOT / "src")],
     datas=datas,
+    binaries=collect_dynamic_libs("rawpy"),  # LibRaw lies beside the module
     hiddenimports=hidden,
     # Installed for development, or pulled in by a library but never used by the application.
     excludes=["tkinter", "_tkinter", "pytest", "IPython", "jupyter", "notebook", "astroquery", "photutils", "pyvo",

@@ -32,6 +32,22 @@ Causes of false findings that were fixed:
 - **Rating.** High, medium and low describe how strong the evidence is. They are not probabilities.
 - **Origin labels.** Observed (from the file), calculated, modelled (fitted), catalogue (from a public service), interpretation.
 
+## Raw photos from DSLR and mirrorless cameras
+
+**Not tried on real photos yet**, only on files with number patterns that show whether pixels, colours and settings arrive in the right place.
+LibRaw unpacks them. Nothing is developed: no white balance, no brightening, no mixing of colours. From there on they are treated like FITS files.
+
+- **Time.** The camera writes the time of its own clock, in local time. If the photo holds the offset from UTC, that is used. Otherwise the time
+  zone of the computer is assumed and every exposure says so. A camera's clock can be off by minutes: set it before observing if times matter.
+  Written shutter times are rounded ("30 s" can be 32 s), so the middle of the exposure can be off by about a second.
+- **Kind of frame.** Taken from a folder called Lights, Darks, Flats or Bias. Otherwise a photo counts as a light frame.
+- **Gain.** ISO is shown, but it is not electrons per count, so photon noise is estimated from the images, as for FITS files without a gain.
+- **Stars that are too bright** are judged by the white level that LibRaw knows for the camera, or by many pixels sharing one highest value.
+- **The camera may have changed the numbers already:** lossy compression, removal of hot pixels, or filtering of stars at long exposures. This can
+  hide cosmic rays and disturb brightness. Lossless RAW with noise reduction switched off is best.
+- **Not supported:** reduced sizes (sRAW, mRAW), colour DNG files, Fujifilm X-Trans sensors, JPEG.
+- **Sky positions** always need "Find sky positions". ASTAP gets a temporary FITS copy, which is deleted afterwards.
+
 ## Image forensics (version 1.2)
 
 Each frame is measured for sky level and gradient, star size and shape, saturation, dimming, position and rotation, and is compared with the others of its group. The raw pixels of all frames from one camera are compared at fixed sensor positions: a pixel that is brighter or darker than its surroundings in frame after frame is a sensor defect, not a star. Slow changes over the session are tested with a rank test that ignores single bad frames. One finding is reported per condition, with all frames it concerns.

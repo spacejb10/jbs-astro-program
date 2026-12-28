@@ -201,7 +201,7 @@ def _analyse(job: AnalysisJob, rep: Reporter, cfg: settings.Settings) -> dict[st
         raise JbvbsError("That dataset no longer exists.")
     exposures = store.exposures(job.dataset_id, job.session_id, include_excluded=False, lights_only=True)
     if not exposures:
-        raise JbvbsError("This dataset has no usable light frames. Import FITS exposures first.")
+        raise JbvbsError("This dataset has no usable light frames. Import exposures first.")
 
     parent: int | None = None
     error: str | None = None

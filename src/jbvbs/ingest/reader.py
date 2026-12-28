@@ -1,4 +1,4 @@
-"""Read FITS files, strictly read-only, one 26-megapixel image at a time.
+"""Read exposures, strictly read-only, one 26-megapixel image at a time. FITS here; raw photos in `raw.py`.
 
 Pixels are copied once, straight from the file's memory map into a native-endian array, and the BZERO offset is
 applied in place. (astropy cannot memory-map scaled data itself: it would read, convert and hold extra copies.)
@@ -24,6 +24,7 @@ from ..core.errors import FitsReadError
 from ..core.models import Exposure
 from ..imaging.types import Frame
 from .headers import number, parse_header
+from .raw import is_raw_name, read_raw_exposure, read_raw_pixels
 
 log = logging.getLogger("jbvbs.ingest")
 
@@ -39,6 +40,11 @@ def is_fits_name(name: str) -> bool:
     for packed in (".gz", ".fz"):
         lower = lower.removesuffix(packed)
     return lower.endswith(EXTENSIONS)
+
+
+def is_image_name(name: str) -> bool:
+    """Whether a file can hold an exposure: FITS, or a camera's raw photo."""
+    return is_fits_name(name) or is_raw_name(name)
 
 
 def content_id(path: str | Path) -> str:
@@ -128,6 +134,11 @@ def _check_complete(hdu: Any, path: str) -> None:
 def read_exposure(path: str | Path) -> Exposure:
     """Header and content id only; the pixels are not loaded."""
     path = str(path)
+    if is_raw_name(path):
+        try:
+            return read_raw_exposure(path, content_id(path))
+        except FileNotFoundError as exc:
+            raise FitsReadError(f"{Path(path).name} is no longer at {path}.") from exc
     with _open(path) as hdul:
         stat = os.stat(path)
         index = _find_image(hdul, Path(path).name)
@@ -185,6 +196,8 @@ def _scaled(stored: np.ndarray, bzero: float, bscale: float, blank: int | None) 
 def read_raw(exposure: Exposure) -> np.ndarray:
     """Stored ADU with BZERO/BSCALE applied, native-endian, shape (h, w) or (3, h, w). A private copy."""
     path, name = exposure.path, exposure.name
+    if is_raw_name(path):
+        return read_raw_pixels(exposure)
     with _open(path) as hdul:
         if exposure.file_size and os.path.getsize(path) != exposure.file_size:
             raise FitsReadError(f"{name} has changed since it was imported. Import it again.")

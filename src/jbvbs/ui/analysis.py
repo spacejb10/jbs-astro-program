@@ -209,7 +209,7 @@ class AnalysisPage(Page):
     def blocker(self, need: int = 1) -> str | None:
         """Why a run cannot start now, in words for the user."""
         if self.ctx.dataset_id is None:
-            return "No exposures yet. Import a folder of FITS exposures first."
+            return "No exposures yet. Import a folder of exposures first."
         n = self.usable()
         if n == 0:
             return "There are no usable light exposures here. Import some, or restore excluded ones."

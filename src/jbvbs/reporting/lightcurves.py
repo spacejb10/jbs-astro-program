@@ -47,7 +47,7 @@ def notes(curves: Sequence[LightCurve]) -> list[str]:
     """Provenance lines for the head of a CSV file."""
     out = [
         f"Light curves exported by {STAMP} at {now()}",
-        "Provenance: file and times are observed (FITS header); relative flux, errors, magnitudes, flags and BJD are calculated "
+        "Provenance: file and times are observed (read from the file); relative flux, errors, magnitudes, flags and BJD are calculated "
         "from the pixels by ensemble differential photometry. Nothing is interpolated.",
         "Flagged measurements are kept. used_in_statistics = no marks those left out of statistics.",
         UNVERIFIED,

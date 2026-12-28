@@ -1,4 +1,4 @@
-"""Find FITS files, index them in the database and sort new exposures into observing sessions."""
+"""Find FITS files and raw photos, index them in the database and sort new exposures into observing sessions."""
 
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ from ..core.models import Exposure
 from ..core.settings import Settings
 from ..core.store import Store
 from .headers import datetime_to_jd, jd_to_datetime, parse_datetime
-from .reader import is_fits_name, read_exposure
+from .raw import COMPUTER_ZONE
+from .reader import is_image_name, read_exposure
 
 log = logging.getLogger("jbvbs.ingest")
 
@@ -30,7 +31,7 @@ class ImportSummary:
 
 
 def find_files(paths: Sequence[str], recursive: bool, failed: list[tuple[str, str]]) -> Iterator[str]:
-    """Absolute paths of FITS files, each once. Unreadable folders and wrong file types go in ``failed``."""
+    """Absolute paths of FITS files and raw photos, each once. Unreadable folders and wrong file types go in ``failed``."""
     seen: set[str] = set()
 
     def fresh(path: str) -> bool:
@@ -51,14 +52,14 @@ def find_files(paths: Sequence[str], recursive: bool, failed: list[tuple[str, st
                 for name in sorted(names):
                     full = os.path.join(folder, name)
                     # "._name" files are macOS leftovers on shared drives, not images.
-                    if is_fits_name(name) and not name.startswith("._") and fresh(full):
+                    if is_image_name(name) and not name.startswith("._") and fresh(full):
                         yield full
                 if not recursive:
                     break
         elif not os.path.exists(path):
             failed.append((path, "File or folder not found."))
-        elif not is_fits_name(path):
-            failed.append((path, "Not a FITS file name (.fit, .fits, .fts, optionally .gz or .fz)."))
+        elif not is_image_name(path):
+            failed.append((path, "Neither a FITS file (.fit, .fits, .fts, optionally .gz or .fz) nor a raw photo (.cr2, .cr3, .nef, .arw, .dng and others)."))
         elif fresh(path):
             yield path
 
@@ -116,6 +117,8 @@ def _summarise(e: Exposure, counts: dict[str, int]) -> None:
         _count(counts, "look like stacked images, which are unsuitable for time-series analysis")
     if e.jd_utc_mid is None:
         _count(counts, "have no usable mid-exposure time and cannot take part in time-series analysis")
+    elif COMPUTER_ZONE in (e.time_source or ""):
+        _count(counts, "do not say which time zone the camera's clock was set to; this computer's time zone was used, so check the times")
     if not e.is_light:
         _count(counts, "are calibration frames (dark, flat or bias); they are indexed but not searched")
     if e.image_type == "unknown":
@@ -135,16 +138,16 @@ def import_paths(
     progress: Callable[[float, str], None],
     cancelled: Callable[[], bool],
 ) -> ImportSummary:
-    """Index FITS files. One bad file never stops the import, and a cancelled import keeps what it has read."""
+    """Index exposures. One bad file never stops the import, and a cancelled import keeps what it has read."""
     out = ImportSummary()
-    progress(0.0, "Looking for FITS files")
+    progress(0.0, "Looking for exposures")
     files: list[str] = []
     for path in find_files(paths, recursive, out.failed):
         files.append(path)
         if len(files) % 200 == 0:
-            progress(0.0, f"Found {len(files)} FITS files")
+            progress(0.0, f"Found {len(files)} files")
     if not files:
-        out.warnings.append("No FITS files were found.")
+        out.warnings.append("No FITS files or raw photos were found.")
         return out
 
     known = {os.path.normcase(p): (p, stamp) for p, stamp in store.known_files(dataset_id).items()}

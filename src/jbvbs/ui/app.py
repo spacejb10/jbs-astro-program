@@ -124,7 +124,7 @@ def database_agreed() -> bool:
         log.warning("the database is missing from %s; backup: %s", paths.home(), good)
         text = (
             f"The folder {paths.home()} was used before, but the file {paths.database().name} is gone from it. "
-            "It may have been moved, renamed or deleted.\n\nYour FITS files are not affected."
+            "It may have been moved, renamed or deleted.\n\nYour exposures are not affected."
         )
         options = [("open", "Open the folder"), ("new", "Start with an empty one"), ("quit", "Quit")]
         if good:

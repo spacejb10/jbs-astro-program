@@ -89,7 +89,7 @@ class RunStatus(StrEnum):
 
 @dataclass(slots=True)
 class Exposure:
-    """One FITS image plus the metadata that could be read from it. All header values optional."""
+    """One FITS image or raw photo plus the metadata that could be read from it. All header values optional."""
 
     path: str
     file_size: int = 0
@@ -109,7 +109,7 @@ class Exposure:
     is_stack: bool = False
     # Time
     date_obs: str | None = None  # ISO UTC start of exposure
-    time_source: str | None = None  # header keyword(s) the time came from
+    time_source: str | None = None  # header keyword(s) or clock the time came from
     jd_utc_mid: float | None = None
     exposure_s: float | None = None
     # Instrument
