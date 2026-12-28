@@ -4,6 +4,7 @@ Only list pages that exist. Controls that lead to a page ask ``ctx.has_page(key)
 entry here is also what makes the links to that page appear. Keys other pages already link to:
 
     candidates    activate(candidate_id=int)
+    blink         activate(exposure_ids=list[int]) shows only those, activate(exposure_id=int) starts there
     lightcurves   activate(candidate_id=int), activate(lightcurve_id=int) or activate(group_key=str, star_id=int)
     timeline      activate()
     reports       activate(run_id=int | None, candidate_ids=list[int] | None)
@@ -41,6 +42,7 @@ PAGES: tuple[PageEntry, ...] = (
     PageEntry("dashboard", "Dashboard", IMAGES, "dashboard", "dashboard:DashboardPage", about="What was found in your exposures, how good the night was, and what to do next."),
     PageEntry("datasets", "Datasets", IMAGES, "datasets", "datasets:DatasetsPage", about="Start here: import your exposures, look through them, and leave out bad ones."),
     PageEntry("viewer", "Image viewer", IMAGES, "viewer", "viewer:ViewerPage", about="Look at one exposure at full size, with marks on what was found."),
+    PageEntry("blink", "Blink", IMAGES, "blink", "blink:BlinkPage", about="Flick through your exposures and leave out bad ones. Your files are never moved or changed."),
     PageEntry("timeline", "Timeline", IMAGES, "timeline", "timeline:TimelinePage", about="When each exposure was taken, and in which ones something was found."),
     PageEntry("deepsky", "Deep Sky", IMAGES, "galaxy", "deep_sky:DeepSkyPage", False, "Open a stacked picture to see which galaxies, nebulae and stars are in it, and how far away."),
     PageEntry("analysis", "Analysis", CHANGES, "analysis", "analysis:AnalysisPage", about="Search your exposures for satellites, asteroids, changing stars, planets and more."),
@@ -58,7 +60,7 @@ PAGES: tuple[PageEntry, ...] = (
 # fixed, so that a new order of the menu does not change what the hands have learnt
 KEYS = {
     HOME: "Alt+Home", "dashboard": "Ctrl+1", "datasets": "Ctrl+2", "viewer": "Ctrl+3", "timeline": "Ctrl+4", "analysis": "Ctrl+5", "candidates": "Ctrl+6", "lightcurves": "Ctrl+7",
-    "reports": "Ctrl+8", "events": "Ctrl+9", "settings": "Ctrl+0", "deepsky": "Ctrl+G", "planetary": "Ctrl+P", "solar": "Ctrl+U", "lunar": "Ctrl+L", "radio": "Ctrl+R",
+    "reports": "Ctrl+8", "events": "Ctrl+9", "settings": "Ctrl+0", "deepsky": "Ctrl+G", "planetary": "Ctrl+P", "solar": "Ctrl+U", "lunar": "Ctrl+L", "radio": "Ctrl+R", "blink": "Ctrl+B",
 }  # fmt: skip
 
 

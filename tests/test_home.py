@@ -142,7 +142,7 @@ def test_the_home_button_is_always_there(window, app, size):  # noqa: F811
         window.navigate(e.key)
         settle(app)
         b = window._nav_buttons["home"]
-        assert b.isVisible() and window.nav.rect().contains(b.geometry()) and b.height() >= 28
+        assert b.isVisible() and window.nav.rect().contains(b.geometry()) and b.height() >= 26  # 18 buttons share 480 pixels
 
 
 def test_the_navigation_never_makes_a_low_window_taller(window, app):  # noqa: F811

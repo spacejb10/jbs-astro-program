@@ -86,11 +86,15 @@ class DiskCache:
         except BaseException:
             tmp.unlink(missing_ok=True)
             raise
+        self.added(size - before, target)
+        return True
+
+    def added(self, size: int, target: Path) -> None:
+        """Count a file that was just written, also by another cache that looks after a larger part of the same folder."""
         if self._total is not None:
-            self._total += size - before
+            self._total += size
         if self._total is None or self._total > self.limit:
             self.evict(keep=target)
-        return True
 
     def save_arrays(self, target: Path, arrays: dict[str, Any], compress: bool = True) -> bool:
         def save(tmp: Path) -> None:

@@ -37,6 +37,7 @@ FEATURES: tuple[Feature, ...] = (
     Feature("Import exposures", "datasets", "Open a folder of exposures: FITS files, or raw photos from a DSLR. They are only read, never changed", "add load open files fits subs dslr mirrorless camera photos cr2 cr3 nef arw dng canon nikon sony lights asiair folder raw start", {"import_now": True}),
     Feature("Datasets", "datasets", "All exposures in a table. Leave out bad ones, sort them into sessions", "manage exclude delete rename session list subs frames header"),
     Feature("Image viewer", "viewer", "One exposure at full size: zoom, brightness, and marks on what was found", "look picture photo zoom stretch pixel frame sub"),
+    Feature("Blink", "blink", "Flick quickly through your exposures to spot clouds, trails, poor tracking and bad focus, and leave those out", "flick through flip bad subs frames clouds cull compare reject select sort play animation film movie slideshow exclude quality"),
     Feature("Timeline", "timeline", "When each exposure was taken, and in which ones something was found", "time when gaps night order"),
     Feature("Find galaxies and nebulae in my picture", "deepsky", "Open a stacked picture: every catalogued object in it, with its distance", "deep sky image label annotate identify object name distance galaxy nebula cluster quasar star stack tiff png jpeg messier ngc what is this furthest"),
     # find what changed

@@ -249,9 +249,9 @@ QAbstractSpinBox::up-arrow { image: url("$ASSETS/chevron-up.svg"); width: 11px; 
 QAbstractSpinBox::down-arrow { image: url("$ASSETS/chevron-down.svg"); width: 11px; height: 11px; }
 
 QCheckBox { spacing: 8px; min-height: 24px; background: transparent; }
-QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid $DISABLED; border-radius: 3px; background: $RAISED; }
+QCheckBox::indicator, QTableView::indicator { width: 16px; height: 16px; border: 1px solid $DISABLED; border-radius: 3px; background: $RAISED; }
 QCheckBox::indicator:hover { border-color: $ACCENT_HOVER; }
-QCheckBox::indicator:checked { background: $ACCENT; border-color: $ACCENT; image: url("$ASSETS/check.svg"); }
+QCheckBox::indicator:checked, QTableView::indicator:checked { background: $ACCENT; border-color: $ACCENT; image: url("$ASSETS/check.svg"); }
 QCheckBox::indicator:indeterminate { background: $ACCENT; border-color: $ACCENT; image: url("$ASSETS/dash.svg"); }
 QCheckBox::indicator:disabled { border-color: $LINE_STRONG; background: transparent; }
 QCheckBox::indicator:checked:disabled { background: $DISABLED; }

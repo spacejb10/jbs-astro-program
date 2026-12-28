@@ -7,7 +7,7 @@ pictures, and helps you plan what to look at: planets, the Moon, the Sun and the
 
 ## Download
 
-Get `JBAP.Setup.1.8.1.exe` from the [latest release](../../releases/latest) and double-click it. You need Windows 11, or Windows 10
+Get `JBAP.Setup.1.9.0.exe` from the [latest release](../../releases/latest) and double-click it. You need Windows 11, or Windows 10
 version 1809 or newer, 64-bit, and about 315 MB. Nothing else: no Python and no administrator password.
 
 Windows may show a blue "Windows protected your PC" window, because the program has no paid signature. If you downloaded it from this
@@ -17,7 +17,7 @@ page, choose **More info**, then **Run anyway**. The release lists a SHA-256 che
 
 | | |
 |---|---|
-| **Your images** | Import FITS exposures or raw photos from a DSLR, look at them at full size, see which are good. Open a stacked picture and see which galaxies, nebulae, clusters and stars are in it, and how far away |
+| **Your images** | Import FITS exposures or raw photos from a DSLR, look at them at full size, flick through them to spot clouds, trails and poor tracking (Blink), and leave bad ones out. Open a stacked picture and see which galaxies, nebulae, clusters and stars are in it, and how far away |
 | **Find what changed** | Variable stars, exoplanet transits, satellites, moving objects, flashes, cosmic rays and faults in the images, each with its evidence and its ordinary explanations. Reports as a web page, PDF or tables |
 | **Sky events** | When known variable stars and planet transits are predicted |
 | **Planetary** | Which planets are worth a look, Jupiter's moons, shadows and Red Spot, Saturn's rings, every planet as a globe |
@@ -56,9 +56,10 @@ It has only been run on the computer it was built on, with Windows 11.
    `.arw`, `.dng`, `.pef`, `.orf`, `.rw2`, `.raf`). Set the camera's clock and time zone correctly, use full RAW, and sort calibration photos
    into folders called Darks, Flats and Bias. Fujifilm X-Trans sensors and JPEG are not supported. Single subs are best: a finished
    stack has lost the changes over time that most searches need.
-2. **Analysis, Run combined analysis.**
-3. **Candidates:** look at the evidence of each, then mark it for follow-up or dismiss it.
-4. **Reports:** save the result.
+2. **Blink** (optional): flick through the exposures and press X to leave a bad one out. This only marks it: no file is moved, changed or deleted.
+3. **Analysis, Run combined analysis.**
+4. **Candidates:** look at the evidence of each, then mark it for follow-up or dismiss it.
+5. **Reports:** save the result.
 
 Or skip your own images and open Lunar, Planetary, Solar or Radio.
 

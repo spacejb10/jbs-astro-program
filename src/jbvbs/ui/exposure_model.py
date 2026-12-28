@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from PySide6.QtGui import QColor
 
-from ..core.models import Exposure
+from ..core.models import Exposure, Run
 from . import format as fmt
 from . import icons, theme
 from .widgets import Index, plain_tip, sort_missing_last
@@ -24,6 +24,19 @@ class Extra:
     sessions: dict[int, str] = field(default_factory=dict)
     star_size: dict[int, float] = field(default_factory=dict)  # exposure id -> pixels, from the latest Image forensics
     rating: dict[int, str] = field(default_factory=dict)  # exposure id -> good, check or poor, as stored
+    sky: dict[int, float] = field(default_factory=dict)  # exposure id -> stored value of the empty sky, from the same run
+    number: dict[int, int] = field(default_factory=dict)  # exposure id -> its place in a run, from 1
+    note: dict[int, str] = field(default_factory=dict)  # exposure id -> why it cannot be shown
+
+
+def measured_by(runs: Iterable[Run], extra: Extra) -> None:
+    """Fill in what the latest finished Image forensics measured. ``runs`` are newest first."""
+    checked = next((r for r in runs if r.engine == "forensics" and r.status == "completed"), None)
+    for r in checked.tables.get("frames", []) if checked else []:
+        for key, into in (("fwhm_px", extra.star_size), ("sky_adu", extra.sky)):
+            if isinstance(r.get(key), (int, float)) and not fmt.missing(r[key]):
+                into[r["exposure_id"]] = r[key]
+        extra.rating[r["exposure_id"]] = r.get("quality") or ""
 
 
 FILTERS: dict[str, tuple[str, Callable[[Exposure, Extra], bool]]] = {
@@ -91,13 +104,15 @@ _MISSING = (fmt.NOT_RECORDED, "Not measured", "None")
 
 
 class ExposureModel(QAbstractTableModel):
-    def __init__(self) -> None:
+    def __init__(self, columns: Sequence[Column] = COLUMNS) -> None:
         super().__init__()
+        self.columns = columns
+        self._at = {c.key: i for i, c in enumerate(columns)}
         self._all: list[Exposure] = []
         self._rows: list[Exposure] = []
         self.extra = Extra()
         self._filter: tuple[str, str, int] = ("", "all", ALL_SESSIONS)
-        self._sort: tuple[int, bool] = (AT["start"], False)
+        self._sort: tuple[int, bool] = (self._at["start"], False)
         self._mono = theme.mono_font()
         self._tabular = theme.ui_font(13, tabular=True)
         self._faint, self._warn = QColor(theme.TEXT_FAINT), QColor(theme.WARN)
@@ -134,7 +149,7 @@ class ExposureModel(QAbstractTableModel):
         self.endResetModel()
 
     def sort(self, column: int, order: Qt.SortOrder = Qt.SortOrder.AscendingOrder) -> None:
-        if not 0 <= column < len(COLUMNS):
+        if not 0 <= column < len(self.columns):
             return
         self.layoutAboutToBeChanged.emit()
         old = self.persistentIndexList()
@@ -149,7 +164,7 @@ class ExposureModel(QAbstractTableModel):
 
     def _sorted(self, rows: list[Exposure]) -> list[Exposure]:
         column, descending = self._sort
-        return sort_missing_last(rows, lambda e: COLUMNS[column].sort(e, self.extra), descending)
+        return sort_missing_last(rows, lambda e: self.columns[column].sort(e, self.extra), descending)
 
     def _rebuild(self) -> None:
         text, kind, session = self._filter
@@ -179,39 +194,39 @@ class ExposureModel(QAbstractTableModel):
         return 0 if parent.isValid() else len(self._rows)
 
     def columnCount(self, parent: Index = QModelIndex()) -> int:
-        return 0 if parent.isValid() else len(COLUMNS)
+        return 0 if parent.isValid() else len(self.columns)
 
     def headerData(
         self, section: int, orientation: Qt.Orientation, role: int = Qt.ItemDataRole.DisplayRole
     ) -> Any:
-        if orientation is Qt.Orientation.Horizontal and 0 <= section < len(COLUMNS):
+        if orientation is Qt.Orientation.Horizontal and 0 <= section < len(self.columns):
             if role == Qt.ItemDataRole.DisplayRole:
-                return COLUMNS[section].title
+                return self.columns[section].title
             if role == Qt.ItemDataRole.ToolTipRole:
-                return COLUMNS[section].tip or None
-            if role == Qt.ItemDataRole.TextAlignmentRole and COLUMNS[section].right:
+                return self.columns[section].tip or None
+            if role == Qt.ItemDataRole.TextAlignmentRole and self.columns[section].right:
                 return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         return None
 
     def data(self, index: Index, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
-        if not (0 <= index.row() < len(self._rows) and 0 <= index.column() < len(COLUMNS)):
+        if not (0 <= index.row() < len(self._rows) and 0 <= index.column() < len(self.columns)):
             return None
-        e, c = self._rows[index.row()], index.column()
+        e, c = self._rows[index.row()], self.columns[index.column()]
         if role == Qt.ItemDataRole.DisplayRole:
-            return COLUMNS[c].text(e, self.extra)
-        if role == Qt.ItemDataRole.DecorationRole and c == AT["status"]:
+            return c.text(e, self.extra)
+        if role == Qt.ItemDataRole.DecorationRole and c.key == "status":
             return self._marks["excluded" if e.excluded else "issues" if e.issues else "used"] if e.is_light or e.excluded else None
         if role == Qt.ItemDataRole.ToolTipRole:
-            if c == AT["file"]:
+            if c.key == "file":
                 return plain_tip(e.path)
-            return plain_tip("\n".join([status(e), *e.issues])) if c == AT["status"] and (e.issues or e.excluded) else None
-        if role == Qt.ItemDataRole.TextAlignmentRole and COLUMNS[c].right:
+            return plain_tip("\n".join([status(e), *e.issues])) if c.key == "status" and (e.issues or e.excluded) else None
+        if role == Qt.ItemDataRole.TextAlignmentRole and c.right:
             return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         if role == Qt.ItemDataRole.FontRole:
-            return self._mono if c == AT["file"] else self._tabular
+            return self._mono if c.key == "file" else self._tabular
         if role == Qt.ItemDataRole.ForegroundRole:
-            if c == AT["status"]:
+            if c.key == "status":
                 return self._warn if e.excluded or e.issues else self._faint
-            if e.excluded or COLUMNS[c].text(e, self.extra) in _MISSING:
+            if e.excluded or c.text(e, self.extra) in _MISSING:
                 return self._faint
         return None

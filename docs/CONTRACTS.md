@@ -7,7 +7,8 @@ UTC, None/NaN for missing). This page lists the functions each module must expos
 ## Layers (imports only go downwards)
 `ui` -> `worker` -> `engines`, `reporting` -> `photometry`, `catalogues` -> `imaging` -> `ingest` -> `core`.
 Only `ui` may import Qt. `core` may not import numpy. `ui` may import `ingest.reader`, `ingest.raw`,
-`imaging.display`, `imaging.types`, `reporting` and `catalogues.links`; everything else goes through jobs.
+`imaging.display`, `imaging.types`, `imaging.blink`, `imaging.products.saved_alignment`, `reporting` and `catalogues.links`; everything
+else goes through jobs. The two for Blink only read, and run in a background thread, never in the interface thread.
 
 ## Non-negotiable scientific rules
 1. Never write to, rename or move a user's exposure (FITS or raw photo). Open read-only.
@@ -54,7 +55,12 @@ Only `ui` may import Qt. `core` may not import numpy. `ui` may import `ingest.re
   never for photometry.
 * `imaging/detector.py`: raw-pixel sharpness test, per-pixel persistence over frames (`SensorSurvey`), cached.
   Shared by cosmic-ray and forensics engines. Works in RAW pixels.
-* `imaging/display.py`: `stretch_to_u8(raw, bayer, max_side) -> DisplayImage` for the viewer (display only).
+* `imaging/display.py`: `stretch_to_u8(raw, bayer, max_side) -> DisplayImage` for the viewer (display only). `levels_of(linear) -> Levels`
+  freezes black, white and sky level of each colour; `stretch_to_u8(..., levels=)` and `render(linear, levels)` apply them to another exposure.
+* `imaging/blink.py`: `PictureLibrary(cache_dir, limit_gb).get(exposure, wanted) -> Reduced | None`: small copies for flicking through, kept
+  on disk before the stretch, so other levels need no file (`Reduced.picture(levels)`). Display only, never measured.
+* `imaging/products.py`: `saved_alignment(cache_dir, limit_gb, exposures, wanted) -> {exposure id: 3x3 raw -> raw}` of an earlier
+  analysis. It never aligns anything itself.
 
 ## photometry
 * `photometry/measure.py`: `build_photometry(group, products: ProductStore, settings, progress) -> PhotometrySet`

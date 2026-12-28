@@ -305,11 +305,7 @@ class DatasetsPage(Page):
                 e.header = {}  # full headers are large; the side panel reads the one it shows
             sessions = store.sessions(ds)
             extra = em.Extra({s.id: run_facts.session_name(s) for s in sessions})
-            checked = next((r for r in store.runs(ds) if r.engine == "forensics" and r.status == "completed"), None)
-            for r in checked.tables.get("frames", []) if checked else []:
-                if isinstance(r.get("fwhm_px"), (int, float)) and not fmt.missing(r["fwhm_px"]):
-                    extra.star_size[r["exposure_id"]] = r["fwhm_px"]
-                extra.rating[r["exposure_id"]] = r.get("quality") or ""
+            em.measured_by(store.runs(ds), extra)
             return exposures, sessions, extra, lost
 
         self.latest.run(load, lambda r: self._show(ds, *r), self._show_failure)
@@ -478,6 +474,8 @@ class DatasetsPage(Page):
         menu = QMenu(self)
         if len(chosen) == 1 and self.ctx.has_page("viewer"):
             menu.addAction("Open in image viewer", self._open_selected)
+        if len(chosen) > 1 and self.ctx.has_page("blink"):
+            menu.addAction("Blink these", self._blink_selected)
         menu.addAction("Details", lambda: self.panel.open("exposure"))
         menu.addSeparator()
         if any(not e.excluded for e in chosen):
@@ -495,6 +493,9 @@ class DatasetsPage(Page):
     def _open_in_viewer(self, e: Exposure) -> None:
         if self.ctx.has_page("viewer"):
             self.ctx.navigate("viewer", exposure_id=e.id)
+
+    def _blink_selected(self) -> None:
+        self.ctx.navigate("blink", exposure_ids=[e.id for e in self.selected() if e.id is not None])
 
     def exclude_selected(self) -> None:
         ids = [e.id for e in self.selected() if not e.excluded and e.id is not None]

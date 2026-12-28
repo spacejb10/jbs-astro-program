@@ -145,6 +145,21 @@ def _raw_photo() -> str:
     return f"read and imported, LibRaw {'.'.join(map(str, rawpy.libraw_version))}"
 
 
+def _blink(w: Any, app: Any, store: Any) -> None:
+    """Blink has to show the photo written by the check before, with its own picture."""
+    photo = next((d for d in store.datasets() if d.name == "Self-test photo"), None)
+    if photo is None:
+        raise RuntimeError("the raw photo for Blink is missing")
+    w.ctx.set_dataset(photo.id)
+    w.navigate("blink")
+    page, end = w.pages["blink"], time.monotonic() + 30
+    while page.shown_id is None and not page.problems and time.monotonic() < end:
+        app.processEvents()
+        time.sleep(0.01)
+    if page.shown_id is None:
+        raise RuntimeError(f"Blink showed no picture: {list(page.problems.values())}")
+
+
 def _pages() -> str:
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
@@ -168,6 +183,7 @@ def _pages() -> str:
                 app.processEvents()
             if entry.key not in w.pages:
                 raise RuntimeError(f"{entry.title} could not be opened")
+        _blink(w, app, store)
         from .ui import features
 
         for f in features.shown():  # every view the search leads to

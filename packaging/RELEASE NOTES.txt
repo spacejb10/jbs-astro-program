@@ -1,3 +1,19 @@
+JB's Astro Program 1.9.0
+========================
+28 December 2026.
+- New page, Blink (Ctrl+B): flick quickly through the exposures of a dataset to spot clouds, trails, poor tracking or bad focus, and
+  leave those exposures out of the analysis with X. Ctrl+Z undoes it. This only marks them: no file is moved, changed or deleted.
+- All exposures are shown with the same brightness, taken from one reference exposure, so clouds, moonlight and dawn show up as real changes.
+  You can choose another reference, or let each exposure be brightened on its own.
+- "Blink these" in Datasets opens only the exposures you selected.
+- "Line up stars" makes drift disappear, if an earlier analysis has saved the alignment of your exposures.
+- The first visit to a dataset prepares small copies of all exposures in the cache, which takes a while. Later visits are quicker.
+- If you already ran an analysis, run it again after leaving exposures out.
+- Tried on real exposures from one 8-megapixel colour camera, "Line up stars" only on a few. Not tried: hundreds of exposures and
+  26-megapixel cameras.
+- Installing it over an older version keeps your data.
+
+
 JB's Astro Program 1.8.1
 ========================
 28 December 2026.

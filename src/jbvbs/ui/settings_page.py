@@ -90,6 +90,7 @@ SHORTCUTS = (
     ("Page Up, Page Down", "Previous and next exposure in the image viewer"),
     ("F11, Esc", "Picture only, and back, in the image viewer"),
     ("M", "Show or hide the marks in the image viewer"),
+    ("Space, X", "Play or pause, and exclude or restore, in Blink. Its Keys button lists the rest"),
     ("Left, Right", "Previous and next measurement or exposure in a graph"),
     ("0", "Show the whole graph again"),
 )

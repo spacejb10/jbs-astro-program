@@ -210,8 +210,8 @@ class Canvas(QWidget):
             self.scene.set_dimmed(True)
         self.arrange()
 
-    def set_excluded(self, reason: str | None) -> None:
-        self._excluded_text.setText("Excluded from analysis" if reason is not None else "")
+    def set_excluded(self, reason: str | None, text: str = "Excluded from analysis") -> None:
+        self._excluded_text.setText(text if reason is not None else "")
         self.excluded.setToolTip(plain_tip(reason or ""))
         self.excluded.setVisible(reason is not None)
         self.arrange()

@@ -38,7 +38,7 @@ another is chosen (`palettes.DEFAULT` and `Settings.theme` must agree).
 ## Sizes
 
 Spacing 4, 8, 12, 16, 24, 32 (`theme.S1` to `S6`). Text 13 px; 12 px is the smallest; headings 15, page title 19,
-key figures 17 to 26. Controls 32 px high, table rows 30 px. Page margin 24 px. Reading pages stop growing at 1360 px;
+key figures 17 to 26. Controls 32 px high, table rows 30 px, menu buttons at least 26 px (18 of them in the lowest window: one more page needs another menu). Page margin 24 px. Reading pages stop growing at 1360 px;
 pictures, graphs and tables use the whole width. Every page must work from 860 x 480 to 1920 x 1080 and above, at
 100 to 200 % scaling: nothing clipped, nothing overlapping, no horizontal scroll bar except inside a wide table.
 
@@ -64,7 +64,7 @@ Tiles come from `ui/sections.py`. To make a placeholder real, register its page 
 
 | Piece | Where | Use |
 |---|---|---|
-| `kit.SidePanel`, `kit.PanelHost` | right of a page | details of the selection, adjustments. One section at a time, closed by default, remembered with `memory=` |
+| `kit.SidePanel`, `kit.PanelHost` | right of a page | details of the selection, adjustments. One section at a time, closed by default (only the list of Blink is open), remembered with `memory=` |
 | `kit.Fold` | in a reading page or panel | secondary details. The summary says what is inside |
 | `kit.Banner` | top of a page | something happened or needs doing, with buttons |
 | `kit.Stepper` | top row | previous / "11 of 52" / next |

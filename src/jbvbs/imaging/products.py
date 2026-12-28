@@ -128,6 +128,56 @@ def _unpack(z: dict[str, np.ndarray], exposure_id: int) -> tuple[FrameProducts, 
     return products, [str(n) for n in json.loads(str(z["notes"]))]
 
 
+# transform to the reference or None, its error in pixels, matched stars, why it failed
+Registration = tuple[np.ndarray | None, float, int, str | None]
+
+
+def _registration_name(reference: Exposure, plane: str) -> str:
+    return f"{reference.content_id}-{_tag(REGISTRATION_VERSION, _PRODUCTS_TAG, plane)}.npz"
+
+
+def _read_registrations(path: Path) -> dict[str, Registration]:
+    """What was saved about each frame, by content id."""
+    with np.load(path, allow_pickle=False) as z:
+        ids, transforms, rms, matches, errors = (z[k] for k in ("ids", "transforms", "rms", "matches", "errors"))
+    return {
+        str(c): (t if np.isfinite(t).all() else None, float(r), int(n), str(e) or None)
+        for c, t, r, n, e in zip(ids, transforms, rms, matches, errors, strict=True)
+    }
+
+
+def raw_transform(T: np.ndarray, scale: int) -> np.ndarray:
+    """The same alignment for raw pixels. ``T`` is for a plane in which one pixel stands for scale x scale raw ones."""
+    half = (scale - 1) / 2  # raw = plane * scale + half, on both axes
+    out = np.array(T, np.float64)
+    out[:2, 2] = scale * out[:2, 2] + half - out[:2, :2].sum(axis=1) * half
+    return out
+
+
+def saved_alignment(cache_dir: Path, limit_gb: float, exposures: Sequence[Exposure], wanted: set[int]) -> dict[int, np.ndarray]:
+    """{exposure id: raw pixel -> raw pixel of a common reference}, from an earlier analysis. Nothing is aligned here.
+
+    Any exposure can have been the reference, so all of ``exposures`` are tried. Of several saved alignments the one that
+    covers most of the ``wanted`` ids is used, because positions of two references cannot be mixed. Empty when none covers two.
+    """
+    cache = DiskCache(cache_dir, limit_gb)
+    best: dict[int, np.ndarray] = {}
+    for ref in exposures:
+        if not ref.content_id:
+            continue
+        known = cache.load(cache.path("registration", _registration_name(ref, default_plane(ref))), _read_registrations)
+        if not known:
+            continue
+        found: dict[int, np.ndarray] = {}
+        for e in exposures:
+            T = np.eye(3) if e.id == ref.id else known.get(e.content_id, (None,))[0]
+            if e.id is not None and e.id in wanted and T is not None:
+                found[e.id] = raw_transform(T, plane_scale(e))
+        if len(found) > max(1, len(best)):
+            best = found
+    return best
+
+
 def _id(e: Exposure) -> int:
     if e.id is None:
         raise JbvbsError(f"{e.name} is not in the database, so results could not be traced back to it.")
@@ -401,10 +451,7 @@ class ProductStore:
         reference = choose_reference(list(measured.values()))
         ref_id = reference.exposure_id
         ref_xy = self._positions(reference)
-        cache_file = self._cache.path(
-            "registration",
-            f"{by_id[ref_id].content_id}-{_tag(REGISTRATION_VERSION, _PRODUCTS_TAG, reference.plane)}.npz",
-        )
+        cache_file = self._cache.path("registration", _registration_name(by_id[ref_id], reference.plane))
         known = self._load_registrations(cache_file)
         fresh = False
         out: dict[int, FrameProducts] = {}
@@ -444,18 +491,8 @@ class ProductStore:
             return None, float("nan"), 0, f"Could not be aligned: {exc}."
         return m.transform, m.rms_px, len(m.source_index), None
 
-    def _load_registrations(self, path: Path) -> dict[str, tuple[np.ndarray | None, float, int, str | None]]:
-        def read(p: Path) -> dict:
-            with np.load(p, allow_pickle=False) as z:
-                ids, transforms, rms, matches, errors = (
-                    z[k] for k in ("ids", "transforms", "rms", "matches", "errors")
-                )
-            return {
-                str(c): (t if np.isfinite(t).all() else None, float(r), int(n), str(e) or None)
-                for c, t, r, n, e in zip(ids, transforms, rms, matches, errors, strict=True)
-            }
-
-        return self._cache.load(path, read) or {}
+    def _load_registrations(self, path: Path) -> dict[str, Registration]:
+        return self._cache.load(path, _read_registrations) or {}
 
     def _save_registrations(self, path: Path, known: dict) -> None:
         rows = list(known.values())

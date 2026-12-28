@@ -10,6 +10,19 @@ STRETCHES = ("auto", "asinh", "linear")
 _TARGET_SKY = 0.22  # brightness given to the sky by the automatic stretch
 
 
+@dataclass(frozen=True, slots=True)
+class Levels:
+    """Everything the stretch works out from one picture, one value per colour channel.
+
+    Kept from a reference exposure and used on others, it shows them all alike: a brighter sky then looks brighter.
+    ``sky`` matters as much as black and white, because the midtones are balanced on it.
+    """
+
+    black: tuple[float, ...]
+    white: tuple[float, ...]
+    sky: tuple[float, ...]
+
+
 @dataclass(slots=True)
 class DisplayImage:
     """An 8-bit picture plus the exact mapping back to the original file.
@@ -115,34 +128,58 @@ def _auto_levels(channel: np.ndarray) -> tuple[float, float, float]:
     return black, white, sky
 
 
-def _render(
-    linear: np.ndarray, stretch: str, black: float | None, white: float | None, softness: float
-) -> tuple[np.ndarray, tuple[float, ...], tuple[float, ...]]:
-    if stretch not in STRETCHES:
-        raise ValueError(f"Unknown stretch {stretch!r}")
-    planes = linear[..., None] if linear.ndim == 2 else linear
-    out = np.empty(planes.shape, dtype=np.uint8)
-    blacks, whites = [], []
+def _planes(linear: np.ndarray) -> np.ndarray:
+    return linear[..., None] if linear.ndim == 2 else linear
+
+
+def levels_of(linear: np.ndarray, black: float | None = None, white: float | None = None) -> Levels:
+    """The automatic levels of a block-averaged picture. ``black`` and ``white`` replace the automatic ones."""
+    found = []
+    planes = _planes(linear)
     for c in range(planes.shape[-1]):
         # Channels are stretched separately, which also neutralises the colour of the sky background.
         lo, hi, sky = _auto_levels(planes[..., c])
         lo = lo if black is None else float(black)
         hi = hi if white is None else float(white)
-        hi = hi if hi > lo else lo + 1.0
-        v = np.clip((planes[..., c] - np.float32(lo)) / np.float32(hi - lo), 0, 1)
-        v = np.nan_to_num(v, nan=0.0, copy=False)
-        if stretch == "asinh":
-            s = np.float32(max(1e-4, softness))
-            v = np.arcsinh(v / s) / np.arcsinh(1 / s)
-        elif stretch == "auto":
-            # Midtones transfer function: the balance m is chosen so the sky lands on _TARGET_SKY.
-            level = min(max((sky - lo) / (hi - lo), 1e-4), 0.9999)
-            m = level * (1 - _TARGET_SKY) / (level * (1 - 2 * _TARGET_SKY) + _TARGET_SKY)
-            v = (1 - m) * v / ((1 - 2 * m) * v + m)
-        out[..., c] = np.rint(v * 255)
-        blacks.append(lo)
-        whites.append(hi)
-    return (out[..., 0].copy() if linear.ndim == 2 else out), tuple(blacks), tuple(whites)
+        found.append((lo, hi if hi > lo else lo + 1.0, sky))
+    blacks, whites, skies = zip(*found, strict=True)
+    return Levels(blacks, whites, skies)
+
+
+def shade(values: np.ndarray, levels: Levels, c: int, stretch: str = "auto", softness: float = 0.1) -> np.ndarray:
+    """uint8 brightness of ADU values of colour channel ``c``. Nothing is worked out from the values themselves."""
+    if stretch not in STRETCHES:
+        raise ValueError(f"Unknown stretch {stretch!r}")
+    lo, hi, sky = levels.black[c], levels.white[c], levels.sky[c]
+    v = np.clip((values - np.float32(lo)) / np.float32(hi - lo), 0, 1)
+    v = np.nan_to_num(v, nan=0.0, copy=False)
+    if stretch == "asinh":
+        s = np.float32(max(1e-4, softness))
+        v = np.arcsinh(v / s) / np.arcsinh(1 / s)
+    elif stretch == "auto":
+        # Midtones transfer function: the balance m is chosen so the sky lands on _TARGET_SKY.
+        level = min(max((sky - lo) / (hi - lo), 1e-4), 0.9999)
+        m = level * (1 - _TARGET_SKY) / (level * (1 - 2 * _TARGET_SKY) + _TARGET_SKY)
+        v = (1 - m) * v / ((1 - 2 * m) * v + m)
+    return np.rint(v * 255).astype(np.uint8)
+
+
+def render(linear: np.ndarray, levels: Levels, stretch: str = "auto", softness: float = 0.1) -> np.ndarray:
+    """The uint8 picture of a block-averaged one with these levels, its own or those of another exposure."""
+    planes = _planes(linear)
+    if planes.shape[-1] != len(levels.black):
+        raise ValueError("the levels belong to a picture with other colour channels")
+    out = np.empty(planes.shape, dtype=np.uint8)
+    for c in range(planes.shape[-1]):
+        out[..., c] = shade(planes[..., c], levels, c, stretch, softness)
+    return out[..., 0].copy() if linear.ndim == 2 else out
+
+
+def _render(
+    linear: np.ndarray, stretch: str, black: float | None, white: float | None, softness: float
+) -> tuple[np.ndarray, tuple[float, ...], tuple[float, ...]]:
+    levels = levels_of(linear, black, white)
+    return render(linear, levels, stretch, softness), levels.black, levels.white
 
 
 def stretch_to_u8(
@@ -153,15 +190,18 @@ def stretch_to_u8(
     black: float | None = None,
     white: float | None = None,
     softness: float = 0.1,
+    levels: Levels | None = None,
 ) -> DisplayImage:
     """Shrink and stretch raw pixels ((h, w) or (3, h, w)) for the screen.
 
     ``stretch``: "auto" brightens faint detail, "asinh" compresses highlights (smaller ``softness`` = stronger),
     "linear" is proportional. ``black`` and ``white`` are stored ADU; leave them None for automatic levels.
     Bayer mosaics become colour by using each 2x2 cell as one pixel, which shifts colours by up to half a raw pixel.
+    ``levels`` are those of another exposure, to show both alike; ``black`` and ``white`` are then not used.
     """
     linear, k = downsample(raw, bayer if raw.ndim == 2 else None, max_side)
-    data, blacks, whites = _render(linear, stretch, black, white, softness)
+    levels = levels or levels_of(linear, black, white)
+    data, blacks, whites = render(linear, levels, stretch, softness), levels.black, levels.white
     return DisplayImage(
         data, float(k), (k - 1) / 2, (raw.shape[-2], raw.shape[-1]), blacks, whites, stretch, linear
     )

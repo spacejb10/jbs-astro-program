@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QKeyEvent, QPainterPath, QPolygonF
+from PySide6.QtGui import QColor, QKeyEvent, QPainterPath, QPolygonF, QTransform
 from PySide6.QtWidgets import QGraphicsPathItem, QToolTip
 
 from . import names, theme
@@ -297,6 +297,7 @@ class ImageScene(pg.GraphicsView):
         self._curves: list[tuple[np.ndarray, np.ndarray]] = []
         self._detail_box: tuple[int, int, int, int] | None = None
         self._color = False
+        self._placement: QTransform | None = None  # moves the picture under the view, see place()
         self.fitted = True  # follow the size of the window until the user zooms or moves
         self._kept = (0.0, 0.0, 1.0)  # centre and scale, to keep them when the window changes its size
         self._size = (0.0, 0.0)
@@ -322,6 +323,42 @@ class ImageScene(pg.GraphicsView):
         self._raw = self._display = None
         self._curves = []
 
+    def blank(self) -> None:
+        """Nothing in place of the picture, while zoom and position stay for the next one."""
+        self.hold_image()
+        self.overview.clear()
+        self.detail.clear()
+        self.detail.hide()
+
+    @property
+    def has_stored_pixels(self) -> bool:
+        return self._raw is not None
+
+    def place(self, to: QTransform | None) -> None:
+        """Draw the following pictures shifted and turned, from their own raw pixels to those of another exposure."""
+        self._placement = to
+
+    def _lay(self, item: pg.ImageItem, rect: QRectF) -> None:
+        item.setRect(rect)
+        if self._placement is not None:
+            item.setTransform(item.transform() * self._placement)
+
+    def set_picture(self, data: np.ndarray, scale: float, offset: float, raw_shape: tuple[int, int]) -> None:
+        """A finished reduced picture without the stored pixels behind it, as quickly as possible."""
+        self.hold_image()
+        self.detail.hide()
+        h, w = raw_shape
+        new = self.raw_shape != raw_shape
+        if new:
+            self.raw_shape = raw_shape
+            self.box.setLimits(xMin=-w, xMax=2 * w, yMin=-h, yMax=2 * h, minXRange=4, minYRange=4)
+        self.overview.setImage(data, autoLevels=False, levels=None)  # finished 8-bit values: no time is spent on scaling them
+        edge = offset - scale / 2
+        self._lay(self.overview, QRectF(edge, edge, data.shape[1] * scale, data.shape[0] * scale))
+        self.set_dimmed(False)
+        if new:
+            self.fit()
+
     def set_dimmed(self, on: bool) -> None:
         for item in (self.overview, self.detail):
             item.setOpacity(0.35 if on else 1.0)
@@ -340,7 +377,7 @@ class ImageScene(pg.GraphicsView):
         h, w = display.data.shape[:2]
         edge = display.offset - display.scale / 2  # outer edge of the first display pixel: exactly -0.5
         self.overview.setImage(display.data, autoLevels=False, levels=(0, 255))
-        self.overview.setRect(QRectF(edge, edge, w * display.scale, h * display.scale))
+        self._lay(self.overview, QRectF(edge, edge, w * display.scale, h * display.scale))
         self._curves = _curves(display)
         self._detail_box = None
         self._update_detail()
@@ -357,7 +394,10 @@ class ImageScene(pg.GraphicsView):
             return
         show = False
         if self._display.scale != 1:
-            (vx0, vx1), (vy0, vy1) = self.box.viewRange()
+            view = self.box.viewRect()
+            if self._placement is not None:
+                view = self._placement.inverted()[0].mapRect(view)
+            vx0, vx1, vy0, vy1 = view.left(), view.right(), view.top(), view.bottom()
             x0, x1 = max(0, math.floor(vx0)), min(shape[1], math.ceil(vx1) + 1)
             y0, y1 = max(0, math.floor(vy0)), min(shape[0], math.ceil(vy1) + 1)
             # Below that zoom the reduced picture already has a pixel of its own for every pixel of the screen.
@@ -368,7 +408,7 @@ class ImageScene(pg.GraphicsView):
             self.detail.setImage(
                 close_up(raw, self._bayer, self._curves, self._detail_box, self._color), autoLevels=False, levels=(0, 255)
             )
-            self.detail.setRect(QRectF(x0 - 0.5, y0 - 0.5, x1 - x0, y1 - y0))
+            self._lay(self.detail, QRectF(x0 - 0.5, y0 - 0.5, x1 - x0, y1 - y0))
         if show != self.detail.isVisible():
             self.detail.setVisible(show)
             self.detail_changed.emit(show)

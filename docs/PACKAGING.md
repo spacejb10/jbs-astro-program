@@ -95,4 +95,7 @@ real exposures; it now also reads and imports a raw photo with a number pattern)
 **1.8.1 (28 December 2026, same laptop):** 314 MB, installer 129 MB; self-test passed with a PATH without Python (eight checks, 16 pages, four
 real exposures). Installing, updating and uninstalling were not repeated.
 
+**1.9.0 (28 December 2026, same laptop):** 314 MB, installer 129 MB; self-test passed with a PATH without Python (eight checks, 17 pages, four
+real exposures; it now also waits for Blink to show a picture). Installing, updating and uninstalling were not repeated.
+
 **Not tested:** a computer that never had Python, Windows 10, another computer at all, "install for all users", and the visible pages of the installer.
