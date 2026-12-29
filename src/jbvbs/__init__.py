@@ -1,4 +1,4 @@
 """JB's Astro Program - an astronomical data investigation suite."""
 
 APP_NAME = "JB's Astro Program"
-__version__ = "1.9.1"
+__version__ = "2.0.0"

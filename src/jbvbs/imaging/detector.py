@@ -34,7 +34,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.stats import binom, norm
 
-from ..core import hardware
+from ..core import hardware, threads
 from ..core.errors import Cancelled, FitsReadError, JbvbsError
 from ..core.models import Exposure
 from ..ingest.headers import separation_deg
@@ -53,7 +53,7 @@ Check = Callable[[], None]  # raises Cancelled
 PIXELS_VERSION = 3  # raise when anything below changes the result: older cache files are then ignored
 
 BLOCK = 64  # raw px. 1024 pixels of one colour are sampled per block: level good to 0.04 sigma, noise to 2 %
-STRIP = 256  # rows handled at a time; must be even so that the colour pattern starts afresh in each strip
+STRIP = 64  # rows handled at a time; must be even so that the colour pattern starts afresh in each strip
 HALF = 5  # half-width of the 11 x 11 window used for the local level: 24 to 36 pixels of each colour
 EDGE = HALF + 1  # pixels this close to the border have no full window and are not tested
 MIN_SIDE = 2 * BLOCK
@@ -207,12 +207,16 @@ class SkyMesh:
         inside = np.arange(0, BLOCK, 2)
         for p, (py, px) in enumerate(phases(bayer)):
             columns = self.xs[:, None] + px + inside  # [blocks, 32]
-            for j, top in enumerate(self.ys):
+
+            def row_of_blocks(j: int, p: int = p, py: int = py, columns: np.ndarray = columns) -> None:
                 check()
+                top = self.ys[j]
                 v = raw[top + py : top + py + BLOCK : 2][:, columns]  # [32, blocks, 32]
                 v = v.transpose(1, 0, 2).reshape(len(self.xs), -1).astype(np.float32)
                 self.level[p, j], self.sigma[p, j] = block_stats(v)
                 self.flat[p, j] = (v == v[:, :1]).all(axis=1)
+
+            threads.each(row_of_blocks, range(len(self.ys)))
         self.sigma[~(self.sigma > 0)] = np.nan  # nothing can be tested where there is no noise
         self._iy, self._fy = self._weights(self.ys, raw.shape[0])
         self._ix, self._fx = self._weights(self.xs, raw.shape[1])
@@ -233,7 +237,7 @@ class SkyMesh:
             i, f = self._iy[rows], self._fy[rows][:, None]
             m = values[p][i] * (1 - f) + values[p][i + 1] * f  # [rows, blocks]
             i, f = self._ix[px::s], self._fx[px::s]
-            out[first::s, px::s] = m[:, i] * (1 - f) + m[:, i + 1] * f
+            out[first::s, px::s] = m.take(i, axis=1) * (1 - f) + m.take(i + 1, axis=1) * f
         return out
 
     def nearest(self, values: np.ndarray, phase: np.ndarray, y: np.ndarray, x: np.ndarray) -> np.ndarray:
@@ -485,10 +489,18 @@ def _examine(
     return np.concatenate(found)
 
 
+class TooFewStars(Exception):
+    """The frame has too few stars to tell by itself how sharp starlight is."""
+
+
 def examine_frame(
-    e: Exposure, p: FrameProducts, fallback: np.ndarray | None = None, check: Check = lambda: None
-) -> FramePixels:
-    """Read one raw frame and test every pixel. ``fallback`` replaces star limits this frame cannot supply."""
+    e: Exposure, p: FrameProducts, fallback: np.ndarray | None = None, check: Check = lambda: None,
+    alone: bool = False,
+) -> FramePixels:  # fmt: skip
+    """Read one raw frame and test every pixel. ``fallback`` replaces star limits this frame cannot supply.
+
+    ``alone``: raise TooFewStars at once, before the long work, when the frame cannot supply them all.
+    """
     if e.channels != 1:
         raise FitsReadError(f"{e.name} was already converted to colour: it holds interpolated, not sensor, pixels.")
     raw = read_raw(e)
@@ -500,6 +512,8 @@ def examine_frame(
     gain = raw_gain(e, p)
     sky = SkyMesh(raw, bool(e.bayer_pattern), check)
     limits = star_limits(raw, sky, p)
+    if alone and not np.isfinite(limits).all():
+        raise TooFewStars
     if fallback is not None:
         limits = np.where(np.isfinite(limits), limits, fallback).astype(np.float32)
     testable = usable_limits(limits)
@@ -509,27 +523,27 @@ def examine_frame(
     # Every fourth row is plenty for the column medians; pairs of rows keep both colours of a column.
     sampled = np.flatnonzero((np.arange(h) // sky.step) % 4 == 0)
     column_rows = np.empty((len(sampled), w), np.float32)
-    lists: dict[int, list[np.ndarray]] = {1: [np.empty(0, PIXEL_DTYPE)], -1: [np.empty(0, PIXEL_DTYPE)]}
-    n_tested = n_minimum = n_missing = filled = 0
-    for top in range(0, h, STRIP):
+
+    def strip(top: int) -> tuple[int, int, int, dict[int, np.ndarray]]:
+        """(pixels tested, at the minimum, missing, {sign: those that pass}) of one strip. Fills its rows of the profiles."""
         check()
+        passed: dict[int, np.ndarray] = {}
         bottom = min(h, top + STRIP)
-        n_minimum += int(np.count_nonzero(raw[top:bottom] == minimum))
+        n_minimum = int(np.count_nonzero(raw[top:bottom] == minimum))
         data = raw[top:bottom].astype(np.float32)
-        n_missing += int(np.count_nonzero(np.isnan(data)))
+        n_missing = int(np.count_nonzero(np.isnan(data)))
         data -= sky.strip(sky.level, top, bottom)
         row_profile[top:bottom] = _median(data, 1)
-        mine = sampled[(sampled >= top) & (sampled < bottom)] - top
-        column_rows[filled : filled + len(mine)] = data[mine]
-        filled += len(mine)
+        mine = np.flatnonzero((sampled >= top) & (sampled < bottom))
+        column_rows[mine] = data[sampled[mine] - top]
 
         # Only pixels with a complete window can be tested.
         a, b = max(EDGE - top, 0), min(h - EDGE, bottom) - top
         if b <= a:
-            continue
+            return 0, n_minimum, n_missing, passed
         inner = data[a:b, EDGE : w - EDGE]
         sigma = sky.strip(sky.sigma, top, bottom)[a:b, EDGE : w - EDGE]
-        n_tested += int(np.count_nonzero(sigma > 0))
+        n_tested = int(np.count_nonzero(sigma > 0))
         for sign in (1, -1):
             if sign > 0 and not testable:
                 continue
@@ -537,7 +551,17 @@ def examine_frame(
             s = sigma[y, x]
             y, x = y + top + a, x + EDGE
             keep = _prefilter(raw, y, x, s, sky.step, sign)
-            lists[sign].append(_examine(raw, y[keep], x[keep], sky, limits, gain, sign > 0))
+            passed[sign] = _examine(raw, y[keep], x[keep], sky, limits, gain, sign > 0)
+        return n_tested, n_minimum, n_missing, passed
+
+    strips = threads.each(strip, range(0, h, STRIP))
+    n_tested, n_minimum, n_missing = (sum(s[k] for s in strips) for k in range(3))
+    empty = np.empty(0, PIXEL_DTYPE)
+    lists = {sign: np.concatenate([empty, *(s[3][sign] for s in strips if sign in s[3])]) for sign in (1, -1)}
+
+    def column_medians(columns: slice) -> np.ndarray:
+        return _median(np.ascontiguousarray(column_rows[:, columns].T), 1)  # turned: a median along the memory is quicker
+
     # A clipped star core is also uniform, but it is not damage.
     flat = sky.flat.any(axis=0) & ~(sky.level.max(axis=0) >= p.saturation_adu)
     box = None
@@ -546,11 +570,11 @@ def examine_frame(
         box = (int(sky.xs[i.min()]), int(sky.ys[j.min()]), int(sky.xs[i.max()] + BLOCK), int(sky.ys[j.max()] + BLOCK))
     known = sky.sigma[np.isfinite(sky.sigma)]
     return FramePixels(
-        bright=np.concatenate(lists[1]),
-        dark=np.concatenate(lists[-1]),
+        bright=lists[1],
+        dark=lists[-1],
         limits=limits,
         row_profile=row_profile,
-        col_profile=_median(column_rows, 0).astype(np.float32),
+        col_profile=np.concatenate(threads.each(column_medians, threads.pieces(w, 256))).astype(np.float32),
         sky_sigma=float(np.median(known)) if len(known) else math.nan,
         sky_level=float(np.nanmedian(sky.level)),
         n_tested=n_tested,
@@ -649,9 +673,11 @@ class PixelLibrary:
         tag = hashlib.blake2b(json.dumps(parts).encode(), digest_size=6).hexdigest()
         return self._cache.path("pixels", f"{e.content_id}-{tag}.npz")
 
-    def frame(self, e: Exposure, p: FrameProducts, fallback: np.ndarray | None, check: Check) -> FramePixels:
+    def frame(
+        self, e: Exposure, p: FrameProducts, fallback: np.ndarray | None, check: Check, alone: bool = False
+    ) -> FramePixels:
         if not e.content_id:
-            return examine_frame(e, p, fallback, check)
+            return examine_frame(e, p, fallback, check, alone)
 
         def read(target: Path) -> FramePixels:
             with np.load(target, allow_pickle=False) as z:
@@ -660,7 +686,7 @@ class PixelLibrary:
         path = self._path(e, fallback)
         hit = self._cache.load(path, read)
         if hit is None:
-            hit = examine_frame(e, p, fallback, check)
+            hit = examine_frame(e, p, fallback, check, alone)
             self._cache.save_arrays(path, pack(hit))
         return hit
 
@@ -688,7 +714,11 @@ class PixelLibrary:
         waiting: list[Exposure] = []
         for i, e in enumerate(todo):
             progress(0.9 * i / len(todo), f"Examining the pixels of {e.name} ({i + 1} of {len(todo)})")
-            f = self._try(e, measured, None, out, check)
+            try:
+                f = self._try(e, measured, None, out, check, alone=True)
+            except TooFewStars:
+                waiting.append(e)
+                continue
             if f is None:
                 continue
             if np.isfinite(f.limits).all():
@@ -709,12 +739,13 @@ class PixelLibrary:
         return out
 
     def _try(
-        self, e: Exposure, measured: dict[int, FrameProducts], fallback: np.ndarray | None, out: SensorSurvey, check: Check
-    ) -> FramePixels | None:
+        self, e: Exposure, measured: dict[int, FrameProducts], fallback: np.ndarray | None, out: SensorSurvey, check: Check,
+        alone: bool = False,
+    ) -> FramePixels | None:  # fmt: skip
         """One unreadable frame must not end the survey."""
         assert e.id is not None
         try:
-            return self.frame(e, measured[e.id], fallback, check)
+            return self.frame(e, measured[e.id], fallback, check, alone)
         except Cancelled:
             raise
         except JbvbsError as exc:

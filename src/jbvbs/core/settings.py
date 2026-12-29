@@ -24,6 +24,8 @@ class Settings:
     online_enabled: bool = False  # catalogue lookups are strictly opt-in
     catalogue_cache_days: int = 30
     auto_identify: bool = True  # look new variable stars and transits up after an analysis, when lookups are allowed
+    update_checks: bool = False  # look for a new version at every start; separate from the lookups above
+    update_asked: bool = False
     # Plate solving with a separately installed ASTAP. Empty = look in the usual places.
     astap_path: str = ""
     # Session grouping

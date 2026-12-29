@@ -12,6 +12,7 @@ from ..core.settings import Settings
 from ..core.store import Store
 from . import background, kit, registry
 from .jobs import JobInfo, JobManager
+from .updates import Updates
 
 
 class AppContext(QObject):
@@ -29,6 +30,7 @@ class AppContext(QObject):
         self.settings = settings
         kit.bind_memory(settings)
         self.jobs = JobManager(self, store)
+        self.updates = Updates(self)
         self.hardware: hardware.Hardware | None = None
         self.dataset_id: int | None = None
         known = [d.id for d in store.datasets()]

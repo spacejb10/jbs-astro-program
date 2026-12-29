@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from scipy.spatial import cKDTree
 
-from ..core import hardware
+from ..core import hardware, threads
 from ..core.errors import Cancelled, FitsReadError, InsufficientData, JbvbsError
 from ..core.models import Exposure
 from ..core.parent import on_parent_exit
@@ -33,7 +33,7 @@ from ..ingest.reader import default_plane, plane_scale, read_plane
 from . import background, sources
 from .cache import DiskCache
 from .grouping import group_exposures
-from .master import RunningStats, bands, keep_mask
+from .master import RunningStats, add_frame, bands
 from .registration import RegistrationError, apply_transform, invert, match_stars
 from .types import SOURCE_DTYPE, Frame, FrameGroup, FrameProducts, Master, PhotometrySet
 from .warp import warp_to_reference
@@ -70,6 +70,7 @@ def _init_worker(low_priority: bool) -> None:
     on_parent_exit(lambda: os._exit(1))  # an idle worker would otherwise wait for ever
     for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
         os.environ[name] = "1"
+    threads.limit(1)  # the processes already share the cores
     if low_priority:
         import psutil
 
@@ -565,8 +566,7 @@ class ProductStore:
             image = aligned(eid, factor)
             if image is None:
                 continue
-            for rows in bands(reference.shape[0]):
-                first.add(rows, image[rows], np.isfinite(image[rows]))
+            _add_all(first, image)
             del image
         second = RunningStats(reference.shape)
         for k, (eid, factor) in enumerate(chosen):
@@ -576,9 +576,7 @@ class ProductStore:
             image = aligned(eid, factor)
             if image is None:
                 continue
-            noise = factor * frames[eid].bkg_rms
-            for rows in bands(reference.shape[0]):
-                second.add(rows, image[rows], keep_mask(first, rows, image[rows], noise))
+            _add_all(second, image, first, factor * frames[eid].bkg_rms)
             del image
         del first
         n_used = len(chosen) - len(lost)
@@ -619,9 +617,14 @@ class ProductStore:
         self._frame = None  # this needs the room, and must not alter the shared copy
         self._wait_for_memory()
         data = read_plane(e, p.plane).data
-        data -= background.full_map(p.bkg_mesh, p.shape)
-        if factor != 1.0:
-            data *= np.float32(factor)
+        sky = background.full_map(p.bkg_mesh, p.shape)
+
+        def level(rows: slice) -> None:
+            data[rows] -= sky[rows]
+            if factor != 1.0:
+                data[rows] *= np.float32(factor)
+
+        threads.each(level, bands(p.shape[0]))
         assert p.transform is not None
         return warp_to_reference(data, p.transform, shape)
 
@@ -716,6 +719,11 @@ class ProductStore:
         self._frame = None
         self._registered = None
         gc.collect()
+
+
+def _add_all(total: RunningStats, image: np.ndarray, others: RunningStats | None = None, noise: float = 0.0) -> None:
+    """Add a frame to the running sums, without the outliers when ``others`` holds the sums of the first pass."""
+    threads.each(lambda rows: add_frame(total, rows, image[rows], others, noise), bands(image.shape[0]))
 
 
 def _flux_factor(p: FrameProducts, reference: FrameProducts, e: Exposure, ref_e: Exposure) -> float:

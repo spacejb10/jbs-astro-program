@@ -90,6 +90,7 @@ FEATURES: tuple[Feature, ...] = (
     _view("Speed and memory", "settings", "performance", "How much of the computer an analysis may use", "slow fast heat hot cpu ram performance processor"),
     _view("Where my data is kept", "settings", "storage", "The folder with your results, and how much room it takes", "storage disk space folder backup cache clear"),
     _view("Delete my name and place", "settings", "storage", "Also the saved copies of what was fetched. Your results stay", "privacy forget erase remove location cache personal"),
+    _view("Look for a new version", "settings", "application", "Update the program, or choose whether it looks by itself", "update upgrade newer latest github download release check"),
     _view("Keyboard shortcuts", "settings", "application", "Also the version, the log files and Restore defaults", "keys hotkey help version reset about"),
 )  # fmt: skip
 

@@ -47,6 +47,8 @@ def nanmedian(a: np.ndarray, axis: int | None = None) -> np.ndarray:
     """np.nanmedian that returns NaN for empty slices without a warning."""
     if np.size(a) == 0 and axis is None:
         return np.float64(np.nan)  # type: ignore[return-value]
+    if not np.isnan(a).any():  # the same number, without numpy's slow row by row search for gaps
+        return np.median(a, axis=axis)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         return np.nanmedian(a, axis=axis)

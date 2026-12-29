@@ -12,18 +12,29 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-import sep
 from scipy import stats
 from scipy.spatial import cKDTree
 
+from .. import native
+from ..core import threads
 from ..core.errors import FitsReadError, InsufficientData
 from ..core.models import Exposure
 from ..core.settings import Settings
 from ..imaging.registration import apply_transform
 from ..imaging.sources import NATIVE_STEPS, adu_step, plane_gain, star_like
 from ..imaging.types import FrameGroup, FrameProducts, PhotFlag, PhotometrySet
+from ..native import stars as star_sums
 from . import hotpixels, timing
-from .differential import CLOUDY_BELOW, MAX_COMPARISON, Solution, mad_sigma, nanmedian, solve, usable
+from .differential import (
+    CLOUDY_BELOW,
+    MAD_TO_SIGMA,
+    MAX_COMPARISON,
+    Solution,
+    mad_sigma,
+    nanmedian,
+    solve,
+    usable,
+)
 
 if TYPE_CHECKING:
     from ..imaging.products import ProductStore
@@ -40,6 +51,7 @@ MIN_FRAMES_FOR_MASTER = 3
 # of the bright stars. The choice is never made per star, which would favour chance results.
 APERTURE_FACTORS = (1.0, 1.4, 1.9)
 MIN_BRIGHT_FOR_CHOICE = 5
+STARS_AT_A_TIME = 8  # with their sky rings about 1 MB, which stays in the processor's fast memory
 MIN_APERTURE_PX = 1.5  # below this, pixel sampling dominates the error
 SKY_GAP_FWHM = 2.5  # inner sky radius: a Gaussian star has negligible light beyond this
 MIN_SKY_PIXELS = 200
@@ -131,7 +143,10 @@ def gather(
     ix = np.rint(x).astype(np.int64)[:, None] + dx[None, :]
     iy = np.rint(y).astype(np.int64)[:, None] + dy[None, :]
     inside = (ix >= 0) & (ix < w) & (iy >= 0) & (iy < h)
-    out = np.full(ix.shape, fill, dtype=bool if isinstance(fill, bool) else np.float64)
+    kind = bool if isinstance(fill, bool) else np.float64
+    if inside.all():  # the usual case, and one flat list of positions is read much quicker
+        return np.ravel(data).take(iy * w + ix).astype(kind)
+    out = np.full(ix.shape, fill, dtype=kind)
     out[inside] = data[iy[inside], ix[inside]]
     return out
 
@@ -142,27 +157,56 @@ def clipped_sky(values: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]
     The mean, not the median: ASI cameras store 12/14-bit data in steps of 16 or 4 ADU, so a median would be
     quantised by that step and the error then multiplied by the aperture area.
     """
-    v = np.asarray(values, dtype=float)
-    present = np.isfinite(v)
-    z = np.where(present, v, 0.0)
+    # Sorted values make this quick: what survives a clip is one unbroken stretch, and running totals give its mean and
+    # scatter without adding everything up again.
+    z = np.asarray(values, dtype=float)
+    z = np.sort(np.where(np.isfinite(z), z, np.nan), axis=1)  # NaN goes last
+    rows = np.arange(len(z))
+    total = np.isfinite(z).sum(axis=1)
+    last = max(z.shape[1] - 1, 0)
 
-    def moments(keep: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        count = keep.sum(axis=1)
-        mean = np.where(keep, z, 0.0).sum(axis=1) / np.maximum(count, 1)
-        var = np.where(keep, (z - mean[:, None]) ** 2, 0.0).sum(axis=1) / np.maximum(count - 1, 1)
+    def middle(a: np.ndarray) -> np.ndarray:
+        """Median of the first ``total`` values of each sorted row, NaN for an empty one."""
+        low, high = np.maximum(total - 1, 0) // 2, np.minimum(total // 2, last)
+        return np.where(total > 0, (a[rows, low] + a[rows, high]) / 2, np.nan)
+
+    if z.shape[1] == 0:
+        return np.full(len(z), np.nan), np.full(len(z), np.nan), total
+    centre = middle(z)
+    base = np.where(total > 0, centre, 0.0)
+    offset = z - base[:, None]
+    around = np.abs(offset)
+    around[np.isnan(around)] = np.inf
+    # Only the middle must be in place. All rows with the same number of values, the usual case, need two places at most.
+    places = np.unique(np.concatenate([np.maximum(total - 1, 0) // 2, np.minimum(total // 2, last)]))
+    spread = MAD_TO_SIGMA * middle(np.partition(around, places, axis=1))
+    offset[np.isnan(offset)] = 0.0
+    sums, squares = np.zeros((len(z), last + 2)), np.zeros((len(z), last + 2))
+    np.cumsum(offset, axis=1, out=sums[:, 1:])
+    np.cumsum(offset * offset, axis=1, out=squares[:, 1:])
+
+    def moments(low: np.ndarray, high: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(mean - base, standard deviation, count) of the stretch low..high of each row."""
+        count = high - low
+        s = sums[rows, high] - sums[rows, low]
+        mean = s / np.maximum(count, 1)
+        var = np.maximum(squares[rows, high] - squares[rows, low] - s * mean, 0.0) / np.maximum(count - 1, 1)
         return mean, np.sqrt(var), count
 
-    _, plain, n = moments(present)
-    centre, sigma = nanmedian(v, axis=1), mad_sigma(v, axis=1)
+    _, plain, n = moments(np.zeros(len(z), int), total)
     # Coarsely quantised, quiet sky can have a MAD of exactly zero: start from the plain deviation then.
-    sigma = np.where(np.isfinite(sigma) & (sigma > 0), sigma, plain)
-    mean = np.where(np.isfinite(centre), centre, 0.0)
+    sigma = np.where(np.isfinite(spread) & (spread > 0), spread, plain)
+    mean = np.zeros(len(z))
     for _ in range(6):
-        keep = present & (np.abs(z - mean[:, None]) <= SKY_CLIP_SIGMA * np.maximum(sigma, 1e-9)[:, None])
-        mean, sigma, count = moments(keep)
+        limit = SKY_CLIP_SIGMA * np.maximum(sigma, 1e-9)
+        with np.errstate(invalid="ignore"):
+            low = (z < (base + mean - limit)[:, None]).sum(axis=1)
+            high = (z <= (base + mean + limit)[:, None]).sum(axis=1)
+        mean, sigma, count = moments(low, np.maximum(high, low))
         if np.array_equal(count, n):
             break
         n = count
+    mean = base + mean
     few = n < 10
     return np.where(few, np.nan, mean), np.where(few, np.nan, sigma), n
 
@@ -175,35 +219,43 @@ def bounded_centroid(
     sky_sigma: np.ndarray,
     fwhm: float,
     max_shift: np.ndarray,
+    reach: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Gaussian-windowed centroid (as SExtractor's XWIN) started at the mapped position.
 
     Accepted only if it converges, has enough signal and stays within max_shift [M]; otherwise the mapped
-    position is returned with ok = False, so it cannot wander to a neighbour.
+    position is returned with ok = False, so it cannot wander to a neighbour. ``reach``: the largest max_shift of all
+    stars when only some of them are given.
     """
     sigma = max(fwhm, 1.5) / 2.3548
     radius = 1.5 * max(fwhm, 1.5)
-    dx, dy = ring_offsets(0.0, radius + float(np.max(max_shift, initial=0.0)) + 1.0)
+    reach = float(np.max(max_shift, initial=0.0)) if reach is None else reach
+    dx, dy = ring_offsets(0.0, radius + reach + 1.0)
     pix = gather(data, x, y, dx, dy, np.nan) - sky[:, None]
     px = np.rint(x)[:, None] + dx[None, :]
     py = np.rint(y)[:, None] + dy[None, :]
     cx, cy = np.array(x, dtype=float), np.array(y, dtype=float)
     step = np.full(cx.shape, np.inf)
-    signal = noise = np.zeros(cx.shape)
+    signal, noise = np.zeros(cx.shape), np.zeros(cx.shape)
+    todo = np.arange(cx.size)  # a star that has settled gives the same numbers again, so it is left alone
     with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
         for _ in range(15):
-            ddx, ddy = px - cx[:, None], py - cy[:, None]
+            ddx, ddy = px[todo] - cx[todo, None], py[todo] - cy[todo, None]
             r2 = ddx**2 + ddy**2
             w = np.where(r2 <= radius**2, np.exp(-r2 / (2 * sigma**2)), 0.0)
-            wp = np.where(w > 0, w * pix, 0.0)  # a missing pixel inside the window still gives NaN
-            signal = wp.sum(axis=1)
-            noise = sky_sigma * np.sqrt((w**2).sum(axis=1))
-            sx, sy = 2 * (wp * ddx).sum(axis=1) / signal, 2 * (wp * ddy).sum(axis=1) / signal
-            step = np.hypot(sx, sy)
-            move = np.isfinite(step) & (step > 1e-3) & (np.hypot(cx - x, cy - y) <= max_shift)
+            wp = np.where(w > 0, w * pix[todo], 0.0)  # a missing pixel inside the window still gives NaN
+            total = wp.sum(axis=1)
+            signal[todo] = total
+            noise[todo] = sky_sigma[todo] * np.sqrt((w**2).sum(axis=1))
+            sx, sy = 2 * (wp * ddx).sum(axis=1) / total, 2 * (wp * ddy).sum(axis=1) / total
+            size = np.hypot(sx, sy)
+            step[todo] = size
+            move = np.isfinite(size) & (size > 1e-3) & (np.hypot(cx[todo] - x[todo], cy[todo] - y[todo]) <= max_shift[todo])
             if not move.any():
                 break
-            cx, cy = np.where(move, cx + sx, cx), np.where(move, cy + sy, cy)
+            todo = todo[move]
+            cx[todo] += sx[move]
+            cy[todo] += sy[move]
         shift = np.hypot(cx - x, cy - y)
         ok = (signal > CENTROID_MIN_SNR * noise) & (step < 0.02) & (shift <= max_shift)
     return np.where(ok, cx, x), np.where(ok, cy, y), ok
@@ -375,6 +427,36 @@ class FrameMeasurement:
     radius: np.ndarray  # [K]
 
 
+def _native_sky_and_centre(
+    data: np.ndarray, x: np.ndarray, y: np.ndarray, dx: np.ndarray, dy: np.ndarray, fwhm: float, max_shift: np.ndarray,
+    reach: float,
+) -> tuple[np.ndarray, ...]:  # fmt: skip
+    """``clipped_sky`` and ``bounded_centroid`` in one go, in C."""
+    n, p = len(x), native.ptr
+    sky, sigma, cx, cy = (np.empty(n) for _ in range(4))
+    count, ok = np.empty(n, np.int64), np.empty(n, bool)
+    width = max(fwhm, 1.5)
+    failed = native.lib.jb_sky_and_centre(
+        p(data), *data.shape, n, p(np.ascontiguousarray(x, np.float64)), p(np.ascontiguousarray(y, np.float64)),
+        p(dx.astype(np.int64)), p(dy.astype(np.int64)), len(dx), SKY_CLIP_SIGMA, width / 2.3548, 1.5 * width,
+        1.5 * width + reach + 1.0, p(np.ascontiguousarray(max_shift, np.float64)), CENTROID_MIN_SNR, p(sky), p(sigma),
+        p(count), p(cx), p(cy), p(ok),
+    )  # fmt: skip
+    if failed:
+        raise MemoryError
+    return sky, sigma, count, cx, cy, ok
+
+
+def _any_near(mask: np.ndarray, x: np.ndarray, y: np.ndarray, radius: float) -> np.ndarray:
+    """[M] whether a marked pixel lies within ``radius`` of the star's pixel."""
+    if native.lib is None or not native.plain(mask, np.bool_):
+        return gather(mask, x, y, *ring_offsets(0.0, radius), False).any(axis=1)
+    out = np.empty(len(x), bool)
+    x, y = np.ascontiguousarray(x, np.float64), np.ascontiguousarray(y, np.float64)
+    native.lib.jb_any_near(native.ptr(mask), *mask.shape, len(x), native.ptr(x), native.ptr(y), radius, native.ptr(out))
+    return out
+
+
 def measure_frame(
     data: np.ndarray, saturated: np.ndarray | None, x: np.ndarray, y: np.ndarray, fwhm: float, gain: float,
     scint: float, max_shift: np.ndarray,
@@ -395,14 +477,24 @@ def measure_frame(
     r_in = max(SKY_GAP_FWHM * fwhm, radii[-1] + 1.0)
     r_out = math.sqrt(r_in**2 + max(MIN_SKY_PIXELS / math.pi, 4 * radii[-1] ** 2))
     dx, dy = ring_offsets(r_in, r_out)
-    sky, sky_sigma, n_sky = clipped_sky(gather(data, mx, my, dx, dy, np.nan))
-    cx, cy, centred = bounded_centroid(data, mx, my, sky, sky_sigma, fwhm, max_shift[idx])
+    shift = max_shift[idx]
+    reach = float(np.max(shift, initial=0.0))
+    parts = threads.pieces(idx.size, STARS_AT_A_TIME)
+
+    def sky_and_centre(s: slice) -> tuple[np.ndarray, ...]:
+        if native.lib is not None and native.plain(data, np.float32):
+            return _native_sky_and_centre(data, mx[s], my[s], dx, dy, fwhm, shift[s], reach)
+        level, noise, count = clipped_sky(gather(data, mx[s], my[s], dx, dy, np.nan))
+        return level, noise, count, *bounded_centroid(data, mx[s], my[s], level, noise, fwhm, shift[s], reach)
+
+    found = threads.each(sky_and_centre, parts)
+    sky, sky_sigma, n_sky, cx, cy, centred = (np.concatenate(column) for column in zip(*found, strict=True))
     common = np.where(centred, 0, int(PhotFlag.NO_CENTROID)).astype(np.int32)
     # Distance from the star to the nearest image border (pixel i covers i-0.5 .. i+0.5).
     border = np.minimum.reduce([cx + 0.5, cy + 0.5, w - 0.5 - cx, h - 0.5 - cy])
     pixels = np.ascontiguousarray(data)
     for k, r in enumerate(radii):
-        total, _, _ = sep.sum_circle(pixels, cx, cy, float(r), subpix=0)  # subpix=0: exact pixel overlap
+        total, _, _ = star_sums.sum_circle(pixels, cx, cy, float(r), subpix=0)  # subpix=0: exact pixel overlap
         area = math.pi * float(r) ** 2
         value = np.asarray(total, dtype=float) - area * sky
         with np.errstate(invalid="ignore"):
@@ -416,8 +508,7 @@ def measure_frame(
         f[~good | (border < r + 1) | (n_sky < 0.5 * dx.size)] |= int(PhotFlag.NEAR_EDGE)
         f[faint] |= int(PhotFlag.LOW_SNR)
         if saturated is not None:
-            sdx, sdy = ring_offsets(0.0, float(r) + 0.5)
-            f[gather(saturated, cx, cy, sdx, sdy, False).any(axis=1)] |= int(PhotFlag.SATURATED)
+            f[_any_near(saturated, cx, cy, float(r) + 0.5)] |= int(PhotFlag.SATURATED)
         flux[k, idx], err[k, idx] = np.where(good, value, np.nan), np.where(good, sigma, np.nan)
         flags[k, idx] = f
     return FrameMeasurement(flux, err, flags, radii)

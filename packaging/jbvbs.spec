@@ -23,7 +23,8 @@ a = Analysis(
     [str(ROOT / "packaging/launch.py")],
     pathex=[str(ROOT / "src")],
     datas=datas,
-    binaries=collect_dynamic_libs("rawpy"),  # LibRaw lies beside the module
+    # LibRaw lies beside the module; pixels.dll holds the fast loops (tools/native.py builds it).
+    binaries=collect_dynamic_libs("rawpy") + [(str(ROOT / "src/jbvbs/native/pixels.dll"), "jbvbs/native")],
     hiddenimports=hidden,
     # Installed for development, or pulled in by a library but never used by the application.
     excludes=["tkinter", "_tkinter", "pytest", "IPython", "jupyter", "notebook", "astroquery", "photutils", "pyvo",

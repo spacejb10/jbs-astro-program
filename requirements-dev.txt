@@ -3,3 +3,4 @@ pytest>=8
 ruff>=0.8
 pyright>=1.1.390
 pyinstaller==6.22.3
+ziglang==0.13.0  # C compiler, for tools/native.py only

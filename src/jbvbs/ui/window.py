@@ -95,6 +95,7 @@ class MainWindow(QMainWindow):
         self.ctx.navigate_requested.connect(lambda key, kwargs: self.navigate(key, **kwargs))
         self.ctx.dataset_changed.connect(self._dataset_changed)
         self.ctx.data_changed.connect(self._data_changed)
+        self.ctx.updates.close_wanted.connect(self.close, Qt.ConnectionType.QueuedConnection)  # after the click is dealt with
         self.ctx.theme_requested.connect(self.set_theme, Qt.ConnectionType.QueuedConnection)
         QShortcut(QKeySequence("F5"), self, self._refresh_current)
         QShortcut(QKeySequence("Ctrl+K"), self, self.open_finder)
@@ -127,6 +128,9 @@ class MainWindow(QMainWindow):
         main.setSpacing(0)
         main.addWidget(self._build_header())
         main.addWidget(hline())
+        news = kit.Banner()
+        self.ctx.updates.attach(news)
+        main.addWidget(news)
         main.addWidget(self._build_about())
         main.addWidget(self.stack, 1)
         self.activity = ActivityBar(self.ctx)
@@ -436,6 +440,7 @@ class MainWindow(QMainWindow):
             return
         self._save_state()
         self.ctx.jobs.shutdown()
+        self.ctx.updates.stop()
         background.shutdown()
         event.accept()
 

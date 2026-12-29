@@ -1,3 +1,29 @@
+JB's Astro Program 2.0.0
+========================
+29 December 2026.
+- New: the application can tell you when there is a newer version, and install it. It asks once whether it may look, then asks GitHub at every
+  start. Nothing about you or your exposures is sent, and nothing is downloaded until you press Update.
+- The download is checked before it is opened, and it never closes the application while an analysis runs. The installer then opens, and you
+  follow its steps. If you use the folder without installing it, you get the download page instead.
+- You can change your answer, or look at any time, in Settings, Application.
+- Analyses are several times faster, most of all with large images: 115 public exposures of 16.8 megapixels are now measured in 4.5 minutes
+  on a laptop with 4 cores and 8 GB of memory. Before, this was not finished after 14 minutes. The searches that follow come on top.
+- Tried on public data with a known answer: it found the planets WASP-12 b and HAT-P-32 b.
+- Older versions cannot look for updates, so this one has to be downloaded by hand once.
+- Installing it over an older version keeps your data.
+
+
+JB's Astro Program 1.9.2
+========================
+29 December 2026.
+- Analyses are several times faster, most of all with large images: 115 public exposures of 16.8 megapixels are now measured in 4.5 minutes
+  on a laptop with 4 cores and 8 GB of memory. Before, this was not finished after 14 minutes. The searches that follow come on top.
+- The slowest calculations now run in C and on up to four processor cores.
+- The results stay the same, apart from very small changes in a few stars that touch each other. These no longer depend on the order in
+  which the exposures are measured.
+- Installing it over an older version keeps your data.
+
+
 JB's Astro Program 1.9.1
 ========================
 28 December 2026.

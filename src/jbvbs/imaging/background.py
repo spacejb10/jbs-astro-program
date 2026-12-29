@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 import numpy as np
 import sep
-from scipy.interpolate import RectBivariateSpline
+from scipy.interpolate import BSpline, RectBivariateSpline
+
+from ..core import threads
 
 # Boxes must be much larger than a star (so stars are clipped out) yet small enough to follow gradients.
 # 1/32 of the short side is about 65 px for a binned 26 MP colour sensor and 130 px for the mono version.
@@ -48,12 +52,24 @@ def full_map(mesh: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
     spline = RectBivariateSpline(
         rows, cols, mesh.astype(np.float64), kx=min(3, mesh.shape[0] - 1), ky=min(3, mesh.shape[1] - 1), s=0
     )
+    # The value on a regular grid is a product of three matrices, which is much quicker than asking the spline.
+    ky, kx = spline.degrees
+    ty, tx = spline.get_knots()
+    across = spline.get_coeffs().reshape(len(ty) - ky - 1, len(tx) - kx - 1) @ _basis(shape[1], tuple(tx), kx).T
+    down = _basis(shape[0], tuple(ty), ky)
     out = np.empty(shape, dtype=np.float32)
-    x = np.arange(shape[1], dtype=np.float64)
-    for top in range(0, shape[0], 256):  # in bands: the spline returns float64
-        y = np.arange(top, min(top + 256, shape[0]), dtype=np.float64)
-        out[top : top + 256] = spline(y, x)
+
+    def fill(rows: slice) -> None:
+        out[rows] = down[rows] @ across
+
+    threads.each(fill, threads.pieces(shape[0], 64))  # in bands: the product is float64
     return out
+
+
+@lru_cache(maxsize=4)
+def _basis(n: int, knots: tuple[float, ...], degree: int) -> np.ndarray:
+    """[n, coefficients] what each spline coefficient adds at the pixels 0..n-1. The same for all frames of one size."""
+    return BSpline.design_matrix(np.arange(n, dtype=np.float64), np.array(knots), degree).toarray()
 
 
 def estimate(data: np.ndarray, mask: np.ndarray | None) -> tuple[float, float, np.ndarray, np.ndarray]:

@@ -1,6 +1,6 @@
 [project]
 name = "jbvbs"
-version = "1.9.1"
+version = "2.0.0"
 description = "JB's Astro Program - an astronomical data investigation suite"
 license = "GPL-3.0-only"
 requires-python = ">=3.12,<3.14"

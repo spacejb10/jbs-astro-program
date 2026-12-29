@@ -15,13 +15,15 @@ from __future__ import annotations
 
 import numpy as np
 
+from .. import native
+
 # 4 sigma, because the scatter of a few samples is itself uncertain; for Gaussian noise and many frames it
 # removes 1 good sample in 16 000.
 CLIP_SIGMA = 4.0
 # Star cores change from frame to frame with seeing by far more than noise; this share of the signal is allowed.
 SEEING_ALLOWANCE = 0.10
 MIN_TO_CLIP = 3
-BAND = 512  # rows handled at a time, to keep temporary arrays small
+BAND = 32  # rows handled at a time: the temporary arrays then stay in the processor's fast memory
 
 
 class RunningStats:
@@ -52,6 +54,19 @@ class RunningStats:
 
 def bands(height: int) -> list[slice]:
     return [slice(top, min(top + BAND, height)) for top in range(0, height, BAND)]
+
+
+def add_frame(total: RunningStats, rows: slice, x: np.ndarray, first: RunningStats | None = None, noise: float = 0.0) -> None:
+    """Add these rows of a frame, without the outliers when ``first`` holds the sums of the first pass."""
+    if native.lib is None or not native.plain(x, np.float32):
+        total.add(rows, x, np.isfinite(x) if first is None else keep_mask(first, rows, x, noise))
+        return
+    p = native.ptr
+    others = (None, None, None) if first is None else (p(first.count[rows]), p(first.mean[rows]), p(first.m2[rows]))
+    native.lib.jb_add(
+        x.size, p(x), p(total.count[rows]), p(total.mean[rows]), p(total.m2[rows]), *others, noise**2, CLIP_SIGMA,
+        SEEING_ALLOWANCE, MIN_TO_CLIP,
+    )  # fmt: skip
 
 
 def keep_mask(first: RunningStats, rows: slice, x: np.ndarray, noise: float) -> np.ndarray:

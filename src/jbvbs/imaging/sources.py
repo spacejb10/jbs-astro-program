@@ -16,6 +16,7 @@ from scipy.spatial import cKDTree
 
 from ..core.errors import FitsReadError
 from ..core.models import Exposure
+from ..native import stars
 from . import background
 from .types import SOURCE_DTYPE, Frame, FrameProducts
 
@@ -49,7 +50,7 @@ def _extract(sub: np.ndarray, rms: np.ndarray, mask: np.ndarray | None, notes: l
     threshold = THRESHOLD_SIGMA
     for _ in range(5):
         try:
-            found = sep.extract(sub, threshold, err=rms, mask=mask, minarea=MIN_AREA)
+            found = stars.extract(sub, threshold, rms, mask, MIN_AREA)
         except MemoryError:
             raise
         except Exception as exc:  # SEP raises plain Exception for its internal limits
@@ -97,12 +98,12 @@ def detect(
     # half-flux radius is sigma * sqrt(2 ln 2), which is exactly half the FWHM, hence FWHM = 2 r50. Unlike a
     # moment-based width it hardly depends on how deep the detection isophote reached.
     r_max = np.clip(6.0 * found["a"], 4.0, 40.0)
-    r50, r_flag = sep.flux_radius(sub, x, y, r_max, 0.5, mask=invalid, subpix=5)
+    r50, r_flag = stars.flux_radius(sub, x, y, r_max, 0.5, invalid, 5)
     fwhm = np.where(np.isfinite(r50) & (r50 > 0), 2.0 * r50, np.nan)
 
     # Windowed centroids are close to the precision limit; fall back to the barycentre where they wander off.
     sigma = np.where(np.isfinite(fwhm), fwhm, 3.0) / 2.3548
-    xw, yw, w_flag = sep.winpos(sub, x, y, sigma, mask=invalid)
+    xw, yw, w_flag = stars.winpos(sub, x, y, sigma, invalid)
     moved = np.hypot(xw - x, yw - y)
     good = np.isfinite(xw) & np.isfinite(yw) & (w_flag & ~sep.APER_HASMASKED == 0)
     good &= moved <= np.maximum(1.0, np.nan_to_num(fwhm, nan=0.0))
@@ -112,7 +113,7 @@ def detect(
     # Gaussian profile. The typical width comes from detections that are not single-pixel spikes.
     wide = fwhm[np.isfinite(fwhm) & (fwhm > _MIN_STAR_FWHM)]
     radius = aperture_radius(float(np.median(wide)) if len(wide) else math.nan)
-    flux, flux_err, _ = sep.sum_circle(sub, x, y, radius, err=rms, mask=invalid, gain=gain, subpix=5)
+    flux, flux_err, _ = stars.sum_circle(sub, x, y, radius, err=rms, mask=invalid, gain=gain, subpix=5)
 
     out = np.zeros(len(found), SOURCE_DTYPE)
     out["x"], out["y"], out["flux"], out["flux_err"], out["fwhm"] = x, y, flux, flux_err, fwhm

@@ -195,6 +195,7 @@ def run(argv: list[str]) -> int:
         )
     window.show_sized()
     QTimer.singleShot(300, window, window.warm_up)  # once the home screen stands
+    QTimer.singleShot(1500, window, window.ctx.updates.begin)
     code = app.exec()
     server.close()
     store.close()

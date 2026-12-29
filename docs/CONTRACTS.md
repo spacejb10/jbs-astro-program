@@ -83,6 +83,8 @@ One file each, class name as in `engines/registry.py`.
 * `reporting/build.py`: `write_report(store, job: ReportJob, progress) -> Path`
 * `reporting/figures.py`: matplotlib figures; `reporting/interactive.py`: self-contained offline HTML plot.
 * `reporting/lightcurves.py`: `export_lightcurves(curves, path, fmt)` for csv/png/html/pdf.
+* `core/updates.py`: the only way to ask for and fetch a new version. Sends nothing about the user or this copy; an installer is started only if its size
+  and SHA-256 are those GitHub states.
 * `core/privacy.py`: what may leave the computer. Every export and log passes its texts through `clean`, sites through `coarse` and light
   curves through `curve`. Only `ReportJob(exact=True)` with CSV skips it. A new export must be added to `tests/test_privacy.py`.
 

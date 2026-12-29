@@ -7,7 +7,7 @@ pictures, and helps you plan what to look at: planets, the Moon, the Sun and the
 
 ## Download
 
-Get `JBAP.Setup.1.9.1.exe` from the [latest release](../../releases/latest) and double-click it. You need Windows 11, or Windows 10
+Get `JBAP.Setup.2.0.0.exe` from the [latest release](../../releases/latest) and double-click it. You need Windows 11, or Windows 10
 version 1809 or newer, 64-bit, and about 315 MB. Nothing else: no Python and no administrator password.
 
 Windows may show a blue "Windows protected your PC" window, because the program has no paid signature. If you downloaded it from this
@@ -35,11 +35,28 @@ Press **Ctrl+K** anywhere and type what you want in plain words, such as "crater
 | ![Solar](docs/screenshots/solar.png) | ![Radio](docs/screenshots/radio.png) |
 | ![Search](docs/screenshots/search.png) | ![Meteor showers and what is up](docs/screenshots/radio-on.png) |
 
+## Tested on a real planet
+
+![JBAP's light curve of WASP-12: the star dims by about 1.5 % for three hours](docs/screenshots/wasp-12b.png)
+
+**The exoplanet WASP-12 b passing in front of its star, found by JBAP in public data.** Each dot is the star's brightness in one of 115
+exposures from the night of 26 to 27 January 2013. The application was not told which star to look at.
+
+| | JBAP | Published |
+|---|---|---|
+| Dip | 1.5 % | 1.5 % |
+| Length | 3.0 ± 0.2 hours | 3.0 hours |
+| Middle of the dip | within 3 minutes of the prediction | [Leonardi et al. 2024](https://ui.adsabs.harvard.edu/abs/2024A&A...686A..84L/abstract) |
+
+It says "moderate" because the application never rates a dip higher when it has seen it only once. Exposures: University of Louisville, the
+[AstroImageJ example set](https://www.astro.louisville.edu/software/astroimagej/examples/).
+
 ## How far you can trust it
 
-The search for changes has been **tried on one night of real observations and is not validated**: a single target with one
-colour camera. Obvious false findings were traced to their causes and fixed, but no known variable star, transit or asteroid has been recovered
-with it yet, and how much it misses is unknown. Treat every candidate as a lead to check, never as a discovery.
+The search for changes **is not validated**. It was developed on one night of real observations, a single target with one colour camera, and
+obvious false findings were traced to their causes and fixed. In public data it has found two known planets, WASP-12 b and HAT-P-32 b, both with
+deep, easy dips. No known variable star or asteroid has been recovered with it yet, and how much it misses is unknown. Treat every candidate as a
+lead to check, never as a discovery.
 
 It was made for exposures from the ZWO ASIAIR. FITS files of other programs should open, but were hardly tried.
 **Raw photos from DSLR and mirrorless cameras are new and have not been tried on real photos yet**, only on files with number patterns.
@@ -77,7 +94,8 @@ These are the numbers needed to run at all. Useful transit or variable star resu
 
 - Your files are only read. They are never changed, moved or renamed.
 - There is no account, no tracking and no advertising.
-- It connects to the internet only if you allow online lookups in Settings, or press a button that says it fetches something. Settings
+- It connects to the internet only if you allow online lookups in Settings, allow it to look for new versions (it asks once), or press a
+  button that says it fetches something. Looking for a new version asks GitHub one question that is the same for everybody. Settings
   lists what is sent and where. Your name and your observing site are never sent.
 - Everything it writes is in the folder `JBs Vibecoded BS Data` in your user folder, named after the application's first name. Back it up
   to keep your work. Uninstalling leaves it alone.

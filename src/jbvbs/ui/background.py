@@ -31,14 +31,17 @@ class _Bridge(QObject):
 
 _bridge: _Bridge | None = None
 _pool: QThreadPool | None = None
+_slow: QThreadPool | None = None  # for downloads, so that they never hold up the pages
 
 
 def pool() -> QThreadPool:
-    global _bridge, _pool
+    global _bridge, _pool, _slow
     if _pool is None or not isValid(_pool):
         _bridge = _Bridge()
         _pool = QThreadPool()
         _pool.setMaxThreadCount(2)  # one slow image read must not block a quick query
+        _slow = QThreadPool()
+        _slow.setMaxThreadCount(1)
     return _pool
 
 
@@ -47,9 +50,12 @@ def run(
     fn: Callable[[], Any],
     done: Callable[[Any], None],
     error: Callable[[Exception], None] | None = None,
+    slow: bool = False,
 ) -> None:
     """Call from the UI thread. ``done``/``error`` run there too, unless ``owner`` is gone by then."""
     threads = pool()
+    if slow and _slow is not None:
+        threads = _slow
     bridge = _bridge
     assert bridge is not None
 
@@ -102,4 +108,6 @@ class Latest:
 def shutdown() -> None:
     if _pool is not None and isValid(_pool):
         _pool.clear()
+        if _slow is not None:
+            _slow.clear()
         _pool.waitForDone(5000)  # the longest, the next good time of each planet, takes about 4 s

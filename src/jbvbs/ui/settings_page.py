@@ -61,7 +61,7 @@ ONLINE_SHORT = (
     "unexplained findings, the time of observation. Never your images, file names, observing site or results."
 )
 ONLINE_TEXT = (
-    "Off: the application makes no network connections.",
+    "Off: the application makes no network connections, except to look for a new version if you allow that under Application.",
     "On: when you ask to check a candidate, and after an analysis for new variable stars and transits if you allow that below, "
     "its sky coordinates (right ascension and declination) and the search radius are sent to public astronomy services: the "
     "Gaia archive (ESA), SIMBAD and VizieR (CDS, Strasbourg, or its mirrors at Harvard in the USA and IDIA in South Africa when "
@@ -95,7 +95,7 @@ SHORTCUTS = (
     ("0", "Show the whole graph again"),
 )
 # Kept by "Restore defaults": what the user is looking at, and the parameters set on the Analysis page.
-NOT_A_DEFAULT = {"last_dataset_id", "user_name", "name_asked", "window", "ui", "engine_params"}
+NOT_A_DEFAULT = {"last_dataset_id", "user_name", "name_asked", "update_asked", "window", "ui", "engine_params"}
 
 
 def parse_number(text: str, name: str, low: float, high: float) -> tuple[float | None, str | None]:
@@ -288,6 +288,8 @@ class SettingsPage(Page):
         self._arrange()
 
         ctx.hardware_ready.connect(self._show_hardware)
+        ctx.updates.changed.connect(self._show_updates)
+        self._show_updates()
         ctx.jobs.queue_changed.connect(self._show_cache_state)
         ctx.jobs.finished.connect(self._show_cache_state)
         self._loading = False
@@ -516,10 +518,25 @@ class SettingsPage(Page):
         facts = KeyValues(170)
         facts.set_rows([("Version", __version__), ("Licence", "GNU GPL version 3. Free software, without any warranty"), ("Log files", str(paths.logs_dir()))])
         logs = button("Open the log folder", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.logs_dir()))))
+        self.update_checks, checks = self._switch(
+            "update_checks",
+            "Look for a new version at every start",
+            "Asks GitHub for the newest version. Nothing about you, your exposures or this copy is sent; like any website, GitHub sees "
+            "your internet address. Nothing is downloaded or installed until you say so.",
+            lambda on: self._apply(update_checks=on, update_asked=True),
+        )
+        self.look = button("Look now", lambda: self.ctx.updates.check())
+        self.update_state = label(role="dim", wrap=True)
+        found = row(self.look, self.update_state, spacing=theme.S3)
+        found.setStretch(1, 1)
         return self._form(
             label(APP_NAME, "heading"),
             facts,
             row(logs, None),
+            hline(),
+            label("Updates", "heading"),
+            checks,
+            found,
             hline(),
             label("Keyboard shortcuts", "heading"),
             keys,
@@ -595,6 +612,7 @@ class SettingsPage(Page):
             if self.rows[key].problem.isHidden() and not field.hasFocus():  # keep what is still being corrected
                 field.setText("" if v is None else v if isinstance(v, str) else repr(v).removesuffix(".0"))
         self.online.setChecked(cfg.online_enabled)
+        self.update_checks.setChecked(cfg.update_checks)
         self.auto.setChecked(cfg.auto_identify)
         self._show_online(cfg.online_enabled)
         self.cache_days.setValue(cfg.catalogue_cache_days)
@@ -719,6 +737,10 @@ class SettingsPage(Page):
             self.ctx.color_changed.emit(self.ctx.settings.color_close_ups)
         if old != self.ctx.settings.theme:
             self.ctx.theme_requested.emit(self.ctx.settings.theme)
+
+    def _show_updates(self) -> None:
+        self.update_state.setText(self.ctx.updates.status)
+        self.look.setEnabled(not self.ctx.updates.busy)
 
     # ---- facts ---------------------------------------------------------------------------------
     def _show_hardware(self) -> None:

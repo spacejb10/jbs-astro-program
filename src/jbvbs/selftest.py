@@ -48,6 +48,21 @@ def _libraries() -> str:
     return f"{len(names)} libraries"
 
 
+def _fast_loops() -> str:
+    """Without its C library the application quietly does the same work slower, so nobody would notice that it is missing."""
+    import numpy as np
+
+    from . import native
+    from .native import stars
+
+    if native.lib is None:
+        raise RuntimeError("the C library for the slow calculations is missing or does not start")
+    noise = np.ones((64, 64), np.float32)
+    if len(stars.extract(np.zeros_like(noise), 5.0, noise, None, 5)):
+        raise RuntimeError("the C library finds stars in an empty array")
+    return "present and working"
+
+
 def _certificates() -> str:
     import certifi
 
@@ -237,6 +252,7 @@ def run_self_test(result_path: str) -> int:
         results[name] = {"ok": ok, "detail": text, "seconds": round(time.monotonic() - started, 2)}
 
     check("libraries", _libraries)
+    check("fast calculations", _fast_loops)
     check("certificates", _certificates)
     check("analysis modules", _modules)
     check("sky events", _sky)
