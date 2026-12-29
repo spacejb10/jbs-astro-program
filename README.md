@@ -53,14 +53,15 @@ It says "moderate" because the application never rates a dip higher when it has 
 
 ## How far you can trust it
 
-The search for changes **is not validated**. It was developed on one night of real observations, a single target with one colour camera, and
-obvious false findings were traced to their causes and fixed. In public data it has found two known planets, WASP-12 b and HAT-P-32 b, both with
-deep, easy dips. No known variable star or asteroid has been recovered with it yet, and how much it misses is unknown. Treat every candidate as a
-lead to check, never as a discovery.
+**It has found real planets in real data.** Given public exposures and no hints, it picked out the right star for both known planets it was
+tried on, WASP-12 b and HAT-P-32 b. For WASP-12 b the depth, length and time of the dip match the published values (see above).
 
-It was made for exposures from the ZWO ASIAIR. FITS files of other programs should open, but were hardly tried.
-**Raw photos from DSLR and mirrorless cameras are new and have not been tried on real photos yet**, only on files with number patterns.
-If you try it, please open an issue and say which camera it was and whether it worked.
+**What is not known yet:** both planets make deep, clear dips. Smaller dips are harder, and how many it misses has not been measured. It has not
+yet been shown to find a known variable star or asteroid. So treat a candidate as a good lead to check, not as a discovery.
+
+It was made for exposures from the ZWO ASIAIR. FITS files from two observatories worked as well; those of other programs should open, but were
+hardly tried. **Raw photos from DSLR and mirrorless cameras** have been tried with one real camera so far. If you use another one, please open an
+issue and say which camera it was and whether it worked.
 It has only been run on the computer it was built on, with Windows 11.
 
 - Measured, calculated, modelled and catalogue values are labelled as such. Missing measurements stay missing.
