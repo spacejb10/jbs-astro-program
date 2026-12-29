@@ -59,9 +59,10 @@ tried on, WASP-12 b and HAT-P-32 b. For WASP-12 b the depth, length and time of 
 **What is not known yet:** both planets make deep, clear dips. Smaller dips are harder, and how many it misses has not been measured. It has not
 yet been shown to find a known variable star or asteroid. So treat a candidate as a good lead to check, not as a discovery.
 
-It was made for exposures from the ZWO ASIAIR. FITS files from two observatories worked as well; those of other programs should open, but were
-hardly tried. **Raw photos from DSLR and mirrorless cameras** have been tried with one real camera so far. If you use another one, please open an
-issue and say which camera it was and whether it worked.
+**It is made for all FITS exposures and for most raw photos** from DSLR and mirrorless cameras; First steps below lists the file types. So far it has
+been tried on FITS files from a ZWO ASIAIR and two observatories, and on raw photos from one camera. If yours does not open or looks wrong,
+please open an issue and say which camera or program it came from.
+
 It has only been run on the computer it was built on, with Windows 11.
 
 - Measured, calculated, modelled and catalogue values are labelled as such. Missing measurements stay missing.
