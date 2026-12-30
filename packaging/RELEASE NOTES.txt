@@ -1,3 +1,14 @@
+JB's Astro Program 2.1.1
+========================
+30 December 2026.
+- Sky events says plainly whether something is still to come: "Transit starts in 3 h 20 min", "Transit happening now" or "Transit finished",
+  instead of "Middle of a transit". The same goes for eclipses. Where the prediction is too uncertain, it says "may be happening now".
+- The time in the table is still that of the middle, because that is what is published. Point at it to see when it starts and ends.
+- New in 2.1.0, a few hours earlier: the Tonight page (Ctrl+T), joining several nights of one star, a report for the AAVSO, and fixes to
+  positions, to your own place on the planning pages and to false moving objects.
+- Installing it over an older version keeps your data.
+
+
 JB's Astro Program 2.1.0
 ========================
 30 December 2026.

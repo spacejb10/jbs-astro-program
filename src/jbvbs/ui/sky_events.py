@@ -205,14 +205,42 @@ def passes(r: Row, f: Filter, skip: str = "") -> bool:
 
 
 # ---- table -------------------------------------------------------------------------------------
+def wait_text(days: float) -> str:
+    """How long until something, as people say it."""
+    minutes = max(round(days * 1440), 1)
+    if minutes < 60:
+        return f"{minutes} min"
+    if minutes < 600:
+        return f"{minutes // 60} h {minutes % 60} min" if minutes % 60 else f"{minutes // 60} h"
+    if days < 2:
+        return f"{round(days * 24)} h"
+    return f"{round(days)} days"
+
+
 def happens(r: Row) -> str:
-    half = (r.e.duration or 0) / 2
-    if half and abs(now_jd() - r.jd) <= half:
-        if r.e.kind == ev.TRANSIT:
-            return "Transit under way"
-        if r.e.kind == ev.ECLIPSE and (r.error or 0) < half:
-            return "Eclipse under way"
-    return ev.HAPPENS[r.e.kind]
+    """What happens and whether it is still to come, seen from now."""
+    now, word = now_jd(), {ev.TRANSIT: "Transit", ev.ECLIPSE: "Eclipse"}.get(r.e.kind)
+    half, error = (r.e.duration or 0) / 2, r.error or 0
+    if ev.only_a_date(r.e.kind, r.error):
+        days = round(r.jd - now)
+        when = f"in {fmt.count(days, 'day')}" if days >= 1 else "about now" if days > -1 else "is over"
+        return f"{word or ev.HAPPENS[r.e.kind]} {when}"
+    if word is None or not half:  # one moment: the brightest, or the middle of something that lasts nobody says how long
+        name = f"{word} middle" if word else ev.HAPPENS[r.e.kind]
+        return f"{name} in {wait_text(r.jd - now)}" if r.jd > now else f"{name}, just passed"
+    if error >= half and abs(now - r.jd) <= error:
+        return f"{word} may be happening now"
+    if now < r.jd - half:
+        return f"{word} starts in {wait_text(r.jd - half - now)}"
+    return f"{word} happening now" if now <= r.jd + half else f"{word} finished"
+
+
+def time_tip(r: Row, system: str) -> str:
+    """What the time in the table is the time of."""
+    what = {ev.TRANSIT: "Halfway through the transit", ev.ECLIPSE: "Halfway through the eclipse"}.get(r.e.kind, "The brightest moment")
+    if r.e.duration and not ev.only_a_date(r.e.kind, r.error):
+        what += f". It starts {when_text(r.jd - r.e.duration / 2, system)} and ends {when_text(r.jd + r.e.duration / 2, system)}"
+    return f"{what}. {when_text(r.jd, UTC_TIME)} UTC"
 
 
 def change_text(e: ev.Known) -> str:
@@ -250,10 +278,10 @@ def columns_for(system: str, with_site: bool) -> tuple[RowColumn, ...]:
                       tip=lambda _r: "Height above the horizon at the predicted moment, and how dark the sky is"),)  # fmt: skip
     return (
         RowColumn(title, lambda r: when_text(r.jd, system, ev.only_a_date(r.e.kind, r.error)), lambda r: r.jd, width=176,
-                  tip=lambda r: f"{when_text(r.jd, UTC_TIME)} UTC"),
+                  tip=lambda r: time_tip(r, system)),
         RowColumn("Uncertainty", error_text, lambda r: r.error, width=112, tip=lambda r: ABOUT_STARS if r.e.rounded_only else ""),
         RowColumn("Name", lambda r: r.e.name, lambda r: r.e.name.casefold(), width=150),
-        RowColumn("What happens", happens, width=150),
+        RowColumn("What happens", happens, lambda r: f"{r.e.kind} {r.jd:.5f}", width=206),
         RowColumn("Lasts", lambda r: lasts_text(r.e), lambda r: ev.lasts(r.e)[0], width=132, tip=lambda r: ABOUT_LENGTH[ev.lasts(r.e)[1]]),
         *(site if with_site else ()),
         RowColumn("Constellation", lambda r: r.e.constellation, width=118),
@@ -488,8 +516,14 @@ class SkyEventsPage(Page):
             self._lists_changed()
 
     def _look_again(self) -> None:
-        if self.isVisible() and self.sky.lists is not None and time.monotonic() - self._made > OLD_AFTER:
+        if not self.isVisible() or self.sky.lists is None:
+            return
+        if time.monotonic() - self._made > OLD_AFTER:
             self._predict()
+            return
+        self.table.viewport().update()  # "starts in 5 min" is worked out anew when it is drawn
+        if self.chosen is not None:
+            self.what.setText(happens(self.chosen))
 
     def _fetch(self) -> None:
         if self.ctx.settings.online_enabled:
@@ -705,10 +739,11 @@ class SkyEventsPage(Page):
         self.what.setText(happens(r))
         first, other = (LOCAL, UTC_TIME) if self.system.key == LOCAL else (UTC_TIME, LOCAL)
         names = {LOCAL: "Local time", UTC_TIME: "UTC"}
-        facts = [(names[s], when_text(r.jd, s, date_only)) for s in (first, other)]
+        name = "Halfway" if e.kind in (ev.TRANSIT, ev.ECLIPSE) else "Brightest"
+        facts = [(f"{name}, {names[s] if s == UTC_TIME else 'local'}", when_text(r.jd, s, date_only)) for s in (first, other)]
         if e.duration:
             about = "" if e.kind == ev.TRANSIT else " about"
-            for title, jd in ((f"Begins{about}", r.jd - e.duration / 2), (f"Ends{about}", r.jd + e.duration / 2)):
+            for title, jd in ((f"Starts{about}", r.jd - e.duration / 2), (f"Ends{about}", r.jd + e.duration / 2)):
                 there = sky_text(*ev.at_site(e, jd, self.site)) if self.site else ""
                 facts.append((title, when_text(jd, first, date_only) + (f"\n{there}" if there else "")))
         _, basis = ev.lasts(e)

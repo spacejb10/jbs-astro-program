@@ -184,9 +184,29 @@ def test_an_eclipse_that_has_begun_is_shown_as_under_way(lists, monkeypatch):
     assert ev.predict(lists, middle + 0.4 * e.duration, 7).jd[i] == pytest.approx(middle)
     row = page_mod.Row(i, e, middle, 0.01, None, None, None)
     monkeypatch.setattr(page_mod, "now_jd", lambda: middle + 0.4 * e.duration)
-    assert page_mod.happens(row) == "Eclipse under way"
+    assert page_mod.happens(row) == "Eclipse happening now"
     monkeypatch.setattr(page_mod, "now_jd", lambda: middle + 0.6 * e.duration)
-    assert page_mod.happens(row) == "Middle of an eclipse"
+    assert page_mod.happens(row) == "Eclipse finished"
+    monkeypatch.setattr(page_mod, "now_jd", lambda: middle - e.duration / 2 - 200 / 1440)
+    assert page_mod.happens(row) == "Eclipse starts in 3 h 20 min"  # until it starts, not until its middle
+    assert "Halfway through the eclipse. It starts" in page_mod.time_tip(row, page_mod.UTC_TIME)
+    row.error = e.duration * 0.6  # too uncertain to say that it goes on right now
+    monkeypatch.setattr(page_mod, "now_jd", lambda: middle)
+    assert page_mod.happens(row) == "Eclipse may be happening now"
+
+
+def test_whether_something_is_still_to_come(lists, monkeypatch):
+    def said(name, before, error=0.001):
+        i = named(lists, name)
+        monkeypatch.setattr(page_mod, "now_jd", lambda: AT - before)
+        return page_mod.happens(page_mod.Row(i, lists.entries[i], AT, error, None, None, None))
+
+    half = lists.entries[named(lists, "HD 189733 b")].duration / 2
+    assert said("HD 189733 b", half + 5) == "Transit starts in 5 days" and said("HD 189733 b", 0) == "Transit happening now"
+    assert said("HD 189733 b", -half - 0.01) == "Transit finished"
+    assert said("del Cep", 0.5) == "Cepheid brightest in 12 h" and said("del Cep", -0.01) == "Cepheid brightest, just passed"
+    assert said("del Cep", 5, error=0.7) == "Cepheid brightest in 5 days" and said("del Cep", 0, error=0.7) == "Cepheid brightest about now"
+    assert [page_mod.wait_text(m / 1440) for m in (0.1, 59, 60, 61, 599, 660, 3000)] == ["1 min", "59 min", "1 h", "1 h 1 min", "9 h 59 min", "11 h", "2 days"]
 
 
 def test_page_offers_an_update_when_the_lists_lack_durations(page, lists):
@@ -254,7 +274,7 @@ def test_page_shows_one_event_in_both_time_systems(page):
     p.table.selectRow(next(n for n, r in enumerate(p.model.rows) if r.e.name == "HD 189733 b"))
     r = p.chosen
     texts = [w.text() for w in p.next.findChildren(page_mod.label().__class__)]
-    assert "Local time" in texts and "UTC" in texts and "Begins" in texts and "Lasts" in texts and "1 h 49 min" in texts and page_mod.when_text(r.jd, "utc") in texts
+    assert "Halfway, local" in texts and "Halfway, UTC" in texts and "Starts" in texts and "Lasts" in texts and "1 h 49 min" in texts and page_mod.when_text(r.jd, "utc") in texts
     for n in range(len(p.model.rows)):  # every kind of star has its own texts
         p.table.selectRow(n)
         assert p.chosen.e.name == p.panel.title.text() or p.panel.open_key is None
