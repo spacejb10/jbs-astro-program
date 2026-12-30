@@ -96,7 +96,6 @@ class Overview:
     n_sessions: int = 0
     candidates: Counter = field(default_factory=Counter)  # (category, status) -> count
     first: list[Candidate] = field(default_factory=list)  # worth a look
-    quality_findings: list[Candidate] = field(default_factory=list)  # image-quality findings not dismissed
     runs: list[Run] = field(default_factory=list)
     run_counts: dict[int, int] = field(default_factory=dict)
     forensics: Run | None = None  # the latest completed check of the exposures
@@ -254,14 +253,12 @@ class DashboardPage(Page):
         self.verdicts = QHBoxLayout()
         self.verdicts.setSpacing(theme.S5)
         self.verdict_note = label(role="faint", wrap=True)
-        self.quality_list = StateList("Image-quality findings")
-        self.quality_list.opened.connect(self._open_candidate)
         self.quality_notes = NoteList()
         quality = Section("Data quality")
         quality.heading.setMinimumHeight(26)  # level with the heading beside it, which has a link
         quality.add(self.verdict_bar)
         quality.box.addLayout(self.verdicts)
-        for w in (self.verdict_note, self.quality_list, self.quality_notes):
+        for w in (self.verdict_note, self.quality_notes):
             quality.add(w)
         return quality
 
@@ -313,9 +310,6 @@ class DashboardPage(Page):
             for c in found:
                 o.candidates[c.category, c.status] += 1
             o.first = worth_a_look(found)
-            o.quality_findings = [
-                c for c in found if c.category == Category.IMAGE_QUALITY and c.status != Status.DISMISSED
-            ]
             return o
 
         self.latest.run(load, self._show, self._failed)
@@ -430,7 +424,7 @@ class DashboardPage(Page):
         self.verdict_bar.setVisible(rated is not None)
         if rated is None or o.forensics is None:
             self.verdict_note.setText(
-                "Not measured yet. The module Image forensics checks focus, tracking, sky and damage in every exposure."
+                "Not measured yet. The module Image forensics measures star size and sky in every exposure."
             )
         else:
             self.verdict_bar.counts = rated
@@ -445,11 +439,6 @@ class DashboardPage(Page):
                 self.verdicts.addLayout(row(mark, label(f"{n:,} {word}", None if n else "dim"), spacing=6))
             self.verdicts.addStretch(1)
             self.verdict_note.setText(f"Rated by Image forensics, {run_facts.when(o.forensics.started)}")
-        self.quality_list.clear()
-        for c in o.quality_findings:
-            self._add_candidate(self.quality_list, c)
-        self.quality_list.fit_height()
-        self.quality_list.setVisible(bool(o.quality_findings))
         notes = []
         if o.with_issues:
             notes.append(f"{fmt.count(o.with_issues, 'exposure has', 'exposures have')} header issues. See Datasets.")

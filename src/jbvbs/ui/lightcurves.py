@@ -104,14 +104,15 @@ class LightCurvesPage(Page):
         self.means = Choice("Mean values", BINS, "curves.means")
         self.errors = Choice("Error bars", ((True, "Shown"), (False, "Hidden")), "curves.errors")
         self.join = Choice("Lines between neighbouring exposures", ((False, "Hidden"), (True, "Shown")), "curves.join", default=True)
-        for c in (self.view, self.unit, self.system, self.means, self.errors, self.join):
+        self.apart = Choice("Nights", ((True, "A graph each"), (False, "On one time axis")), "curves.apart")
+        for c in (self.view, self.unit, self.system, self.means, self.errors, self.join, self.apart):
             c.changed.connect(self._redraw)
 
     def _build_tools(self) -> None:
         self.list_button = tool("columns", "Show or hide the list of stars", self._toggle_list)
         self.list_button.setCheckable(True)
         self.unit_buttons = Segments(self.unit)
-        self.display = kit.menu_button("Display", kind="quiet", icon="adjust", tip="Time axis, mean values, error bars, lines")
+        self.display = kit.menu_button("Display", kind="quiet", icon="adjust", tip="Time axis, mean values, error bars, lines, separate nights")
         menu = self.display.menu()
         self.menus = {c: ChoiceMenu(c, menu) for c in (self.unit, self.system, self.means)}
         for m in self.menus.values():
@@ -120,6 +121,7 @@ class LightCurvesPage(Page):
         for c, text, tip in (
             (self.errors, "Error bars", "One sigma"),
             (self.join, "Join neighbouring exposures", "A thin line between exposures that directly follow each other. Gaps always stay open."),
+            (self.apart, "Separate graph for each night", "All nights keep the same brightness scale. Untick to see them on one time axis."),
         ):  # fmt: skip
             a = menu.addAction(text)
             a.setCheckable(True)
@@ -128,6 +130,8 @@ class LightCurvesPage(Page):
             a.toggled.connect(c.pick)
             if c is self.join:
                 self.join_action, self._join_words = a, (text, tip)
+            elif c is self.apart:
+                self.apart_action, self._apart_tip = a, tip
         menu.setToolTipsVisible(True)
         self.graphs = kit.menu_button("Graphs", kind="quiet", icon="graphs", tip="Show sky, airmass, star size and more with the light curve")
         self.graph_menu = GraphMenu(self.graphs)
@@ -428,7 +432,7 @@ class LightCurvesPage(Page):
     def options(self) -> Options:
         system = cv.UTC_CLOCK if self.system.key in self.system.reasons else self.system.key
         return Options(self.unit.key, system, self.view.key, self.errors.key, self.join.key, self.means.key / 1440,
-                       tuple(self.graph_menu.keys), self.graph_menu.arrange)  # fmt: skip
+                       tuple(self.graph_menu.keys), self.graph_menu.arrange, self.apart.key)  # fmt: skip
 
     def _redraw(self) -> None:
         pairs, o = self._pairs(), self.options()
@@ -436,6 +440,9 @@ class LightCurvesPage(Page):
         for c in (self.system, self.means):
             self.menus[c].menuAction().setEnabled(not folded and bool(pairs))
         self.join_action.setEnabled(not folded and bool(pairs))
+        why = cv.why_together([lc for _, lc in pairs]) if o.view == TIME else "Only when the graph shows time"
+        self.apart_action.setEnabled(not why)
+        self.apart_action.setToolTip(why or self._apart_tip)
         self.graph_menu.follow(pairs[0][1] if pairs else None)
         self.graphs.setEnabled(not folded and bool(pairs))
         self.graphs.setToolTip("Not for a folded graph, which has no time axis" if folded else "Show sky, airmass, star size and more with the light curve")

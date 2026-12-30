@@ -11,7 +11,8 @@ import logging
 import math
 import re
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,6 +27,7 @@ from ..core.settings import Settings
 from . import platesolve
 from .headers import parse_header, shift_pattern
 from .reader import content_id, is_image_name, read_exposure, read_raw
+from .xisf import UNSURE
 
 if TYPE_CHECKING:
     from astropy.wcs import WCS
@@ -59,6 +61,8 @@ class Picture:
     flipped: bool = False  # raw is upside down compared with the file
     solved_by: str = ""  # "header" or the program
     note: str = ""  # why there is no position, where the reason is known
+    moved: float = 0.0  # degrees by which the position in the file was wrong, if the stars have shown that
+    doubtful: bool = False  # the stars do not stand where the position says, and no better one was found
     white: float | None = None  # set if the picture was already brightened by its maker: the value that is shown as white
 
     @property
@@ -137,7 +141,7 @@ def is_picture_name(name: str) -> bool:
 def open_picture(path: str | Path) -> Picture:
     path = Path(path)
     if not is_picture_name(path.name):
-        raise FitsReadError(f"{path.name} cannot be opened here. FITS, TIFF, PNG and JPEG pictures and raw photos can.")
+        raise FitsReadError(f"{path.name} cannot be opened here. FITS, XISF, TIFF, PNG and JPEG pictures and raw photos can.")
     try:
         kind = path.suffix.lower()
         p = _open_tiff(path) if kind in TIFF_NAMES else _open_photo(path) if kind in PHOTO_NAMES else _open_fits(path)
@@ -147,8 +151,12 @@ def open_picture(path: str | Path) -> Picture:
         p.raw = p.raw.astype(np.float32)
     if p.white is None and p.is_stack:
         p.white = finished_white(p.raw)
+    stored = _stored().get(p.exposure.content_id)
+    if stored and stored.get("instead"):  # the stars have shown that the position in the file is wrong
+        p.exposure.has_wcs = False
+        p.moved = stored["instead"]
     found = platesolve.plate_solution(p.exposure)
-    if found is None and (stored := _stored().get(p.exposure.content_id)):
+    if found is None and stored:
         p.exposure.solution = stored
         found = platesolve.plate_solution(p.exposure)
     return with_solution(p, *found) if found else p
@@ -186,7 +194,7 @@ def with_solution(p: Picture, wcs: WCS, origin: str) -> Picture:
 
 def _open_fits(path: Path) -> Picture:
     e = read_exposure(path)
-    return Picture(path, read_raw(e), e.bayer_pattern if e.channels == 1 else None, e)
+    return Picture(path, read_raw(e), e.bayer_pattern if e.channels == 1 else None, e, note=UNSURE if UNSURE in e.issues else "")
 
 
 # ---- TIFF --------------------------------------------------------------------------------------
@@ -298,30 +306,89 @@ def _stored() -> dict[str, Any]:
     return found if isinstance(found, dict) else {}
 
 
-def solve(p: Picture, settings: Settings, cancelled: Callable[[], bool] = lambda: False, own: platesolve.Own | None = None) -> Picture:
-    """Find the position, with the application's own matching (``own``) or ASTAP. Both get a small copy, never the user's file.
-    Raises JbvbsError in plain words."""
+@contextmanager
+def _small_copy(p: Picture) -> Iterator[tuple[Path, Exposure, int]]:
+    """(folder, a small FITS copy with what the file says about it, how many times smaller) for finding the stars."""
     from astropy.io import fits
 
-    if p.wcs is not None:
-        raise JbvbsError("This picture already has a position.")
-    exe = platesolve.find_astap(settings)
-    if exe is None and own is None:
-        raise JbvbsError(platesolve.NO_PROGRAM)
     plane = green(p)
     k = 2 if p.bayer else 1
     with tempfile.TemporaryDirectory(prefix="deepsky-", dir=paths.cache_dir(), ignore_cleanup_errors=True) as folder:
         copy = Path(folder) / "picture.fit"
         top = float(np.nanmax(plane)) or 1.0
         fits.PrimaryHDU(np.nan_to_num(plane * np.float32(60000 / top)).clip(0, 65535).astype(np.uint16)).writeto(copy)
-        e = replace(p.exposure, path=str(copy), width=plane.shape[1], height=plane.shape[0], bayer_pattern=None, header={}, has_wcs=False)
+        yield Path(folder), replace(p.exposure, path=str(copy), width=plane.shape[1], height=plane.shape[0], bayer_pattern=None, header={}, has_wcs=False), k
+
+
+def _for_matching(e: Exposure, k: int) -> Exposure:
+    return replace(e, pixel_size_um=e.pixel_size_um and e.pixel_size_um * k, is_stack=False, channels=1, hdu_index=0, calibration=None,
+                   file_size=Path(e.path).stat().st_size)  # fmt: skip
+
+
+Correct = Callable[[Exposure, tuple[float, float], np.ndarray], tuple[bool | None, dict[str, Any] | None]]
+
+
+def check_position(p: Picture, correct: Correct) -> Picture:
+    """Compare a position from the file with the stars. ``correct`` says whether it fits, and the right one if it found that instead."""
+    if p.wcs is None or not (p.solved_by == "header" or p.solved_by.startswith("ASTAP")):
+        return p
+    plain = p
+    if p.flipped:  # back to the rows as they are in the file, which every position is meant for
+        bayer = p.bayer and shift_pattern(p.bayer, 0, (p.shape[0] - 1) % 2)
+        plain = replace(p, raw=p.raw[..., ::-1, :], bayer=bayer, flipped=False)
+    h, w = p.shape
+    x, y = (w - 1) / 2, (h - 1) / 2
+    ra, dec = (np.asarray(v, float) for v in p.wcs.all_pix2world([x, x + 1, x], [y, y, y + 1], 0))  # type: ignore[union-attr]
+    if not np.isfinite([ra, dec]).all():
+        return p
+    east = ((ra[1:] - ra[0] + 180) % 360 - 180) * math.cos(math.radians(dec[0]))
+    matrix = np.array([east, dec[1:] - dec[0]])
+    at = (float(ra[0]), float(dec[0]))
+    with _small_copy(plain) as (_folder, e, k):
+        fits, solution = correct(_for_matching(e, k), at, matrix * k)
+    if fits is not False:
+        return p
+    wcs = None
+    if solution is not None:
+        solution = {**solution, "cards": _enlarge(solution["cards"], k)}
+        wcs = platesolve.build_wcs(solution["cards"], w, h)
+    if wcs is None or solution is None:
+        return replace(p, doubtful=True)
+    a, d = (float(v) for v in wcs.all_pix2world(x, y, 0))
+    r = math.radians
+    s = math.sin(r(d - at[1]) / 2) ** 2 + math.cos(r(d)) * math.cos(r(at[1])) * math.sin(r(a - at[0]) / 2) ** 2
+    moved = max(math.degrees(2 * math.asin(min(1.0, math.sqrt(s)))), 1e-6)  # never 0: that means nothing was wrong
+    solution["instead"] = moved
+    plain.exposure.has_wcs = False
+    _keep(plain, solution)
+    return replace(with_solution(replace(plain, wcs=None), wcs, str(solution["source"])), moved=moved)
+
+
+def _keep(p: Picture, solution: dict[str, Any]) -> None:
+    solution.setdefault("when", datetime.now(UTC).isoformat(timespec="seconds"))
+    kept = _stored() | {p.exposure.content_id: solution}
+    target = _solutions_file()
+    tmp = target.with_suffix(".tmp")
+    tmp.write_text(json.dumps(kept), encoding="utf-8")
+    tmp.replace(target)
+    p.exposure.solution = solution
+
+
+def solve(p: Picture, settings: Settings, cancelled: Callable[[], bool] = lambda: False, own: platesolve.Own | None = None) -> Picture:
+    """Find the position, with the application's own matching (``own``) or ASTAP. Both get a small copy, never the user's file.
+    Raises JbvbsError in plain words."""
+    if p.wcs is not None:
+        raise JbvbsError("This picture already has a position.")
+    exe = platesolve.find_astap(settings)
+    if exe is None and own is None:
+        raise JbvbsError(platesolve.NO_PROGRAM)
+    with _small_copy(p) as (_folder, e, k):
         at = None if e.ra_deg is None or e.dec_deg is None else (e.ra_deg, e.dec_deg)
         # The copy carries no focal length, so ASTAP has to find the scale itself.
         tries = [replace(a, any_scale=True) for a in platesolve.attempts(at)]
         ways: list[Callable[[], tuple[dict[str, Any] | None, str]]] = []
         if own is not None:
-            mine = replace(e, pixel_size_um=e.pixel_size_um and e.pixel_size_um * k, is_stack=False, channels=1, hdu_index=0, calibration=None,
-                           file_size=copy.stat().st_size)  # fmt: skip
+            mine = _for_matching(e, k)
             ways.append(lambda: own(mine, at))
         if exe is not None:
             ways.insert(0 if settings.solver == "astap" else len(ways),
@@ -338,12 +405,7 @@ def solve(p: Picture, settings: Settings, cancelled: Callable[[], bool] = lambda
     wcs = platesolve.build_wcs(solution["cards"], p.shape[1], p.shape[0])
     if wcs is None:
         raise JbvbsError("The answer does not fit this picture, so it was not used.")
-    kept = _stored() | {p.exposure.content_id: solution}
-    target = _solutions_file()
-    tmp = target.with_suffix(".tmp")
-    tmp.write_text(json.dumps(kept), encoding="utf-8")
-    tmp.replace(target)
-    p.exposure.solution = solution
+    _keep(p, solution)
     return with_solution(p, wcs, str(solution["source"]))
 
 

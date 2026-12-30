@@ -1,3 +1,22 @@
+JB's Astro Program 2.2.1
+========================
+30 December 2026.
+- Light curves over several nights: every night now has a graph of its own, all on the same brightness scale. Before, nights far apart were
+  squeezed into thin stripes. The same goes for the graph of a candidate, the reports and the exports. To see everything on one time axis,
+  untick "Separate graph for each night" in the Display menu.
+- Fixed: the search for fainter asteroids was hidden in the advanced settings and switched off, so a set of exposures could show none
+  although there were some. It is now on by default, much faster with many large exposures, and the result says when it was left out.
+- Fixed: Deep Sky believed the position written in a file even when it was wrong, and then marked the wrong objects. It is now compared
+  with the stars and corrected. The first time you open a picture with a wrong position this can take about a minute.
+- XISF files, the format of PixInsight, can be opened and imported. They have not been tried on files made by PixInsight itself yet, so please
+  report what you see.
+- "Then and now": the old picture can be shown in colour, made from a red and a blue plate. Green is calculated from the two. Some places
+  have no blue plate.
+- Problems with the pictures themselves, such as poor focus, are no longer listed as findings. The rating of each exposure and the search
+  for sensor defects stay.
+- Installing it over an older version keeps your data.
+
+
 JB's Astro Program 2.2.0
 ========================
 30 December 2026.

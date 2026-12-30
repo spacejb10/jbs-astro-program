@@ -52,6 +52,24 @@ def test_the_oldest_plate_is_taken_and_kept():
         survey.oldest(Archive(), 200.0, -20.0, 20)
 
 
+def test_the_blue_plate_of_the_same_time():
+    a = Archive(poss1_red=body(), poss1_blue=body(SURVEY="POSSI-O"))
+    red = survey.oldest(a, 83.6331, 22.0145, 20)
+    blue = survey.blue_of(a, red, 83.6331, 22.0145, 20)
+    assert blue is not None and blue.version == "poss1_blue" and [p["v"] for p in a.asked] == ["poss1_red", "poss1_blue"]
+    survey.blue_of(a, red, 83.6331, 22.0145, 20)
+    assert len(a.asked) == 2  # kept
+
+
+def test_no_colour_without_a_blue_plate_of_the_same_time():
+    a = Archive(poss1_red=body())
+    assert survey.blue_of(a, survey.oldest(a, 23.46, 30.66, 20), 23.46, 30.66, 20) is None
+    a = Archive(poss2ukstu_red=body(**{"DATE-OBS": "1996-03-26T00:00:00"}), poss2ukstu_blue=body(**{"DATE-OBS": "1977-03-20T00:00:00"}))
+    assert survey.blue_of(a, survey.oldest(a, 204.25, -29.87, 20), 204.25, -29.87, 20) is None  # stars move in 19 years
+    a = Archive(poss1_blue=body())
+    assert survey.blue_of(a, survey.oldest(a, 50.0, 10.0, 20), 50.0, 10.0, 20) is None  # there is no red one
+
+
 def test_other_answers_are_refused():
     with pytest.raises(ValueError):
         survey.oldest(Archive(poss1_red=b"<html>busy"), 83.0, 22.0, 20)
@@ -73,6 +91,57 @@ def test_the_plate_is_drawn_at_the_right_place(tmp_path):
     away = survey.read_plate(body(CRVAL1=120.0))
     with pytest.raises(thennow.NothingShared):
         thennow.lay_over(p, none, part, away.data, away.wcs)
+
+
+def test_two_plates_become_a_colour_picture(tmp_path):
+    p = pictures.open_picture(picture_file(tmp_path))
+    none = visible.Lights(np.empty(0), np.empty(0), np.empty(0), float("nan"))
+    part, _ = thennow.window(p.raw.shape[-2:], p.scale, 60)
+    plate = survey.read_plate(body())
+    grey = thennow.lay_over(p, none, part, plate.data, plate.wcs)
+    assert grey.blue is None and thennow.plate_picture(grey, 0.35, colour=True).ndim == 2
+    same = thennow.lay_over(p, none, part, plate.data, plate.wcs, (plate.data, plate.wcs))
+    drawn = thennow.plate_picture(same, 0.35, colour=True)
+    assert drawn.shape == (*same.old.shape, 3) and (drawn == drawn[..., :1]).all()  # equal plates give no colour
+    assert thennow.plate_picture(same, 0.35, colour=False).ndim == 2
+    other = thennow.lay_over(p, none, part, plate.data, plate.wcs, (plate.data[::-1, ::-1].copy(), plate.wcs))
+    r, g, b = np.moveaxis(thennow.plate_picture(other, 0.35, colour=True).astype(int), 2, 0)
+    assert np.abs(r - b).max() > 100 and np.abs(g - (r + b) / 2).max() <= 1
+
+
+def test_colour_stays_out_where_the_blue_plate_ends(tmp_path):
+    p = pictures.open_picture(picture_file(tmp_path))
+    none = visible.Lights(np.empty(0), np.empty(0), np.empty(0), float("nan"))
+    part, _ = thennow.window(p.raw.shape[-2:], p.scale, 60)
+    plate = survey.read_plate(body())
+    half = thennow.lay_over(p, none, part, plate.data, plate.wcs, (plate.data[:, :200], plate.wcs))
+    beyond = np.isnan(half.blue)
+    drawn = thennow.plate_picture(half, 0.35, colour=True)[beyond]
+    assert beyond.mean() > 0.3 and (drawn == drawn[..., :1]).all()
+
+
+def test_a_nebula_that_fills_the_plate_is_not_taken_for_noise():
+    y, x = np.mgrid[:300, :300]
+    ripple = np.where((x + y) % 4 < 2, 50.0, -50.0)
+    wide = (4000 + 30.0 * x + ripple).astype(np.float32)
+    _, high = thennow.levels(wide)
+    assert high <= wide.max()  # else the brightest places come out grey
+    flat = (4000 + ripple).astype(np.float32)
+    low, _ = thennow.levels(flat)
+    assert 3700 < low < 4000
+
+
+def test_a_label_on_the_plate_does_not_set_the_white():
+    y, x = np.mgrid[:300, :300]
+    plate = (4000 + np.where((x + y) % 4 < 2, 50.0, -50.0)).astype(np.float32)
+    at = np.arange(20, 280, 40)
+    sx, sy = (g.ravel() for g in np.meshgrid(at, at))
+    for i, j in zip(sx, sy, strict=True):
+        plate[j - 1 : j + 2, i - 1 : i + 2] = 15000
+    stars = visible.Lights(sx.astype(float), sy.astype(float), np.full(len(sx), 3.0), 3.0)
+    clean = thennow.levels(plate, stars)[1]
+    plate[:30, -30:] = 26000  # one percent, as on the blue plate of M 1
+    assert thennow.levels(plate, stars)[1] == pytest.approx(15000) == clean
 
 
 def test_the_shift_most_pairs_agree_on():
@@ -108,6 +177,50 @@ def test_compare(window, app, tmp_path, monkeypatch):  # noqa: F811
     assert d.view.zoom == pytest.approx(3) and d.view.grab().width() > 100
     d.view.fit()
     assert d.view.zoom == 1
+    d.done(0)
+    d.deleteLater()
+
+
+def test_colour_is_an_option(window, app, tmp_path, monkeypatch):  # noqa: F811
+    asked = []
+
+    def blue(*_a):
+        asked.append(1)
+        return survey.read_plate(body(SURVEY="POSSI-O"))
+
+    monkeypatch.setattr(survey, "blue_of", blue)
+    d = dialog(window, app, tmp_path, monkeypatch, lambda *a: survey.read_plate(body()))
+    settle(app, lambda: not d.view.then.isNull(), 30)
+    assert not asked and d._pair.blue is None and "red light" in d.about.text()  # nothing more is fetched unless wanted
+    d.colour.pick(then_now.COLOUR)
+    settle(app, lambda: d._pair.blue is not None and d.view.isVisibleTo(d), 30)
+    assert asked == [1] and "blue" in d.about.text() and "Green" in d.about.text()
+    d.colour.pick(then_now.GREY)
+    d.colour.pick(then_now.COLOUR)
+    assert asked == [1] and d.view.isVisibleTo(d)  # both are there: no second transfer
+    d.colour.pick(then_now.GREY)
+    d.done(0)
+    d.deleteLater()
+
+
+@pytest.mark.parametrize("problem", [None, CatalogueError("The archive does not answer.")])
+def test_without_a_blue_plate_the_red_one_stays(window, app, tmp_path, monkeypatch, problem):  # noqa: F811
+    def blue(*_a):
+        if problem:
+            raise problem
+
+    monkeypatch.setattr(survey, "blue_of", blue)
+    d = dialog(window, app, tmp_path, monkeypatch, lambda *a: survey.read_plate(body()))
+    settle(app, lambda: not d.view.then.isNull(), 30)
+    d.colour.pick(then_now.COLOUR)
+    settle(app, lambda: d.message.isVisibleTo(d), 30)
+    assert d.view.isVisibleTo(d) and not d.view.then.isNull() and "black and white" in d.message.text.text()
+    assert ("does not answer" in d.message.text.text()) == bool(problem)
+    d.colour.pick(then_now.GREY)
+    assert not d.message.isVisibleTo(d)
+    d.colour.pick(then_now.COLOUR)
+    assert d.message.isVisibleTo(d)  # said again
+    d.colour.pick(then_now.GREY)
     d.done(0)
     d.deleteLater()
 

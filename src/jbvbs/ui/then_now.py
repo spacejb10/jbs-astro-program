@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QDialog, QSizePolicy, QSlider, QWidget
 
 from ..catalogues import deepsky as ds
 from ..catalogues import survey
-from ..catalogues.client import OfflineMiss
+from ..catalogues.client import CatalogueError, OfflineMiss
 from ..core.errors import Cancelled, JbvbsError
 from . import kit, theme
 from .background import Latest
@@ -22,11 +22,13 @@ from .deep_sky_state import DeepSky
 from .widgets import button, column, label, row, tool
 
 SLIDE, BLINK = "slide", "blink"
+GREY, COLOUR = "grey", "colour"
 CREDIT = "Old picture: Digitized Sky Survey, STScI. Palomar Observatory Sky Survey, National Geographic Society and Caltech."
 SENT = (
     "The old picture comes from the archive of the Digitized Sky Survey. For this, the place in the sky at the centre of your image is sent, "
     "rounded to 0.01 degrees, and how wide the field is. Your image is never sent."
 )
+NO_BLUE = "There is no plate in blue light from the same time for this place, so the old picture stays black and white."
 
 
 def pixmap(a: np.ndarray) -> QPixmap:
@@ -208,10 +210,14 @@ class ThenNowDialog(QDialog):
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint)
         self.resize(1040, 760)
         self._pair: Any = None
+        self._asked_blue = False  # whether a blue plate was looked for, found or not
+        self._problem: str | None = None  # why there is no colour
         self._latest = Latest(self)
         self.view = CompareView()
         self.mode = Choice("How to compare", ((SLIDE, "Slide"), (BLINK, "Blink")), "thennow.mode")
         self.mode.changed.connect(self._mode_changed)
+        self.colour = Choice("Colour of the old picture", ((GREY, "Black and white"), (COLOUR, "Colour")), "thennow.colour")
+        self.colour.changed.connect(self._colour_changed)
         self.speed = QSlider(Qt.Orientation.Horizontal)
         self.speed.setRange(2, 20)  # changes in ten seconds
         self.speed.setValue(10)
@@ -228,7 +234,7 @@ class ThenNowDialog(QDialog):
         self.light.valueChanged.connect(self._redraw)
         self.tools = QWidget()
         self.tools.setLayout(row(
-            Segments(self.mode), self.speed_row, label("Old picture's brightness", "dim"), self.light, None, tool("zoom-out", "Zoom out", lambda: self.view.zoom_by(0.8)),
+            Segments(self.mode), self.speed_row, label("Old picture", "dim"), Segments(self.colour), label("Brightness", "dim"), self.light, None, tool("zoom-out", "Zoom out", lambda: self.view.zoom_by(0.8)),
             tool("fit", "Show everything", self.view.fit), tool("zoom-in", "Zoom in", lambda: self.view.zoom_by(1.25)), spacing=theme.S2))  # fmt: skip
         self.message = kit.Banner()
         self.waiting = label(role="dim", wrap=True)
@@ -269,9 +275,9 @@ class ThenNowDialog(QDialog):
 
         self.message.hide()
         self.waiting.setText("Fetching a picture of this place from the old sky survey. The first time this can take a minute.")
-        o, state = self.opened, self.state
+        o, state, colour = self.opened, self.state, self.colour.key == COLOUR
 
-        def work(wanted: Callable[[], bool]) -> tuple[Any, survey.Plate]:
+        def work(wanted: Callable[[], bool]) -> tuple[Any, survey.Plate, str | None]:
             from ..ingest.pictures import green
 
             def check() -> None:
@@ -282,12 +288,35 @@ class ThenNowDialog(QDialog):
             part, side = thennow.window(p.shape, p.scale, survey.WIDEST)
             ra, dec = p.to_sky((part.x0 + part.x1) / 2, (part.y0 + part.y1) / 2)
             plate = survey.oldest(state.client(check), ra, dec, side)
+            blue, problem = None, None
+            if colour:
+                try:
+                    blue = survey.blue_of(state.client(check), plate, ra, dec, side)
+                    problem = None if blue else NO_BLUE
+                except CatalogueError as exc:
+                    problem = f"The old picture stays black and white, because its blue plate could not be fetched. {exc}"
             check()
             if o.lights is None:
                 o.lights = visible.detect(green(p), 2 if p.bayer else 1)
-            return thennow.lay_over(p, o.lights, part, plate.data, plate.wcs), plate
+            return thennow.lay_over(p, o.lights, part, plate.data, plate.wcs, (blue.data, blue.wcs) if blue else None), plate, problem
 
+        self._asked_blue = colour
         self._latest.run(work, lambda got: self._have(*got), self._failed)
+
+    def _colour_changed(self) -> None:
+        if self.colour.key == COLOUR and not self._asked_blue:
+            self._ready(False)
+            self.load()
+            return
+        self._explain()
+        self._redraw()
+
+    def _explain(self) -> None:
+        """Why the picture is not in colour although that was chosen."""
+        self.message.hide()
+        if self._problem and self.colour.key == COLOUR:
+            again = () if self._problem == NO_BLUE else (("Try again", self.load),)
+            self.message.show_message("info" if self._problem == NO_BLUE else "warn", self._problem, *again)
 
     def _failed(self, exc: Exception) -> None:
         from ..imaging.thennow import NothingShared
@@ -307,21 +336,33 @@ class ThenNowDialog(QDialog):
             self.load()
 
     # ---- showing -------------------------------------------------------------------------------
-    def _have(self, pair: Any, plate: survey.Plate) -> None:
-        self._pair = pair
+    def _have(self, pair: Any, plate: survey.Plate, problem: str | None) -> None:
+        first = self._pair is None
+        self._pair, self._plate, self._problem = pair, plate, problem
+        self._explain()
         mine = when(self.opened.picture.exposure.date_obs)
         self._names = (f"{plate.taken.year}", f"Yours, {mine.year}" if mine else "Yours")
         self._now = pixmap(pair.now)
         self._redraw()
         self._ready(True)
+        if first:
+            self._start_at()
+
+    def _describe(self) -> None:
+        pair, plate = self._pair, self._plate
+        mine = when(self.opened.picture.exposure.date_obs)
         text = f"The old picture is a photographic plate from {plate.taken.day} {plate.taken:%B %Y}"
         text += f", {mine.year - plate.taken.year} years before yours. " if mine and mine.year > plate.taken.year else ". "
         text += ("The two are laid over each other by their stars, " f"{pair.stars} of them, which agree to about {pair.miss:.1f}″. " if pair.stars else
                  "Too few stars are in both to line them up exactly, so they may be a few arcseconds apart. ")  # fmt: skip
         if not pair.whole:
             text += "The old pictures are at most 1° wide, so only the middle of yours is shown. "
-        self.about.setText(text + "It was taken in red light with another telescope: things that look brighter or fainter need not have changed. Look for what moved or grew.")
-        self._start_at()
+        if self.colour.key == COLOUR and pair.blue is not None:
+            text += "Its colours come from two plates, one in red and one in blue light. Green was not photographed and is the mean of the two. "
+            taken = "It was taken"
+        else:
+            taken = f"It was taken in {'blue' if plate.version.endswith('_blue') else 'red'} light"
+        self.about.setText(f"{text}{taken} with another telescope: things that look brighter or fainter need not have changed. Look for what moved or grew.")
 
     def _start_at(self) -> None:
         """Close to the chosen object, or to the largest nebula if it is small in the picture."""
@@ -343,7 +384,9 @@ class ThenNowDialog(QDialog):
         if self._pair is not None:
             from ..imaging.thennow import plate_picture
 
-            self.view.set_pictures(self._now, pixmap(plate_picture(self._pair.old, self.light.value() / 100)), self._names)
+            old = plate_picture(self._pair, self.light.value() / 100, self.colour.key == COLOUR)
+            self.view.set_pictures(self._now, pixmap(old), self._names)
+            self._describe()
 
     def _mode_changed(self) -> None:
         self.view.sliding = self.mode.key == SLIDE

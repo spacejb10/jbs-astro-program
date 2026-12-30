@@ -36,23 +36,6 @@ from .common import report_frames
 MAD_TO_SIGMA = 1.4826
 
 
-def robust_z(values: np.ndarray, floor: float = 0.0) -> np.ndarray:
-    """Deviation from the median in robust sigmas. NaN stays NaN; zero spread gives zeros.
-
-    ``floor`` is the smallest spread considered meaningful, so that a very steady night does not turn
-    trivial changes into large deviations.
-    """
-    v = np.asarray(values, float)
-    good = np.isfinite(v)
-    out = np.full(v.shape, np.nan)
-    if good.sum() < 3:
-        return out
-    med = np.median(v[good])
-    sigma = max(MAD_TO_SIGMA * np.median(np.abs(v[good] - med)), floor)
-    out[good] = (v[good] - med) / sigma if sigma > 0 else 0.0
-    return out
-
-
 def repeats_needed(n_total: int, n_frames: int, area: float, radius: float, false_alarms: float = 0.01) -> int:
     """How many frames must show an unlisted source at one spot before chance is an unlikely cause.
 
@@ -100,14 +83,14 @@ class _Unlisted:
 
 class DiscoveryEngine(Engine):
     key = "discovery"
-    version = "1.2"
+    version = "1.3"
     title = "Discovery mode"
     summary = "Scans everything for behaviour worth a closer look and names the module to use next."
     description = (
         "Discovery mode compares every frame with the others taken of the same field. It looks for stars "
         "that vary more than similar stars, detections that repeat at one place in the sky but are missing "
-        "from the combined image, detections fixed to the sensor while the field moves, unusually long "
-        "structures, and frames whose sky, focus, star count or transparency differs from the rest. "
+        "from the combined image, detections fixed to the sensor while the field moves, and unusually "
+        "long structures. "
         "Each finding is a prompt for a specialist module, not a result in itself."
     )
     min_exposures = 1
@@ -116,8 +99,6 @@ class DiscoveryEngine(Engine):
         Param("scatter_sigma", "Star scatter threshold", 5.0,
               "How far a star's scatter must exceed that of similarly bright stars, in robust sigmas. "
               "Raised automatically when many stars are tested.", 3.0, 20.0),
-        Param("frame_sigma", "Frame outlier threshold", 5.0,
-              "How far a frame's sky, focus or star count must differ from the group.", 3.0, 20.0),
         Param("elongation", "Minimum elongation", 4.0,
               "Length-to-width ratio at which a single-frame structure is reported.", 2.0, 20.0),
         Param("max_per_kind", "Most findings of each kind", 25,
@@ -173,7 +154,6 @@ class DiscoveryEngine(Engine):
         self._elongated(ctx, group, products, out)
         if not enough:
             return len(products)
-        self._frames(ctx, group, products, out)
         ctx.check_cancelled()
         try:
             self._unlisted(ctx, group, products, out, lambda f, m="": progress(0.3 + 0.35 * f, m))
@@ -521,60 +501,3 @@ class DiscoveryEngine(Engine):
                 f"{group.label}: {n_fixed} elongated detections also present in other frames were taken for galaxies, "
                 "nebulae or blended stars and not listed."
             )
-
-    # ---- frames unlike the others -------------------------------------------------------------------
-    def _frames(self, ctx, group: FrameGroup, products: dict[int, FrameProducts], out: EngineResult) -> None:
-        exposures = [e for e in group.exposures if e.id in products]
-        if len(exposures) < 5:
-            out.notes.append(f"{group.label}: fewer than five frames, so unusual frames were not judged.")
-            return
-        ps = [products[e.id] for e in exposures if e.id is not None]
-        times = np.array([e.exposure_s or np.nan for e in exposures])
-        same_length = np.nanmax(times) - np.nanmin(times) < 0.01 * np.nanmax(times) if np.isfinite(times).all() else False
-        # (label, values, unit, smallest spread that matters relative to the median)
-        checks = [
-            ("star size", np.array([p.fwhm_px for p in ps]), "px", 0.05),
-            ("star elongation", np.array([p.ellipticity for p in ps]), "", None),
-        ]
-        if same_length:
-            checks += [
-                ("sky brightness", np.array([p.bkg_median for p in ps]), "ADU", 0.02),
-                ("star count", np.array([float(len(p.sources)) for p in ps]), "", 0.10),
-            ]
-        else:
-            out.notes.append(f"{group.label}: exposure times differ or are missing, so sky and star counts were not compared.")
-        limit = float(ctx.params["frame_sigma"])
-        reasons: dict[int, list[tuple[str, float, str, float]]] = {}
-        for label, values, unit, rel in checks:
-            med = float(np.nanmedian(values)) if np.isfinite(values).any() else float("nan")
-            floor = 0.03 if rel is None else abs(med) * rel
-            for i, z in enumerate(robust_z(values, floor)):
-                if np.isfinite(z) and abs(z) > limit:
-                    reasons.setdefault(i, []).append((label, float(values[i]), unit, float(z)))
-        for i, p in enumerate(ps):
-            if p.reg_error:
-                reasons.setdefault(i, [])
-        found = []
-        for i, why in reasons.items():
-            e, p = exposures[i], ps[i]
-            text = [f"{label} is {v:.4g} {unit}".strip() + f" ({z:+.1f} robust sigma)" for label, v, unit, z in why]
-            if p.reg_error:
-                text.append(f"could not be aligned: {p.reg_error}")
-            worst = max((abs(z) for *_, z in why), default=limit)
-            found.append((worst, Candidate(
-                category=Category.IMAGE_QUALITY,
-                title=f"Frame differs from the rest: {e.name}",
-                method=f"Frame statistics compared with the group median; reported beyond {limit:g} robust sigma.",
-                quality=Quality.MEDIUM if len(text) >= 2 else Quality.LOW,
-                quality_reasons=[f"{len(text)} unusual propert{'y' if len(text) == 1 else 'ies'} among {len(exposures)} frames."],
-                sightings=[Sighting(e.id or 0, None, None, e.jd_utc_mid)],
-                dedupe_key=f"frame:{e.content_id[:16]}",
-                measurements=[Measurement(label.capitalize(), v, unit) for label, v, unit, _ in why],
-                evidence=[Evidence(t[0].upper() + t[1:] + ".") for t in text],
-                alternatives=["Cloud or haze", "Moonlight, twilight or a passing light", "Wind or guiding error",
-                              "Focus drift", "The mount was slewing or had just flipped"],
-                follow_up=["Inspect the frame, then exclude it from analysis if it is unusable."],
-                suggested_engine="forensics",
-            )))  # fmt: skip
-        found.sort(key=lambda t: -t[0])
-        self._keep(ctx, [c for _, c in found], "unusual frames", group, out)

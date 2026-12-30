@@ -15,7 +15,7 @@ import numpy as np
 from ..core.models import Candidate, LightCurve
 from ..imaging.types import PhotFlag, PhotometrySet
 from ..photometry.differential import BLOCKING, nanmedian, usable
-from .text import missing
+from .text import jd_to_iso, missing
 
 if TYPE_CHECKING:
     from ..core.models import Exposure
@@ -46,6 +46,11 @@ FLAG_LABELS: dict[int, str] = {
 # neighbouring exposures are one spacing apart and one lost exposure makes two; 1.8 leaves room for uneven
 # download and dither times while still breaking at a single lost exposure.
 GAP_FACTOR = 1.8
+# A pause this long parts two nights. Each night gets a graph of its own, because on one time axis the pauses would leave
+# every night a thin stripe.
+NIGHT_GAP_D = 0.25  # as in photometry/nights.py
+MIN_PER_NIGHT = 4  # with fewer points in most nights, the change from night to night is what there is to see
+MAX_NIGHTS = 30  # graphs one above the other; more nights share one time axis
 MOST_ODD = 0.1  # share of the used points that can be odd ones
 MIN_IN_BIN = 3  # a mean of fewer points says nothing about its own scatter
 
@@ -133,6 +138,39 @@ class Points:
         hit = np.flatnonzero(self.index == index)
         return int(hit[0]) if hit.size else None
 
+    def of(self, night: Night | None) -> Points:
+        """Only the points of one night. ``index`` still counts in the whole light curve."""
+        if night is None:
+            return self
+        i = np.flatnonzero((self.t >= night.start) & (self.t <= night.end))
+        return Points(self.index[i], self.t[i], self.y[i], self.down[i], self.up[i], self.flags[i], self.used[i], self.unusual[i], self.n_missing)
+
+
+@dataclass(frozen=True, slots=True)
+class Night:
+    """A stretch of measurements without a long pause."""
+
+    number: int  # from 1
+    total: int
+    start: float  # first and last point, in the time system asked for
+    end: float
+    first_jd: float  # the same in JD (UTC)
+    last_jd: float
+    n: int  # points
+    word: str  # "Night", or "Part" when a stretch lasts longer than a day, as from a satellite
+
+    @property
+    def name(self) -> str:
+        return f"{self.word} {self.number} of {self.total}"
+
+    @property
+    def title(self) -> str:
+        return f"{self.name}, from {jd_to_iso(self.first_jd)[:16].replace('T', ' ')} UTC"
+
+    def away(self, t: float) -> float:
+        """Days between a moment and this night, 0 inside it."""
+        return max(self.start - t, t - self.end, 0.0)
+
 
 def has_bjd(lc: LightCurve) -> bool:
     return len(lc.bjd_tdb) == len(lc.jd_utc_mid) and any(not missing(v) for v in lc.bjd_tdb)
@@ -195,6 +233,58 @@ def stretches(t: np.ndarray, factor: float = GAP_FACTOR, longest: float | None =
     return np.split(np.arange(t.size), np.flatnonzero(np.diff(t) > limit) + 1)
 
 
+def split_nights(curves: Sequence[LightCurve], system: str = JD) -> list[Night]:
+    """The nights in which these stars were measured, in order of time, whatever their number."""
+    jd, t = [np.zeros(0)], [np.zeros(0)]
+    for lc in curves:
+        i = points(lc, FLUX, system).index
+        jd.append(times(lc)[i])
+        t.append(times(lc, system)[i])
+    a, b = np.concatenate(jd), np.concatenate(t)
+    order = np.argsort(b, kind="stable")
+    a, b = a[order], b[order]
+    parts = [i for i in stretches(b, longest=NIGHT_GAP_D) if i.size]
+    word = "Part" if any(b[i[-1]] - b[i[0]] > 1 for i in parts) else "Night"
+    return [
+        Night(n, len(parts), float(b[i[0]]), float(b[i[-1]]), float(np.nanmin(a[i])), float(np.nanmax(a[i])), int(i.size), word)
+        for n, i in enumerate(parts, 1)
+    ]
+
+
+def nights(curves: Sequence[LightCurve], system: str = JD) -> list[Night]:
+    """The nights that get a graph each, or nothing where one graph shows everything better."""
+    found = split_nights(curves, system)
+    enough = len(found) > 1 and np.median([n.n for n in found]) >= MIN_PER_NIGHT * max(1, len(curves))
+    return found if enough and len(found) <= MAX_NIGHTS else []
+
+
+def nearest_night(found: Sequence[Night], t: float | None) -> Night | None:
+    return min(found, key=lambda n: n.away(t)) if found and t is not None else None
+
+
+def why_together(curves: Sequence[LightCurve]) -> str:
+    """Why the nights cannot have a graph each, or an empty text."""
+    found = split_nights(curves)
+    if len(found) < 2:
+        return "All of this was measured in one night"
+    if nights(curves):
+        return ""
+    return f"Not with more than {MAX_NIGHTS} nights" if len(found) > MAX_NIGHTS else "Most nights have too few measurements for a graph of their own"
+
+
+def span_of(parts: Sequence[Points], errors: bool = True) -> tuple[float, float] | None:
+    """Lowest and highest value with their error bars, so that several graphs can share one scale."""
+    ends = []
+    for p in parts:
+        for size, sign in ((p.down, -1), (p.up, 1)):
+            ends.append(p.y + sign * np.where(np.isfinite(size) & errors, size, 0.0))
+    y = np.concatenate(ends) if ends else np.zeros(0)
+    if not y.size:
+        return None
+    lo, hi = float(y.min()), float(y.max())
+    return (lo, hi) if hi > lo else (lo - 0.01, hi + 0.01)
+
+
 def joinable(p: Points) -> list[np.ndarray]:
     """Rows that a line may connect: used points of directly consecutive exposures without a pause between them."""
     order = np.argsort(p.t, kind="stable")
@@ -216,6 +306,12 @@ class Bins:
     down: np.ndarray
     up: np.ndarray
     n: np.ndarray
+
+    def of(self, night: Night | None) -> Bins:
+        if night is None:
+            return self
+        i = np.flatnonzero((self.t >= night.start) & (self.t <= night.end))
+        return Bins(self.t[i], self.y[i], self.down[i], self.up[i], self.n[i])
 
 
 def bin_means(t: np.ndarray, f: np.ndarray, e: np.ndarray, width: float) -> np.ndarray:

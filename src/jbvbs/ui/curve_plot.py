@@ -1,7 +1,7 @@
 """The light-curve graph: measured points with error bars, flags, optional means and fitted curves, with extra graphs.
 
 Measurements are points. Lines appear only for fitted curves (modelled), or between exposures that directly follow
-each other, which the user can switch off. More than three stars are drawn one above the other, because more colours on top of
+each other, which the user can switch off. Every night has a graph of its own. More than three stars are drawn one above the other, because more colours on top of
 each other cannot be told apart by everybody. The same class draws the small graph in the candidate details.
 """
 
@@ -38,6 +38,8 @@ FLAG_SYMBOLS: dict[int, str] = dict(
 )
 CURVE_SYMBOLS = ("o", "t1", "s")
 PICK_PX = 14  # how close the pointer must be to a point
+FEW_NIGHTS = 4  # in the small graph of a candidate
+NIGHT_TITLE = 24  # px
 NAME_WIDTH = 104  # widest margin for the names when the stars are drawn one above the other
 
 
@@ -51,6 +53,7 @@ class Options:
     bin_d: float = 0.0  # width of the means in days, 0 = off
     aux: tuple[str, ...] = ()  # keys of LightCurve.aux, each a graph of its own
     arrange: str = BELOW  # where those stand
+    apart: bool = True  # a graph for each night
 
 
 class DayAxis(pg.AxisItem):
@@ -72,8 +75,9 @@ class DayAxis(pg.AxisItem):
     def tickStrings(self, values: Sequence[float], scale: float, spacing: float) -> list[str]:
         if not self.as_clock:
             return super().tickStrings(values, scale, spacing)
-        dated = len({jd_to_iso(self.t0 + v)[:10] for v in values}) > 1
-        return [clock(self.t0 + v, spacing * 86400, dated) for v in values]
+        days = {jd_to_iso(self.t0 + v)[:10] for v in values}
+        years = len({d[:4] for d in days}) > 1
+        return [clock(self.t0 + v, spacing * 86400, len(days) > 1, years) for v in values]
 
 
 @dataclass(slots=True)
@@ -82,6 +86,9 @@ class _Shown:
 
     plot: pg.PlotItem
     rows: list[tuple[int, cv.Points]]  # (number of the curve, its points as drawn)
+    t0: float = 0.0  # what was taken off the times
+    number: int = 0  # of the panel within its night
+    night: cv.Night | None = None
 
 
 def describe_point(lc: LightCurve, i: int) -> str:
@@ -125,7 +132,9 @@ class CurvePlot(QWidget):
         self._shown: list[_Shown] = []
         self._rings: list[pg.ScatterPlotItem] = []
         self.extras = Extras()
+        self._scales: dict[int, list[float]] = {}  # number of the panel -> the brightness scale of all its nights
         self._rows = 0  # of the grid, in the last drawing
+        self.nights: list[cv.Night] = []  # those with a graph of their own
         self._view_key: Any = None
         self._zoomed = False
         self._tip: tuple[int, int] | None = None
@@ -170,7 +179,7 @@ class CurvePlot(QWidget):
         if o.system == cv.BJD and not all(map(cv.has_bjd, self.curves)):
             o = replace(o, system=cv.JD)  # one curve without BJD would otherwise vanish or be off by minutes
         self.options = o
-        key = ([(c.run_id, c.id, c.key) for c in self.curves], o.unit, o.system, o.view)
+        key = ([(c.run_id, c.id, c.key) for c in self.curves], o.unit, o.system, o.view, o.apart)
         # Only a range the user chose is worth keeping. The automatic one may not have been worked out yet, and keeping
         # it then would freeze the graph on an empty piece of the axis.
         self._set_zoomed(self._zoomed and key == self._view_key)
@@ -181,14 +190,17 @@ class CurvePlot(QWidget):
         self.extras.clear()
         together = len(self.curves) <= MAX_OVERLAID
         panels = [list(enumerate(self.curves))] if together else [[(i, c)] for i, c in enumerate(self.curves)]
-        t0 = self._origin()
+        self.nights = self._nights()
         widest = max((QFontMetricsF(theme.ui_font(12)).horizontalAdvance(n) for n in self.names), default=0) + 12
         self.graphics.ci.layout.setColumnFixedWidth(0, 0 if together else min(NAME_WIDTH, widest))
-        for number, members in enumerate(panels):
-            plot = self._panel(number, t0, o)
+        block = len(panels) + (len(self._wanted()) if self._arranged() == BELOW else 0)  # rows of one night
+        for place, number in ((a, b) for a in range(len(self.nights) or 1) for b in range(len(panels))):
+            members, night, top = panels[number], self.nights[place] if self.nights else None, place * block
+            t0 = self._origin(night)
+            plot = self._panel(number, t0, o, top, night)
             if not together:
-                self._name(number)
-            shown = _Shown(plot, [])
+                self._name(number, top + number)
+            shown = _Shown(plot, [], t0, number, night)
             for slot, lc in members:
                 color = theme.PLOT_SERIES[slot] if together else theme.PLOT_POINT
                 symbol = CURVE_SYMBOLS[slot] if together else "o"
@@ -198,52 +210,84 @@ class CurvePlot(QWidget):
             plot.addItem(ring, ignoreBounds=True)
             self._rings.append(ring)
             self._shown.append(shown)
+        self._share_scale(len(panels))
         self._link(ranges)
-        keys += self._draw_extras(len(panels), t0, o)
+        self._scales = {s.number: list(s.plot.vb.viewRange()[1]) for s in self._shown}
+        keys += self._draw_extras(len(panels), block, o)
         self.legend.set_keys(list({k.text: k for k in keys}.values()))
         if self.chosen and self.chosen[0] >= len(self.curves):
             self.chosen = None
         self._mark()
 
-    def _name(self, number: int) -> None:
+    def _nights(self) -> list[cv.Night]:
+        """The nights to draw apart. The small graph has room for a few: that of the dip, then those with most points."""
+        if self.options.view != TIME or not self.options.apart:
+            return []
+        found = cv.nights(self.curves, self._system())
+        if not self.compact or len(found) <= FEW_NIGHTS:
+            return found
+        dip = cv.dip_of(self.curves[0], self.candidate)
+        mid = dip.mid_jd + cv.time_shift(self.curves[0], dip.mid_jd, self._system()) if dip else None
+        best = sorted(found, key=lambda n: (n.away(mid) if mid is not None else 0.0, -n.n))[:FEW_NIGHTS]
+        return sorted(best, key=lambda n: n.number)
+
+    def _share_scale(self, n_panels: int) -> None:
+        """The same brightness scale in every night, or a change between them could not be seen."""
+        for number in range(n_panels if self.nights else 0):
+            same = [s for s in self._shown if s.number == number]
+            if span := cv.span_of([p for s in same for _, p in s.rows], self.options.errors):
+                for s in same:
+                    s.plot.setYRange(*span, padding=0.06)
+
+    def _name(self, number: int, row: int) -> None:
         """The name of a star in the margin beside its panel, where it covers no measurement."""
         fm = QFontMetricsF(theme.ui_font(12))
         text = fm.elidedText(self.names[number], Qt.TextElideMode.ElideMiddle, NAME_WIDTH - 12)
-        item = self.graphics.addLabel(escape(text), row=number, col=0, color=theme.TEXT, size="12px", justify="left")
+        item = self.graphics.addLabel(escape(text), row=row, col=0, color=theme.TEXT, size="12px", justify="left")
         item.setToolTip(plain_tip(self.names[number]))
 
-    def _origin(self) -> float:
+    def _origin(self, night: cv.Night | None = None) -> float:
+        if night is not None:
+            return float(math.floor(night.start))
         starts = [float(np.nanmin(t)) for c in self.curves if np.isfinite(t := cv.times(c, self._system())).any()]
         return math.floor(min(starts)) if starts and self.options.view != PHASE else 0.0
 
     def _system(self) -> str:
         return cv.JD if self.options.system == cv.UTC_CLOCK else self.options.system
 
-    def x_label(self) -> str:
+    def x_label(self, night: cv.Night | None = None) -> str:
         o = self.options
         if o.view == PHASE:
             return "Phase, 0 to 1 (each point drawn once)"
-        name, t0 = cv.TIME_LABELS[o.system], self._origin()
+        name, t0 = cv.TIME_LABELS[o.system], self._origin(night)
         if not t0:
             return name
         if o.system == cv.UTC_CLOCK:
+            if night is not None:
+                return "Time (UTC)"
             known = [t for c in self.curves for t in c.jd_utc_mid if t == t]
             return f"Time (UTC), {fmt.date_range([jd_to_iso(min(known)), jd_to_iso(max(known))])}"
         return f"{name}, days after {t0:.0f}"
 
-    def _panel(self, number: int, t0: float, o: Options) -> pg.PlotItem:
+    def _panel(self, number: int, t0: float, o: Options, top: int, night: cv.Night | None) -> pg.PlotItem:
         axis = DayAxis()
         axis.t0, axis.as_clock = t0, o.system == cv.UTC_CLOCK and o.view != PHASE
-        plot = self.graphics.addPlot(row=number, col=1, axisItems={"bottom": axis})
+        plot = self.graphics.addPlot(row=top + number, col=1, axisItems={"bottom": axis})
         together = len(self.curves) <= MAX_OVERLAID
         last = together or number == len(self.curves) - 1
         y = {cv.FLUX: "Relative flux", cv.MAG: "Differential magnitude"}[o.unit]
-        theme.style_plot(plot, self.x_label() if last else "", y if together else "")
+        theme.style_plot(plot, self.x_label(night) if last else "", y if together else "")
         if not last:  # one time axis below all of them; the upright lines of the grid stay
             axis.setStyle(showValues=False)
             axis.setHeight(4)
         if not together:
             plot.getAxis("left").setTickDensity(0.7)
+        if night is not None:
+            if number == 0:
+                days = fmt.date_range([jd_to_iso(night.first_jd), jd_to_iso(night.last_jd)])
+                plot.setTitle(f"{night.name}, {days}", color=theme.TEXT, size="9pt", justify="left")
+            edge = 0.04 * (night.end - night.start) or 0.01
+            plot.setXRange(night.start - t0 - edge, night.end - t0 + edge, padding=0)
         plot.vb.sigRangeChangedManually.connect(self._moved_by_hand)
         plot.vb.setMenuEnabled(False)
         plot.vb.invertY(o.unit == cv.MAG)
@@ -266,16 +310,17 @@ class CurvePlot(QWidget):
         self, shown: _Shown, slot: int, lc: LightCurve, t0: float, color: str, symbol: str, single: bool
     ) -> list[Key]:
         o, plot = self.options, shown.plot
-        p = self._points(lc)
-        if p is None:
+        whole = self._points(lc)
+        if whole is None:
             return []
+        p = whole.of(shown.night)
         p.t = p.t - t0
         shown.rows.append((slot, p))
         keys: list[Key] = []
         if o.view == TRANSIT:
             keys += self._transit(plot, lc, t0)
         elif o.view == TIME and cv.prediction_of(lc, self.candidate) is not None:
-            keys += self._dip_band(plot, lc, t0) + self._prediction(plot, lc, t0)
+            keys += self._dip_band(plot, lc, t0) + self._prediction(plot, lc, t0, shown.night)
         if o.join and o.view != PHASE:
             for rows in cv.joinable(p):
                 line = pg.PlotCurveItem(p.t[rows], p.y[rows], pen=pg.mkPen(color, width=1.5 if single else 1), antialias=True)
@@ -299,12 +344,13 @@ class CurvePlot(QWidget):
         self._dots(plot, p, clean, symbol, color, filled=True)
         if len(self.curves) <= MAX_OVERLAID or slot == 0:
             text = name if len(self.curves) <= MAX_OVERLAID else "Measured"
-            keys.append(Key(f"{text} ({clean.size:,})" if len(self.curves) <= MAX_OVERLAID else text, color, "point", symbol))
+            n = int((whole.flags == 0).sum())  # in all nights
+            keys.append(Key(f"{text} ({n:,})" if len(self.curves) <= MAX_OVERLAID else text, color, "point", symbol))
         main = np.array([cv.main_flag(int(f)) for f in p.flags], dtype=int)
         for bit, title in cv.FLAG_LABELS.items():
             rows = np.flatnonzero((p.flags != 0) & (main == int(bit)))
             if not rows.size:
-                continue
+                continue  # the graph of the night that has them names them
             blocking = cv.is_blocking(int(bit))
             tint = theme.PLOT_FLAGGED if blocking and single else color
             self._dots(plot, p, rows, FLAG_SYMBOLS[int(bit)], tint, filled=False)
@@ -316,7 +362,7 @@ class CurvePlot(QWidget):
             plot.addItem(pg.ScatterPlotItem(p.t[odd], p.y[odd], size=14, pen=pg.mkPen(theme.TEXT, width=1.2), brush=None))
             keys.append(Key("Unusual point", theme.TEXT, "ring"))
         if o.bin_d > 0 and o.view != PHASE:
-            keys += self._means(plot, lc, t0, color if len(self.curves) > 1 else theme.TEXT)
+            keys += self._means(plot, lc, t0, color if len(self.curves) > 1 else theme.TEXT, shown.night)
         return keys
 
     @staticmethod
@@ -327,8 +373,8 @@ class CurvePlot(QWidget):
                 pg.ScatterPlotItem(p.t[rows], p.y[rows], size=8, symbol=symbol, pen=pen, brush=pg.mkBrush(color) if filled else None)
             )
 
-    def _means(self, plot: pg.PlotItem, lc: LightCurve, t0: float, color: str) -> list[Key]:
-        b = cv.binned(lc, self.options.bin_d, self.options.unit, self._system())
+    def _means(self, plot: pg.PlotItem, lc: LightCurve, t0: float, color: str, night: cv.Night | None) -> list[Key]:
+        b = cv.binned(lc, self.options.bin_d, self.options.unit, self._system()).of(night)
         if not b.t.size:
             return []
         size = np.where(np.isfinite([b.down, b.up]), [b.down, b.up], 0.0)
@@ -353,10 +399,12 @@ class CurvePlot(QWidget):
         how = "modelled" if dip.modelled else "calculated, box search"
         return [Key(f"Possible transit window ({how})", theme.PLOT_MODEL, "band")]
 
-    def _prediction(self, plot: pg.PlotItem, lc: LightCurve, t0: float) -> list[Key]:
+    def _prediction(self, plot: pg.PlotItem, lc: LightCurve, t0: float, night: cv.Night | None = None) -> list[Key]:
         """What a catalogue predicts: outlined band, dashed middle, and one sigma around the middle hatched."""
         p, system = cv.prediction_of(lc, self.candidate), self._system()
         if p is None or (mid := p.mid(system)) is None:
+            return []
+        if night is not None and night != cv.nearest_night(self.nights, mid):
             return []
         window, middle, error = p.labels
         keys = []
@@ -378,9 +426,10 @@ class CurvePlot(QWidget):
         line.setZValue(-7)
         plot.addItem(line, ignoreBounds=True)
         t = cv.times(lc, system)
+        first, last = (night.start, night.end) if night else (float(np.nanmin(t)), float(np.nanmax(t)))
         lo, hi = p.window(system) or (mid, mid)
-        if self.options.view == TIME and (lo < np.nanmin(t) or hi > np.nanmax(t)):  # at most one duration outside
-            self._show_range(plot, min(lo, float(np.nanmin(t))) - t0, max(hi, float(np.nanmax(t))) - t0, 0.04)
+        if self.options.view == TIME and (lo < first or hi > last):  # at most one duration outside
+            self._show_range(plot, min(lo, first) - t0, max(hi, last) - t0, 0.04)
         keys.append(Key(middle if p.duration_d else f"{window}: {middle.lower()}", theme.PLOT_PREDICTED, "line"))
         return keys
 
@@ -406,43 +455,60 @@ class CurvePlot(QWidget):
         self._show_range(plot, lo + shift, hi + shift, 0)
         return keys
 
-    def _draw_extras(self, n_panels: int, t0: float, o: Options) -> list[Key]:
-        """The extra quantities, always those of the first curve."""
+    def _wanted(self) -> tuple[str, ...]:
+        return self.options.aux if self.options.view != PHASE and self.curves else ()
+
+    def _arranged(self) -> str:
+        return BELOW if self.options.arrange == OVER and len(self.curves) > MAX_OVERLAID else self.options.arrange
+
+    def _draw_extras(self, n_panels: int, block: int, o: Options) -> list[Key]:
+        """The extra quantities, always those of the first curve. ``block``: rows of the grid for each night."""
         grid = self.graphics.ci.layout
-        wanted = o.aux if o.view != PHASE and self.curves else ()
-        arrange = BELOW if o.arrange == OVER and len(self.curves) > MAX_OVERLAID else o.arrange
+        wanted, arrange, n_nights = self._wanted(), self._arranged(), len(self.nights) or 1
         grid.setColumnStretchFactor(1, 1)
         grid.setColumnStretchFactor(2, 1 if wanted and arrange == BESIDE else 0)
-        rows = n_panels + (len(wanted) if arrange == BELOW else 0)
+        rows = block * n_nights
         for row in range(max(rows, self._rows)):  # rows of the last drawing stay in the grid, with their spacing
-            grid.setRowStretchFactor(row, 3 if row < n_panels else 1 if row < rows else 0)
+            grid.setRowStretchFactor(row, 0 if row >= rows else 3 if row % block < n_panels else 1)
             grid.setRowSpacing(row, 4 if row < rows - 1 else 0)
         self._rows = rows
         if not self.compact:
-            self.graphics.setMinimumHeight(min_height(n_panels, len(wanted), arrange) if wanted else 160)
-        if not wanted:
-            return []
-        lc = self.curves[0]
-        t = cv.times(lc, self._system()) - t0
+            low = min_height(n_panels, len(wanted), arrange) if wanted or self.nights else 160
+            self.graphics.setMinimumHeight(n_nights * (low + NIGHT_TITLE) if self.nights else low)
+        keys: list[Key] = []
+        for place in range(n_nights if wanted else 0):
+            keys += self._night_extras(self._shown[place * n_panels], wanted, arrange, place * block, n_panels, o)
+        for plot in self.extras.plots:
+            plot.vb.sigRangeChangedManually.connect(self._moved_by_hand)
+        return keys
+
+    def _night_extras(self, main: _Shown, wanted: tuple[str, ...], arrange: str, top: int, n_panels: int, o: Options) -> list[Key]:
+        lc, t0, night = self.curves[0], main.t0, main.night
+        t = cv.times(lc, self._system())
+        if night is not None:
+            t = np.where((t >= night.start) & (t <= night.end), t, np.nan)
+        t = t - t0
         if arrange == OVER:
             y = np.concatenate([p.y[np.isfinite(p.y)] for s in self._shown for _, p in s.rows] or [np.zeros(0)])
             lo, hi = (float(y.min()), float(y.max())) if y.size else (0.0, 1.0)
             span = (lo, hi) if hi > lo else (lo - 0.01, hi + 0.01)
-            return self.extras.over(self._shown[0].plot, o.aux, lc, t, span, o.unit == cv.MAG, o.join, len(self.curves))
+            return self.extras.over(main.plot, wanted, lc, t, span, o.unit == cv.MAG, o.join, len(self.curves))
 
         def axis() -> DayAxis:
             a = DayAxis()
             a.t0, a.as_clock = t0, o.system == cv.UTC_CLOCK
             return a
 
-        self.extras.separate(self.graphics, o.aux, lc, t, arrange, n_panels, self._shown[0].plot, axis, o.join)
-        for plot in self.extras.plots:
-            plot.vb.sigRangeChangedManually.connect(self._moved_by_hand)
+        self.extras.separate(self.graphics, wanted, lc, t, arrange, top + n_panels, main.plot, axis, o.join, top)
         return []
 
     def _link(self, ranges: list[Any]) -> None:
-        for s in self._shown[1:]:
-            s.plot.setXLink(self._shown[0].plot)
+        first: Any = None  # panel of the night
+        for s in self._shown:
+            if s.number == 0:
+                first = s.plot
+            else:
+                s.plot.setXLink(first)
         for s, (x, y) in zip(self._shown, ranges, strict=False):
             s.plot.vb.setRange(xRange=x, yRange=y, padding=0)
 
@@ -451,8 +517,24 @@ class CurvePlot(QWidget):
             self._zoomed = on
             self.zoom_changed.emit(on)
 
-    def _moved_by_hand(self, _axes: Any) -> None:
+    def _moved_by_hand(self, _axes: Any = None) -> None:
         self._set_zoomed(True)
+        self._same_height()
+
+    def _same_height(self) -> None:
+        """A star keeps one brightness scale in all nights, also when one of them is zoomed.
+
+        The graph that moved is the one that left the common scale. A function made for each graph would tell as well, but
+        it would keep that graph alive from within, and the program could then crash while closing.
+        """
+        for number in {s.number for s in self._shown} if self.nights else ():
+            same = [s.plot.vb for s in self._shown if s.number == number]
+            common = self._scales.get(number)
+            moved = next((vb.viewRange()[1] for vb in same if common is None or not np.allclose(vb.viewRange()[1], common, rtol=1e-9, atol=0)), None)
+            if moved is not None:
+                self._scales[number] = list(moved)
+                for vb in same:
+                    vb.setYRange(*moved, padding=0)
 
     def fit(self) -> None:
         """Show everything again."""
@@ -528,7 +610,16 @@ class CurvePlot(QWidget):
                     if not lo <= value <= hi:
                         half = (hi - lo) / 2
                         s.plot.vb.setRange(**{"xRange" if axis == 0 else "yRange": (value - half, value + half)}, padding=0)
-                        self._set_zoomed(True)
+                        self._moved_by_hand()
+                self._scroll_to(s.plot)
+
+    def _scroll_to(self, plot: pg.PlotItem) -> None:
+        """Bring the graph of this night into the window."""
+        if self.nights and not self.compact:
+            box = self.graphics.mapFromScene(plot.sceneBoundingRect()).boundingRect()
+            bar = self.area.verticalScrollBar()
+            if box.top() < bar.value() or box.bottom() > bar.value() + self.area.viewport().height():
+                bar.setValue(box.top())
 
     def _mark(self) -> None:
         for s, ring in zip(self._shown, self._rings, strict=True):
@@ -545,13 +636,12 @@ class CurvePlot(QWidget):
             self.fit()
         elif step and self._shown and any(p.size for s in self._shown for _, p in s.rows):
             slot = self.chosen[0] if self.chosen else 0
-            p = next((p for s in self._shown for n, p in s.rows if n == slot and p.size), None)
-            if p is None:
+            points = sorted((s.t0 + float(t), int(i)) for s in self._shown for n, p in s.rows if n == slot for t, i in zip(p.t, p.index, strict=True))
+            if not points:
                 return
-            order = np.argsort(p.t, kind="stable")
-            now = p.at(self.chosen[1]) if self.chosen else None
-            place = int(np.flatnonzero(order == now)[0]) + step if now is not None else 0
-            self.choose(slot, int(p.index[order[min(max(place, 0), order.size - 1)]]))
+            order = [i for _, i in points]
+            place = order.index(self.chosen[1]) + step if self.chosen and self.chosen[1] in order else 0
+            self.choose(slot, order[min(max(place, 0), len(order) - 1)])
         else:
             super().keyPressEvent(event)
 

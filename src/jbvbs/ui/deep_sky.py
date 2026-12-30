@@ -38,7 +38,7 @@ from .target_picker import TargetPicker
 from .widgets import ElidedLabel, KeyValues, button, column, confirm, inform, label, row, tool
 
 FILES = (
-    "Pictures (*.fit *.fits *.fts *.fit.gz *.fits.gz *.fits.fz *.tif *.tiff *.png *.jpg *.jpeg "
+    "Pictures (*.fit *.fits *.fts *.fit.gz *.fits.gz *.fits.fz *.xisf *.tif *.tiff *.png *.jpg *.jpeg "
     "*.cr2 *.cr3 *.nef *.nrw *.arw *.dng *.pef *.orf *.rw2 *.raf);;All files (*)"
 )
 KINDS = "deepsky.kinds"
@@ -97,6 +97,10 @@ def explained(t: ds.Thing) -> str:
     return " ".join(p for p in parts if p)
 
 
+def _apart(degrees: float) -> str:
+    return f"{degrees:.0f} degrees" if degrees >= 10 else f"{degrees:.1f} degrees" if degrees >= 1 else f"{max(1, round(degrees * 60))} arcminutes"
+
+
 class DeepSkyPage(Page):
     def __init__(self, ctx: AppContext, entry: PageEntry):
         super().__init__(ctx, entry)
@@ -144,7 +148,7 @@ class DeepSkyPage(Page):
         self.view.changed.connect(self._view_changed)
         self.view_buttons = Segments(self.view)
         self.view_buttons.setMinimumWidth(self.view_buttons.sizeHint().width())
-        self.open_button = button("Open image", self.choose_file, "quiet", "folder", "Open your stacked or processed image: FITS, TIFF, PNG or JPEG (Ctrl+O)")
+        self.open_button = button("Open image", self.choose_file, "quiet", "folder", "Open your stacked or processed image: FITS, XISF, TIFF, PNG or JPEG (Ctrl+O)")
         self.file_name = ElidedLabel()
         self.file_name.setProperty("role", "dim")
         self.labels = kit.menu_button("Labels", icon="tag", kind="quiet", tip="Which kinds of object are marked and named")
@@ -329,7 +333,7 @@ class DeepSkyPage(Page):
             else:
                 title = "The image could not be opened" if s.problem else "See what is in your images"
                 self.show_empty(title, s.problem or (
-                    "Open your stacked and processed image: FITS, TIFF, PNG or JPEG. You do not need the single exposures. Every catalogued galaxy, nebula and star cluster in it is marked and cut out, with its "
+                    "Open your stacked and processed image: FITS, XISF, TIFF, PNG or JPEG. You do not need the single exposures. Every catalogued galaxy, nebula and star cluster in it is marked and cut out, with its "
                     "distance and brightness.\n\nThe file is only read, never changed. Images opened here stay apart from the exposures in "
                     "Variables & Transits and are never used to measure changes in brightness."), ("Open image", self.choose_file), ("Pick a target", lambda: self.view.pick(TARGETS)))  # fmt: skip
             return
@@ -410,6 +414,12 @@ class DeepSkyPage(Page):
             self.message.hide()
         elif o.picture.wcs is None:
             self._say_no_position(o)
+        elif o.picture.doubtful and "doubtful" not in self._dismissed:
+            self._banner("doubtful", "warn", "The stars in this image do not stand where the position in the file says, and the right position could not be "
+                         "found. The names and marks are probably wrong.")  # fmt: skip
+        elif o.picture.moved and "moved" not in self._dismissed:
+            self._banner("moved", "info", f"The position written in this file was wrong by {_apart(o.picture.moved)}: the stars do not fit it. It was worked out "
+                         "from the stars instead. The file is not changed.")  # fmt: skip
         elif s.lookup_problem:
             self._banner("lookup", "error", s.lookup_problem, ("Try again", s.look_up))
         elif not s.looked_up:
@@ -436,13 +446,14 @@ class DeepSkyPage(Page):
             self.message.hide()
 
     def _say_no_position(self, o: Any) -> None:
+        from ..catalogues import solver
         from ..ingest import pictures, platesolve
 
         why = o.picture.note or pictures.NO_POSITION
         if self.state.solve_problem:
             self._banner("solve", "warn", f"The position could not be found. {self.state.solve_problem}\n\n{pictures.BY_HAND}",
                          ("Try again", self.state.solve))  # fmt: skip
-        elif o.picture.exposure.ra_deg is not None or platesolve.find_astap(self.ctx.settings) is not None:
+        elif o.picture.exposure.ra_deg is not None or solver.scale_of(o.picture.exposure) is not None or platesolve.find_astap(self.ctx.settings) is not None:
             self._banner("position", "info", f"{why} It can be worked out from the pattern of the stars. The file is not changed.",
                          ("Find the position", self.state.solve))  # fmt: skip
         else:

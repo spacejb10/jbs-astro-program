@@ -1,4 +1,4 @@
-"""Find FITS files and raw photos, index them in the database and sort new exposures into observing sessions."""
+"""Find FITS and XISF files and raw photos, index them in the database and sort new exposures into observing sessions."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ class ImportSummary:
 
 
 def find_files(paths: Sequence[str], recursive: bool, failed: list[tuple[str, str]]) -> Iterator[str]:
-    """Absolute paths of FITS files and raw photos, each once. Unreadable folders and wrong file types go in ``failed``."""
+    """Absolute paths of FITS and XISF files and raw photos, each once. Unreadable folders and wrong file types go in ``failed``."""
     seen: set[str] = set()
 
     def fresh(path: str) -> bool:
@@ -60,7 +60,7 @@ def find_files(paths: Sequence[str], recursive: bool, failed: list[tuple[str, st
         elif not os.path.exists(path):
             failed.append((path, "File or folder not found."))
         elif not is_image_name(path):
-            failed.append((path, "Neither a FITS file (.fit, .fits, .fts, optionally .gz or .fz) nor a raw photo (.cr2, .cr3, .nef, .arw, .dng and others)."))
+            failed.append((path, "Neither a FITS file (.fit, .fits, .fts, optionally .gz or .fz), nor an XISF file (.xisf), nor a raw photo (.cr2, .cr3, .nef, .arw, .dng and others)."))
         elif fresh(path):
             yield path
 
@@ -168,7 +168,7 @@ def import_paths(
     if not files and skip:
         return out
     if not files:
-        out.warnings.append("No FITS files or raw photos were found.")
+        out.warnings.append("No FITS files, XISF files or raw photos were found.")
         return out
 
     known = {os.path.normcase(p): (p, stamp) for p, stamp in store.known_files(dataset_id).items()}

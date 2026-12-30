@@ -71,7 +71,7 @@ class Page(QWidget):
         )
         self.show_empty(
             "No exposures yet",
-            "Import a folder of exposures (FITS, or raw photos from a DSLR) to begin. The files are only read, never changed.",
+            "Import a folder of exposures (FITS, XISF, or raw photos from a DSLR) to begin. The files are only read, never changed.",
             *actions,
         )
 

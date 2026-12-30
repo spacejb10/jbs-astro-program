@@ -162,6 +162,12 @@ credits stand under Lunar, three dots, Credits. None of these organisations has 
   [rawpy](https://pypi.org/project/rawpy/) (MIT licence). Camera settings read with [ExifRead](https://pypi.org/project/ExifRead/) (BSD licence).
   They come with the application.
 
+# XISF files of PixInsight
+
+- Read by the application itself after the public [XISF 1.0 specification](https://pixinsight.com/doc/docs/XISF-1.0-spec/XISF-1.0-spec.html) of
+  Pleiades Astrophoto. No PixInsight code is used. Unpacked by [lz4](https://pypi.org/project/lz4/) and
+  [zstandard](https://pypi.org/project/zstandard/) (both BSD licence), which come with the application.
+
 # The Radio page
 Nothing below is part of the app: each is fetched when the user asks for it, then kept on that computer with its date.
 

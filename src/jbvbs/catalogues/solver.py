@@ -14,6 +14,7 @@ from typing import Any
 
 import numpy as np
 
+from ..core import threads
 from ..core.errors import FitsReadError
 from ..core.models import Exposure
 from ..imaging import platematch as pm
@@ -31,6 +32,8 @@ ANY_SCALE = (0.3, 30.0)  # arcsec per pixel, when the file does not say
 FEW = 30  # built-in stars in the field below which fainter ones are worth fetching
 OFF = 0.6  # degrees around the recorded place in which fainter stars are fetched
 MOST_ROWS = 12000
+TILE = 12.0  # degrees between the places from which the whole sky is searched
+APART = 0.02  # share of the picture's diagonal by which a position may miss the stars before it counts as wrong
 MOST_WIDE = 2  # failures of a set-up after which only the near sky is searched
 NO_PLACE = "The file does not say roughly where the telescope pointed, which the built-in star matching needs."
 NO_MATCH = "The stars could not be matched with the sky. Clouds, trailed stars, or a wrong position or focal length in the file can cause this."
@@ -141,6 +144,106 @@ def solve(
                 return _stored(found, w, h), ""
     memory.failed[setup] = memory.failed.get(setup, 0) + 1
     return None, NO_MATCH + note
+
+
+def _bright_enough(ra: float, dec: float, area: float) -> bool:
+    """Whether a picture of so many square degrees holds enough of the built-in stars here."""
+    return len(starmap.near(ra, dec, 1.5).mag) * area / (math.pi * 1.5**2) >= FEW
+
+
+def agrees(xy: np.ndarray, w: int, h: int, at: tuple[float, float], matrix: np.ndarray, client: Client | None = None) -> bool | None:
+    """Whether the stars stand where a position says. ``matrix``: degrees (east, north) per pixel. None if there are too few to tell."""
+    scale = 3600 * math.sqrt(abs(float(np.linalg.det(matrix))))
+    if len(xy) < FEW or not ANY_SCALE[0] / 2 < scale < ANY_SCALE[1] * 4:
+        return None
+    long, area = math.hypot(w, h) * scale / 3600, w * h * (scale / 3600) ** 2
+    known = starmap.near(*at, 0.6 * long)
+    if not _bright_enough(*at, area):
+        if client is None:
+            return None
+        try:
+            known = fainter(client, *at, long, area)
+        except (OfflineMiss, CatalogueError):
+            return None
+        if len(known.mag) < FEW:
+            return None
+    centre = pm.vector(*at)
+    for n in pm.BRIGHTEST:
+        s = pm.refine(xy[:n], w, h, known, centre, matrix)
+        if s is not None:
+            return bool(math.degrees(math.acos(min(1.0, float(pm.vector(s.ra, s.dec) @ centre)))) < APART * long)
+    return False
+
+
+def anywhere(xy: np.ndarray, w: int, h: int, scale: tuple[float, float], start: tuple[float, float], check: Callable[[], None]) -> pm.Solution | None:
+    """Search the whole sky, the surroundings of ``start`` first. The size of the pixels has to be known roughly."""
+    middle = math.sqrt(scale[0] * scale[1])
+    reach = TILE * 0.75 + 0.6 * math.hypot(w, h) * middle / 3600
+    dec = np.arange(-90 + TILE / 2, 90, TILE)
+    places = [(float(a), float(d)) for d in dec for a in np.arange(0, 360, 360 / math.ceil(360 * math.cos(math.radians(max(0.0, abs(d) - TILE / 2))) / TILE))]
+    near = pm.vector(*np.array(places).T) @ pm.vector(*start)
+    order = [places[i] for i in np.argsort(-near)]
+    several = 2 * threads.count()
+
+    for n in pm.BRIGHTEST:  # few stars are quick and mostly enough, so the whole sky is searched with them first
+
+        def one(place: tuple[float, float], n: int = n) -> pm.Solution | None:
+            check()
+            return pm.solve(xy, w, h, starmap.near(*place, reach), scale, check, (n,))
+
+        for k in range(0, len(order), several):
+            found = [s for s in threads.each(one, order[k : k + several]) if s is not None]
+            if found:
+                return max(found, key=lambda s: s.matched)
+    return None
+
+
+def correct(
+    e: Exposure, at: tuple[float, float], matrix: np.ndarray, client: Client | None, check: Callable[[], None], say: Callable[[], None]
+) -> tuple[bool | None, dict[str, Any] | None]:
+    """Check a position from elsewhere against the stars: (does it fit, or None if nobody can tell; the right one if it was found instead).
+
+    ``say`` is called before a longer search starts."""
+    try:
+        xy = stars_of(e)
+    except (FitsReadError, OSError):
+        return None, None
+    check()
+    w, h = e.width, e.height
+    fits = agrees(xy, w, h, at, matrix, client)
+    if fits is not False:
+        return fits, None
+    say()
+    scale = 3600 * math.sqrt(abs(float(np.linalg.det(matrix))))
+    sizes = [scale, *(s for s in (scale_of(e),) if s and abs(math.log(s / scale)) > pm.SCALE_OFF)]
+    bands = [(s * (1 - pm.SCALE_OFF), s * (1 + pm.SCALE_OFF)) for s in sizes]
+    for band in bands:
+        if _bright_enough(*at, w * h * band[0] * band[1] / 3600**2) and (s := anywhere(xy, w, h, band, at, check)) is not None:
+            return False, _stored(s, w, h)
+    if scale_of(e) is not None:  # a small picture: only around the places the file names, with fainter stars
+        for ra, dec in (at, (e.ra_deg, e.dec_deg)):
+            found = None if ra is None or dec is None else solve(e, (ra, dec), client, check)[0]
+            if found is not None:
+                return False, found
+    return False, None
+
+
+def solve_anywhere(e: Exposure, position: tuple[float, float] | None, client: Client | None, check: Callable[[], None]) -> tuple[dict[str, Any] | None, str]:
+    """Like ``solve``, but goes on to the whole sky if the place in the file is wrong or missing and the size of the pixels is known."""
+    found, reason = solve(e, position, client, check)
+    if found is not None or scale_of(e) is None:
+        return found, reason
+    try:
+        xy = stars_of(e)
+    except (FitsReadError, OSError):
+        return None, reason
+    if len(xy) < pm.LEAST:
+        return None, reason
+    for low, high in scales(e):
+        s = anywhere(xy, e.width, e.height, (low, high), position or (0.0, 0.0), check)
+        if s is not None:
+            return _stored(s, e.width, e.height), ""
+    return None, NO_MATCH + " The whole sky was searched."
 
 
 def _stored(s: pm.Solution, width: int, height: int) -> dict[str, Any]:

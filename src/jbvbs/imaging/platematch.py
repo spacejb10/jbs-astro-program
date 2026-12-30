@@ -285,25 +285,26 @@ def steps(low: float, high: float) -> list[tuple[float, float]]:
 
 
 def solve(
-    xy: np.ndarray, width: int, height: int, known: Known, scale: tuple[float, float], check: Callable[[], None] = lambda: None
-) -> Solution | None:
+    xy: np.ndarray, width: int, height: int, known: Known, scale: tuple[float, float], check: Callable[[], None] = lambda: None,
+    brightest: tuple[int, ...] = BRIGHTEST,
+) -> Solution | None:  # fmt: skip
     """Where the picture is among the ``known`` stars. ``xy``: its stars, brightest first; ``scale``: least and most arcsec per pixel."""
     for band in steps(*scale):
-        found = _solve(xy, width, height, known, band, check)
+        found = _solve(xy, width, height, known, band, check, brightest)
         if found is not None:
             return found
     return None
 
 
 def _solve(
-    xy: np.ndarray, width: int, height: int, known: Known, scale: tuple[float, float], check: Callable[[], None]
+    xy: np.ndarray, width: int, height: int, known: Known, scale: tuple[float, float], check: Callable[[], None], brightest: tuple[int, ...]
 ) -> Solution | None:
     """The same for one narrow range of sizes."""
     middle = complex((width - 1) / 2, (height - 1) / 2)
     typical = math.sqrt(scale[0] * scale[1])
     area = width * height * (typical / 3600) ** 2
     used = 0
-    for n in BRIGHTEST:
+    for n in brightest:
         mine = spread_picture(xy, width, height, n)
         if len(mine) <= used or len(mine) < NEIGHBOURS + 1:
             break

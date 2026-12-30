@@ -217,20 +217,18 @@ def scan(
 def single_out(rows: np.ndarray, width: float, arc: float, most: int) -> np.ndarray:
     """The best sum of each object: the same one also shows, weaker, for motions and places close by."""
     kept: list[np.ndarray] = []
-    for r in rows:
-        if len(kept) >= most:
-            break
-        if not any(_same(r[1:], k[1:], width, arc) for k in kept):
-            kept.append(r)
+    while len(rows) and len(kept) < most:
+        kept.append(rows[0])
+        rows = rows[1:][~_same(rows[1:, 1:], rows[0, 1:], width, arc)]
     return np.array(kept) if kept else np.empty((0, 5))
 
 
-def _same(a: np.ndarray, b: np.ndarray, width: float, arc: float) -> bool:
-    """Whether two paths come close to each other anywhere in the session."""
-    d, v = a[:2] - b[:2], a[2:] - b[2:]
-    vv = float(v @ v)
-    t = 0.0 if vv == 0 else max(-arc / 2, min(arc / 2, -float(d @ v) / vv))
-    return bool(np.hypot(*(d + v * t)) < 2.5 * width)
+def _same(a: np.ndarray, b: np.ndarray, width: float, arc: float) -> np.ndarray:
+    """Which paths of ``a`` come close to the path ``b`` anywhere in the session."""
+    d, v = a[:, :2] - b[:2], a[:, 2:] - b[2:]
+    vv = (v * v).sum(axis=1)
+    t = np.clip(-(d * v).sum(axis=1) / np.where(vv == 0, 1.0, vv), -arc / 2, arc / 2)  # apart by the same everywhere if vv is 0
+    return np.hypot(*(d + v * t[:, None]).T) < 2.5 * width
 
 
 def refine(m: Maps, row: np.ndarray) -> tuple[float, float, float, float, float]:
@@ -295,7 +293,7 @@ def _checked(m: Maps, rows: np.ndarray, least: float, check: Callable[[], None])
         check()
         snr, *place = refine(m, row)
         path = np.array(place)
-        if snr < least or any(_same(path, b, m.width, arc) for b in seen):
+        if snr < least or any(_same(path[None], b, m.width, arc)[0] for b in seen):
             continue
         seen.append(path)
         each = m.series(*place)

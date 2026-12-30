@@ -25,6 +25,7 @@ OLDEST_FIRST = ("poss1_red", "poss1_blue", "poss2ukstu_red", "poss2ukstu_blue")
 SIDE = 900  # pixels of the colour picture
 WIDEST = 60.0  # arcmin that one plate request may cover
 CREDIT = "Sky picture: Digitized Sky Survey (STScI, Palomar, AAO), colour version by CDS and AAO"
+SAME_TIME = 1100  # days that a red and a blue plate may be apart: later, stars that moved would show as coloured pairs
 NO_PLATE = "There is no old picture of this part of the sky in the Digitized Sky Survey, or its archive has a problem."
 
 
@@ -66,17 +67,34 @@ class Plate:
     wcs: Any
     taken: date
     survey: str
+    version: str = ""  # one of OLDEST_FIRST
 
 
 def oldest(client: Client, ra: float, dec: float, arcmin: float) -> Plate:
     """The oldest picture of a place. Raises CatalogueError if there is none, OfflineMiss without internet."""
-    size = min(WIDEST, max(3.0, arcmin))
     for version in OLDEST_FIRST:
-        params = {"v": version, "r": f"{ra:.2f}", "d": f"{dec:.2f}", "e": "J2000", "h": f"{size:.1f}", "w": f"{size:.1f}", "f": "fits", "c": "none"}
-        body = _kept(f"{version} {ra:.2f} {dec:+.2f} {size:.1f}.fits", lambda p=params: client.download(PLATES, p, _fits_or_nothing))
-        if body:
-            return read_plate(body)
+        if plate := _plate(client, version, ra, dec, arcmin):
+            return plate
     raise CatalogueError(NO_PLATE)
+
+
+def blue_of(client: Client, red: Plate, ra: float, dec: float, arcmin: float) -> Plate | None:
+    """The plate in blue light that belongs to ``red``, for a colour picture. None if there is none from about the same time."""
+    if not red.version.endswith("_red"):
+        return None
+    blue = _plate(client, red.version.replace("_red", "_blue"), ra, dec, arcmin)
+    return blue if blue and abs((blue.taken - red.taken).days) <= SAME_TIME else None
+
+
+def _plate(client: Client, version: str, ra: float, dec: float, arcmin: float) -> Plate | None:
+    size = min(WIDEST, max(3.0, arcmin))
+    params = {"v": version, "r": f"{ra:.2f}", "d": f"{dec:.2f}", "e": "J2000", "h": f"{size:.1f}", "w": f"{size:.1f}", "f": "fits", "c": "none"}
+    body = _kept(f"{version} {ra:.2f} {dec:+.2f} {size:.1f}.fits", lambda: client.download(PLATES, params, _fits_or_nothing))
+    if not body:
+        return None
+    plate = read_plate(body)
+    plate.version = version
+    return plate
 
 
 def _fits_or_nothing(body: bytes) -> bytes:

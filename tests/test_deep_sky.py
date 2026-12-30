@@ -342,6 +342,26 @@ def test_a_picture_without_position_says_what_to_do(window, app, tmp_path, monke
     assert "The file is not changed" in page.message.text.text()
 
 
+def test_a_wrong_position_in_the_file_is_replaced_and_said(window, app, tmp_path, monkeypatch):  # noqa: F811
+    from jbvbs.catalogues import solver
+
+    path = picture_file(tmp_path)
+    before = path.read_bytes()
+    right = {"cards": {"CTYPE1": "RA---TAN", "CTYPE2": "DEC--TAN", "CUNIT1": "deg", "CUNIT2": "deg", "RADESYS": "ICRS", "CRVAL1": 150.0, "CRVAL2": 40.0,
+                       "CRPIX1": 20.0, "CRPIX2": 20.0, "CD1_1": -0.001, "CD1_2": 0.0, "CD2_1": 0.0, "CD2_2": 0.001}, "source": solver.SOURCE}  # fmt: skip
+    monkeypatch.setattr(solver, "correct", lambda e, at, m, client, check, say: (say(), (False, right))[1])
+    page = opened(window, app, path)
+    p = page.state.now.picture
+    assert p.moved > 10 and "was wrong by" in page.message.text.text() and p.solved_by == solver.SOURCE
+    x, y = p.to_pixels(150.0, 40.0)
+    assert (x[0], p._turn(y[0])) == (pytest.approx(19), pytest.approx(19)) and path.read_bytes() == before
+    again = pictures.open_picture(path)
+    assert again.moved == pytest.approx(p.moved) and again.to_pixels(150.0, 40.0)[0] == pytest.approx(19)
+    monkeypatch.setattr(solver, "correct", lambda *a: (False, None))
+    page = opened(window, app, picture_file(tmp_path, "other.fits", OBJECT="other"))
+    assert page.state.now.picture.doubtful and "probably wrong" in page.message.text.text()
+
+
 def test_the_wall_works_offline_and_jumps(window, app, tmp_path):  # noqa: F811
     path = picture_file(tmp_path)
     answers_for(path)

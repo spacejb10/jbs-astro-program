@@ -33,7 +33,7 @@ _SHORT: dict[str, str] = {
     Category.IMAGE_QUALITY: "Image quality",
     Category.ANOMALY: "Unexplained",
 }
-_FILE = re.compile(r" in (\S.*\.(?:fits?|fts)(?:\.\w+)?)(?= and \d+ more$|$)", re.I)
+_FILE = re.compile(r" in (\S.*\.(?:fits?|fts|xisf)(?:\.\w+)?)(?= and \d+ more$|$)", re.I)
 _PLACE = re.compile(r" at \(\d+, \d+\)$")
 
 

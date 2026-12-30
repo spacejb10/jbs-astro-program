@@ -223,3 +223,11 @@ def test_hits_are_listed_from_most_pixels_to_fewest(store):
     listed = store.candidates(ds)
     assert [c.measurements[0].value for c in listed if c.measurements] == [15, 9, 3, 1]
     assert [c.category for c in listed].index("satellite") == 2  # where its rating and age put it before
+
+
+def test_picture_problems_of_older_versions_stay_stored_but_unseen(store):
+    ds = store.create_dataset("A")
+    run = store.start_run(ds, "forensics", "1", {})
+    old, other = store.save_candidates(ds, run, "forensics", [record("image_quality", "a"), record("sensor_defect", "b")])
+    assert [c.id for c in store.candidates(ds)] == [c.id for c in store.candidates(ds, run_id=run)] == [other]
+    assert store.candidate(old).category == "image_quality"

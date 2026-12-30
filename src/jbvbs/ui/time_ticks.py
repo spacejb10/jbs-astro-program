@@ -15,12 +15,12 @@ def nice_seconds(span_s: float, room: int) -> int:
     return next((s for s in _NICE_S if s >= need), 86400 * max(1, math.ceil(need / 86400)))
 
 
-def clock(jd: float, step_s: float, dated: bool) -> str:
-    """UTC label of a mark. The date is added when the axis covers more than one."""
+def clock(jd: float, step_s: float, dated: bool, year: bool = False) -> str:
+    """UTC label of a mark. The date is added when the axis covers more than one, and the year likewise."""
     t = jd_to_utc(jd + 0.0005 / 86400)
     if t is None:
         return ""
-    day = f"{t.day} {t:%b}"
+    day = f"{t.day} {t:%b}" + (f" {t.year}" if year else "")
     if step_s >= 86400:
         return day
     text = f"{t:%H:%M:%S}" if step_s < 60 else f"{t:%H:%M}"

@@ -5,6 +5,7 @@ The picture is held here only. It is never added to a dataset, so no analysis ca
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -18,6 +19,8 @@ from ..catalogues.client import Client, OfflineMiss
 from ..core.errors import Cancelled, JbvbsError
 from . import background, kit
 from .context import AppContext
+
+log = logging.getLogger("jbvbs.deepsky")
 
 RECENT = "deepsky.recent"
 MAX_SIDE = 2048
@@ -141,7 +144,7 @@ class DeepSky(QObject):
             kit.remember(RECENT, known[:8])
             self.opened.emit()
             if o.picture.wcs is not None:
-                self.look_up()
+                self.check_position()
 
         background.run(self, work, done, lambda exc: self._failed(token, exc, "problem"))
 
@@ -159,6 +162,39 @@ class DeepSky(QObject):
         (self.opened if where == "problem" else self.changed).emit()
 
     # ---- position ------------------------------------------------------------------------------
+    def check_position(self) -> None:
+        """Files can carry the position of another target. The stars show it, and mostly also the right one."""
+        o = self.now
+        if o is None or self.busy or o.picture.wcs is None:
+            return
+        token, check = self._token, self._checker(self._token)
+        self.busy = "Checking the position with the stars"
+        self.changed.emit()
+
+        def work() -> Opened:
+            from ..catalogues import solver
+            from ..ingest.pictures import check_position
+
+            client = self.client(check)
+            say = lambda: self.step.emit(token, "The position in this file does not fit its stars. Searching for the right one, which can take some minutes")  # noqa: E731
+            p = check_position(o.picture, lambda e, at, m: solver.correct(e, at, m, client, check, say))
+            return o if p is o.picture else Opened(p, shown(p) if p.flipped != o.picture.flipped else o.display)
+
+        def done(new: Opened) -> None:
+            if token == self._token:
+                self.now, self.busy = new, ""
+                if new is not o:
+                    self.opened.emit()
+                self.look_up()
+
+        def failed(exc: Exception) -> None:  # the position is then used as it was, unchecked
+            if token == self._token and not isinstance(exc, Cancelled):
+                log.warning("The position could not be checked", exc_info=exc)
+                self.busy = ""
+                self.look_up()
+
+        background.run(self, work, done, failed)
+
     def solve(self) -> None:
         o = self.now
         if o is None or self.busy or o.picture.wcs is not None:
@@ -173,7 +209,7 @@ class DeepSky(QObject):
 
             check = self._checker(token)
             client = self.client(check)
-            p = solve(o.picture, self._ctx.settings, lambda: self._stop or token != self._token, lambda e, at: solver.solve(e, at, client, check))
+            p = solve(o.picture, self._ctx.settings, lambda: self._stop or token != self._token, lambda e, at: solver.solve_anywhere(e, at, client, check))
             return Opened(p, shown(p))
 
         def done(new: Opened) -> None:

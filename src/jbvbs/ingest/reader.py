@@ -1,4 +1,4 @@
-"""Read exposures, strictly read-only, one 26-megapixel image at a time. FITS here; raw photos in `raw.py`.
+"""Read exposures, strictly read-only, one 26-megapixel image at a time. FITS here; raw photos in `raw.py`, PixInsight's XISF in `xisf.py`.
 
 Pixels are copied once, straight from the file's memory map into a native-endian array, and the BZERO offset is
 applied in place. (astropy cannot memory-map scaled data itself: it would read, convert and hold extra copies.)
@@ -25,6 +25,7 @@ from ..core.models import Exposure
 from ..imaging.types import Frame
 from .headers import number, parse_header
 from .raw import is_raw_name, read_raw_exposure, read_raw_pixels
+from .xisf import is_xisf_name, read_xisf_exposure, read_xisf_pixels
 
 log = logging.getLogger("jbvbs.ingest")
 
@@ -43,8 +44,8 @@ def is_fits_name(name: str) -> bool:
 
 
 def is_image_name(name: str) -> bool:
-    """Whether a file can hold an exposure: FITS, or a camera's raw photo."""
-    return is_fits_name(name) or is_raw_name(name)
+    """Whether a file can hold an exposure: FITS, XISF, or a camera's raw photo."""
+    return is_fits_name(name) or is_xisf_name(name) or is_raw_name(name)
 
 
 def content_id(path: str | Path) -> str:
@@ -134,9 +135,9 @@ def _check_complete(hdu: Any, path: str) -> None:
 def read_exposure(path: str | Path) -> Exposure:
     """Header and content id only; the pixels are not loaded."""
     path = str(path)
-    if is_raw_name(path):
+    if is_raw_name(path) or is_xisf_name(path):
         try:
-            return read_raw_exposure(path, content_id(path))
+            return (read_raw_exposure if is_raw_name(path) else read_xisf_exposure)(path, content_id(path))
         except FileNotFoundError as exc:
             raise FitsReadError(f"{Path(path).name} is no longer at {path}.") from exc
     with _open(path) as hdul:
@@ -198,6 +199,8 @@ def read_raw(exposure: Exposure) -> np.ndarray:
     path, name = exposure.path, exposure.name
     if is_raw_name(path):
         return read_raw_pixels(exposure)
+    if is_xisf_name(path):
+        return read_xisf_pixels(exposure)
     with _open(path) as hdul:
         if exposure.file_size and os.path.getsize(path) != exposure.file_size:
             raise FitsReadError(f"{name} has changed since it was imported. Import it again.")

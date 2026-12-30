@@ -15,3 +15,5 @@ tifffile>=2025.1
 sgp4>=2.24
 rawpy>=0.28
 exifread>=3.5
+lz4>=4.3
+zstandard>=0.23

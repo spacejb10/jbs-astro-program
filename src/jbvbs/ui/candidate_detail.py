@@ -257,11 +257,13 @@ class DetailView(Scroll):
         parts: list[Any] = []
         if d.curve is not None:
             plot = CurvePlot(compact=True)
-            plot.setFixedHeight(230)
             plot.set_data([d.curve], c, Options())
+            plot.setFixedHeight(max(230, 190 * len(plot.nights)))
             plot.setToolTip("Open this light curve")
             plot.opened.connect(self.open_curve)
             parts.append(plot)
+            if plot.nights and len(plot.nights) < (total := plot.nights[0].total):
+                parts.append(label(f"{len(plot.nights)} of {total} nights are shown here. Click the graph to see all of them.", "dim", wrap=True))
         facts = QWidget()
         line = f"Seen in {seen_in(c)}, {time_span(c)}." if c.sightings else "Not tied to an exposure."
         lines: list[Any] = [label(line, "dim", wrap=True, selectable=True)]

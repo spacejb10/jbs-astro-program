@@ -5,14 +5,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from jbvbs.engines.discovery import DiscoveryEngine, cluster, repeats_needed, robust_z
-
-
-def test_robust_z():
-    z = robust_z(np.array([1.0, 2.0, 3.0, 4.0, 5.0]))
-    assert z[2] == 0 and np.isclose(z[4], 2 / 1.4826)
-    assert np.isnan(robust_z(np.array([1.0, np.nan, 2.0]))).all()  # too few values to judge
-    assert robust_z(np.array([1.0, 1.0, 1.0, 1.1]), floor=1.0)[3] < 0.2
+from jbvbs.engines.discovery import DiscoveryEngine, cluster, repeats_needed
 
 
 def test_more_clutter_needs_more_repeats():

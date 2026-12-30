@@ -136,3 +136,47 @@ def test_a_failure_without_astap_names_it(store, dataset, monkeypatch):
     store.add_exposures(dataset, [exposure(ra_deg=10.0, dec_deg=20.0)])
     out = ps.solve_dataset(store, dataset, Settings(), lambda *a: None, lambda: False, lambda e, at: (None, "no match"))
     assert out["failed"] == [["1.fit", "no match"]] and out["messages"] == [ps.ASTAP_KNOWS_MORE]
+
+
+# ---- a position from elsewhere ---------------------------------------------------------------------------------
+def real_field(ra, dec, scale=5.0, w=1200, h=800):
+    """Places of the real built-in stars in a frame, as pixels, and the matrix that made them. No picture is made up."""
+    m = scale / 3600 * np.array([[-1.0, 0.0], [0.0, 1.0]])
+    known = starmap.near(ra, dec, 1.5)
+    xy = pm.project(known.place, pm.vector(ra, dec)) @ np.linalg.inv(m).T + [(w - 1) / 2, (h - 1) / 2]
+    return xy[(xy[:, 0] > 0) & (xy[:, 0] < w) & (xy[:, 1] > 0) & (xy[:, 1] < h)], m
+
+
+def test_a_position_is_compared_with_the_stars():
+    xy, m = real_field(194.95, 27.98)
+    assert solver.agrees(xy, 1200, 800, (194.95, 27.98), m) is True
+    assert solver.agrees(xy, 1200, 800, (19.89, 58.29), m) is False
+    assert solver.agrees(xy, 1200, 800, (194.95, 28.2), m) is False
+    assert solver.agrees(xy, 1200, 800, (194.95, 27.98), m @ np.diag([1, -1])) is False  # upside down
+    assert solver.agrees(xy[:10], 1200, 800, (19.89, 58.29), m) is None  # too few to say anything
+    assert solver.agrees(xy, 1200, 800, (194.95, 27.98), m / 20) is None  # so small a picture needs fainter stars
+
+
+def test_a_wrong_position_is_replaced(monkeypatch):
+    xy, m = real_field(194.95, 27.98)
+    monkeypatch.setattr(solver, "stars_of", lambda e: xy)
+    said = []
+    e = exposure(width=1200, height=800)
+    fits, found = solver.correct(e, (199.0, 35.0), m, None, lambda: None, lambda: said.append(1))
+    assert fits is False and said == [1] and found["stars"] > 60
+    assert (found["cards"]["CRVAL1"], found["cards"]["CRVAL2"]) == (pytest.approx(194.95, abs=0.01), pytest.approx(27.98, abs=0.01))
+    assert solver.correct(e, (194.95, 27.98), m, None, lambda: None, lambda: said.append(1)) == (True, None) and said == [1]
+
+
+def test_the_whole_sky_is_covered(monkeypatch):
+    places = []
+    monkeypatch.setattr(solver.starmap, "near", lambda ra, dec, r: places.append((ra, dec, r)))
+    monkeypatch.setattr(solver.pm, "solve", lambda *a: None)
+    monkeypatch.setattr(solver.pm, "BRIGHTEST", (60,))
+    assert solver.anywhere(np.zeros((50, 2)), 1000, 1000, (1.0, 1.2), (10.0, 20.0), lambda: None) is None
+    ra, dec, reach = np.array(places).T
+    rng = np.random.default_rng(1)
+    v = rng.normal(size=(20000, 3))
+    v /= np.linalg.norm(v, axis=1, keepdims=True)
+    away = np.degrees(np.arccos(np.clip((v @ pm.vector(ra, dec).T).max(axis=1), -1, 1)))
+    assert away.max() + 0.6 * 1414 / 3600 < reach[0]  # wherever a picture lies, all of it is in one piece

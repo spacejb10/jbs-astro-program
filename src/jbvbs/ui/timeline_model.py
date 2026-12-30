@@ -24,7 +24,7 @@ LASTING = 0.5  # what is seen in more than this share of the exposures is one lo
 LASTING_LEAST = 5
 KINDS = {"dark": "Dark", "flat": "Flat", "bias": "Bias"}
 # Events in the sky and on the sensor first. What only describes the camera or the pictures comes last.
-ROWS = [k for k in INTEREST if k not in (Category.IMAGE_QUALITY, Category.SENSOR_DEFECT)] + [Category.IMAGE_QUALITY, Category.SENSOR_DEFECT]
+ROWS = [k for k in INTEREST if k not in (Category.IMAGE_QUALITY, Category.SENSOR_DEFECT)] + [Category.SENSOR_DEFECT]
 
 
 @dataclass(frozen=True, slots=True)

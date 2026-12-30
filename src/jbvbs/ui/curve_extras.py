@@ -47,6 +47,7 @@ def recorded(lc: LightCurve, key: str) -> bool:
 
 
 def min_height(n_main: int, n_extra: int, arrange: str) -> int:
+    """Of the graphs of one night."""
     main = MIN_MAIN + 60 * (n_main - 1)
     if arrange == BELOW:
         return main + MIN_BELOW * n_extra
@@ -94,10 +95,10 @@ class Extras:
         self._tracks.append(_Track(ring, t, y))
 
     def separate(self, layout: Any, keys: Sequence[str], lc: LightCurve, t: np.ndarray, arrange: str, first_row: int,
-                 main: Any, make_axis: Any, join: bool) -> None:  # fmt: skip
-        """One small graph per quantity, all on the time axis of the light curve."""
+                 main: Any, make_axis: Any, join: bool, top: int = 0) -> None:  # fmt: skip
+        """One small graph per quantity, all on the time axis of the light curve, which begins in row ``top``."""
         beside = arrange == BESIDE
-        home = layout.addLayout(row=0, col=2, rowspan=max(1, first_row)) if beside else layout
+        home = layout.addLayout(row=top, col=2, rowspan=max(1, first_row - top)) if beside else layout
         if beside:
             home.setContentsMargins(0, 0, 0, 0)
             home.setSpacing(4)

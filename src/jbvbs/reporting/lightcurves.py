@@ -13,6 +13,7 @@ from . import curves as cv
 from .text import STAMP, UNVERIFIED, atomic, csv_text, jd_to_iso, number, write_csv
 
 FORMATS = {"csv": ".csv", "png": ".png", "html": ".html", "pdf": ".pdf"}
+MOST_IN_PICTURE = 40  # graphs, or the picture would be too tall for most programs
 
 COLUMNS = (
     "light_curve", "label", "filter", "exposure_id", "file", "utc_mid_exposure [ISO 8601, UTC]", "jd_mid_exposure [d, JD UTC]",
@@ -123,11 +124,14 @@ def export_lightcurves(
 
         if fmt == "png" and len(curves) > fg.MAX_PANELS:
             raise JbvbsError(f"One picture holds at most {fg.MAX_PANELS} light curves. Export as PDF or HTML instead.")
+        one = candidate if len(curves) == 1 else None
+        found = fg.panels([(lc, one) for lc in curves], system)
+        if fmt == "png" and len(found) > MOST_IN_PICTURE:
+            raise JbvbsError(f"One picture holds at most {MOST_IN_PICTURE} graphs, and here every star has one for each night. Export as PDF or HTML instead.")
         with atomic(path) as tmp:
             if fmt == "png":
-                fg.save(fg.figure([(lc, candidate if len(curves) == 1 else None) for lc in curves], unit, system), tmp, "png")
+                fg.save(fg.compose(found, unit, system), tmp, "png")
             else:
-                # One page per star, with its transit and phase views.
-                one = candidate if len(curves) == 1 else None
-                fg.save_pages((fg.figure([(lc, one)], unit, system) for lc in curves), tmp, "Light curves")
+                # Pages for each star, with its transit and phase views.
+                fg.save_pages((fig for lc in curves for fig in fg.sheets(lc, one, unit, system)), tmp, "Light curves")
     return path

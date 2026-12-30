@@ -46,7 +46,7 @@ def run_counts(store: Store, dataset_id: int) -> dict[int, int]:
         " UNION ALL"
         " SELECT r.parent_id, rc.candidate_id FROM runs r JOIN run_candidates rc ON rc.run_id=r.id"
         " WHERE r.dataset_id=? AND r.parent_id IS NOT NULL"
-        ") l JOIN candidates c ON c.id=l.cid WHERE c.merged_into IS NULL GROUP BY l.run",
+        ") l JOIN candidates c ON c.id=l.cid WHERE c.merged_into IS NULL AND c.category<>'image_quality' GROUP BY l.run",
         (dataset_id, dataset_id),
     )
     return {r["run"]: r["n"] for r in rows}

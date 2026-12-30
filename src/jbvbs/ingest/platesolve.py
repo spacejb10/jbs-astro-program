@@ -294,8 +294,13 @@ def explain(code: int | None, error: str) -> str:
     return "The star pattern could not be matched with the sky. Clouds, trailed stars or a wrong focal length can cause this."
 
 
+def needs_copy(path: str) -> bool:
+    """Whether ASTAP gets a FITS copy, because it needs a second program for this kind of file or cannot open it."""
+    return is_raw_name(path) or path.lower().endswith(".xisf")
+
+
 def fits_copy(e: Exposure, folder: Path) -> Path:
-    """A raw photo as a FITS file in ``folder``, since ASTAP needs a second program for raw photos. Same pixels, same places."""
+    """A raw photo or XISF file as a FITS file in ``folder``. Same pixels, same places."""
     from astropy.io import fits
 
     from .reader import read_raw
@@ -332,7 +337,7 @@ def solve_exposure(
         ) as folder:
             out = Path(folder) / "result"
             try:
-                copy = fits_copy(e, Path(folder)) if is_raw_name(e.path) else None
+                copy = fits_copy(e, Path(folder)) if needs_copy(e.path) else None
                 code = run_quietly(command(exe, e, out, database, a, copy), Path(folder), cancelled, TIMEOUT_S)
             except FitsReadError as exc:
                 return None, str(exc)

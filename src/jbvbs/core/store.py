@@ -568,7 +568,8 @@ class Store:
         include_merged: bool = False,
     ) -> list[Candidate]:
         """Strongest evidence first; among themselves, cosmic-ray hits run from the most pixels to the fewest."""
-        where, args = ["1=1"], []
+        # Problems with the pictures themselves are no longer looked for. What older versions found stays stored, unseen.
+        where, args = ["category<>?"], [Category.IMAGE_QUALITY]
         for col, val in (("dataset_id", dataset_id), ("category", category), ("status", status)):
             if val is not None:
                 where.append(f"{col}=?")

@@ -21,7 +21,7 @@ from ..reporting.text import safe_filename
 from . import theme
 from .widgets import ElidedLabel, button, confirm, row, set_prop
 
-_FITS_NAMES = (".fit", ".fits", ".fts", ".fit.gz", ".fits.gz", ".fits.fz", ".fit.fz")
+_FITS_NAMES = (".xisf", ".fit", ".fits", ".fts", ".fit.gz", ".fits.gz", ".fits.fz", ".fit.fz")
 CURVE_FORMATS = (
     ("csv", "Table (CSV)"), ("png", "Picture (PNG)"), ("html", "Interactive graph (HTML, works offline)"), ("pdf", "Document (PDF)"),
 )  # fmt: skip

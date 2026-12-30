@@ -160,6 +160,33 @@ def _raw_photo() -> str:
     return f"read and imported, LibRaw {'.'.join(map(str, rawpy.libraw_version))}"
 
 
+def _xisf() -> str:
+    """Pixels packed in each way PixInsight can use have to come back unchanged. The unpacking libraries are the part a package can lack."""
+    import struct
+    import zlib
+
+    import lz4.block
+    import numpy as np
+    import zstandard
+
+    from .ingest.reader import read_exposure, read_raw
+
+    data = (np.arange(64 * 48) % 5000).astype("<u2").reshape(48, 64)
+    ways = {"zlib": zlib.compress, "lz4": lambda b: lz4.block.compress(b, store_size=False), "zstd": zstandard.ZstdCompressor().compress}
+    path = Path(os.environ["JBVBS_HOME"]) / "self-test.xisf"
+    for codec, pack in ways.items():
+        body = pack(data.tobytes())
+        head = (
+            '<?xml version="1.0"?><xisf version="1.0" xmlns="http://www.pixinsight.com/xisf"><Image geometry="64:48:1" sampleFormat="UInt16" '
+            f'compression="{codec}:{data.nbytes}" location="attachment:1024:{len(body)}"/></xisf>'
+        ).encode()
+        path.write_bytes(b"XISF0100" + struct.pack("<II", len(head), 0) + head.ljust(1008, b"\0") + body)
+        if not np.array_equal(read_raw(read_exposure(path)), data):
+            raise RuntimeError(f"an XISF file packed with {codec} was not read correctly")
+    path.unlink()
+    return "read with " + ", ".join(ways)
+
+
 def _blink(w: Any, app: Any, store: Any) -> None:
     """Blink has to show the photo written by the check before, with its own picture."""
     photo = next((d for d in store.datasets() if d.name == "Self-test photo"), None)
@@ -258,6 +285,7 @@ def run_self_test(result_path: str) -> int:
     check("sky events", _sky)
     check("maps and calculations", _maps)
     check("raw photo", _raw_photo)
+    check("XISF", _xisf)
     check("pages", _pages)
     if folder := os.environ.get("JBVBS_TEST_SUBS"):
         check("import, analysis and reports", lambda: _real_data(folder))

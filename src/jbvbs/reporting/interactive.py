@@ -133,16 +133,31 @@ def _prediction_shapes(p: cv.Prediction) -> list[dict[str, Any]]:
     return out
 
 
-def chart(lc: LightCurve, files: Mapping[int, str], cand: Candidate | None = None, view: str = "time") -> dict[str, Any]:
-    """A plotly figure as plain data. ``view``: time | transit | phase. Buttons switch flux and magnitude."""
+def chart(
+    lc: LightCurve, files: Mapping[int, str], cand: Candidate | None = None, view: str = "time", night: cv.Night | None = None
+) -> dict[str, Any]:
+    """A plotly figure as plain data. ``view``: time | transit | phase. Buttons switch flux and magnitude.
+
+    With a night only its points are drawn, on the brightness scale of all nights.
+    """
     traces: list[dict[str, Any]] = []
     shapes: list[dict[str, Any]] = []
     period = cv.best_period(lc) if view == "phase" else None
     pred = cv.prediction_of(lc, cand) if view != "phase" else None
+    words_here = night is None or night.number == 1
+    if night is not None and pred is not None:
+        words_here = night == cv.nearest_night(cv.nights([lc]), pred.mid_jd)
+        pred = pred if words_here else None
+    scales: dict[str, list[float]] = {}
     dip = cv.dip_of(lc, cand) if view == "transit" or pred else None  # beside a prediction the dip is needed too
     x_axis = _axis(cv.TIME_LABELS[cv.UTC_CLOCK], type="date")
     for unit in (cv.FLUX, cv.MAG):
         p = cv.points(lc, unit, t=cv.phases(lc, period)) if period else cv.points(lc, unit)
+        if night is not None:
+            if span := cv.span_of([p]):
+                pad = 0.06 * (span[1] - span[0])
+                scales[unit] = [span[0] - pad, span[1] + pad][:: -1 if unit == cv.MAG else 1]
+            p = p.of(night)
         x = _list(p.t) if period else [jd_to_iso(v)[:-1] for v in p.t]
         traces += _traces(lc, p, unit, files, x, unit == cv.FLUX)
         for m in lc.models if dip and view == "transit" else ():
@@ -154,6 +169,14 @@ def chart(lc: LightCurve, files: Mapping[int, str], cand: Candidate | None = Non
                     "hoverinfo": "skip", "visible": unit == cv.FLUX, "meta": unit,
                 })  # fmt: skip
     title = esc(lc.label) + (f", filter {esc(lc.filter)}" if lc.filter else "")
+    if night is not None:
+        title = f"{title}<br>{esc(night.title)}" if night.number == 1 else esc(night.title)
+        edge = 0.04 * (night.end - night.start) or 0.01
+        ends = [night.start - edge, night.end + edge]
+        if pred:
+            w = pred.window() or (pred.mid_jd, pred.mid_jd)
+            ends = [min(ends[0], w[0]), max(ends[1], w[1])]
+        x_axis["range"] = [jd_to_iso(v)[:-1] for v in ends]
     if period:
         x_axis = _axis("Phase (each point drawn once)", range=[0, 1])
         title = esc(cv.period_text(period))
@@ -168,11 +191,13 @@ def chart(lc: LightCurve, files: Mapping[int, str], cand: Candidate | None = Non
             title = f"Possible transit window shaded ({how})"
     if pred:
         shapes += _prediction_shapes(pred)
-    if view != "phase" and (words := cv.prediction_text(lc, cand, cv.transit_view(dip, pred) if dip and view == "transit" else None)):
+    if view != "phase" and words_here and (words := cv.prediction_text(lc, cand, cv.transit_view(dip, pred) if dip and view == "transit" else None)):
         title += f"<br><span style='font-size:12px;color:{DIM}'>{esc(words)}</span>"
 
     def button(unit: str, name: str) -> dict[str, Any]:
         axis = {"yaxis.title.text": cv.Y_LABELS[unit], "yaxis.autorange": "reversed" if unit == cv.MAG else True}
+        if unit in scales:
+            axis |= {"yaxis.autorange": False, "yaxis.range": scales[unit]}
         return {"label": name, "method": "update", "args": [{"visible": [t["meta"] == unit for t in traces]}, axis]}
 
     layout: dict[str, Any] = {
@@ -185,6 +210,8 @@ def chart(lc: LightCurve, files: Mapping[int, str], cand: Candidate | None = Non
         "updatemenus": [{"type": "buttons", "direction": "right", "x": 1, "xanchor": "right", "y": 1.16, "yanchor": "top",
                          "buttons": [button(cv.FLUX, "Relative flux"), button(cv.MAG, "Differential magnitude")]}],
     }  # fmt: skip
+    if cv.FLUX in scales:
+        layout["yaxis"]["range"] = scales[cv.FLUX]
     if not traces:
         layout["updatemenus"] = []
         for axis in ("xaxis", "yaxis"):  # without data there is no scale
@@ -195,8 +222,8 @@ def chart(lc: LightCurve, files: Mapping[int, str], cand: Candidate | None = Non
 
 
 def charts_for(lc: LightCurve, files: Mapping[int, str], cand: Candidate | None = None) -> list[dict[str, Any]]:
-    """The time view, and the transit and phase views when the curve has them."""
-    out = [chart(lc, files, cand)]
+    """The time view, one for each night, and the transit and phase views when the curve has them."""
+    out = [chart(lc, files, cand, night=night) for night in cv.nights([lc]) or [None]]
     if cv.dip_of(lc, cand):
         out.append(chart(lc, files, cand, "transit"))
     if cv.best_period(lc):

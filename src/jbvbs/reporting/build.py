@@ -26,7 +26,7 @@ def write_report(store: Store, job: ReportJob, progress: Callable[[float, str], 
     if not asked.is_absolute():
         raise JbvbsError("Choose a folder for the report.")
     if asked.suffix.lower() in FITS_SUFFIXES:
-        raise JbvbsError("A report cannot be saved under a FITS file name.")
+        raise JbvbsError("A report cannot be saved under the file name of an exposure.")
     if asked.suffix.lower() != SUFFIXES[job.fmt]:
         asked = asked.with_name(asked.name + SUFFIXES[job.fmt])
     path = free_name(asked)

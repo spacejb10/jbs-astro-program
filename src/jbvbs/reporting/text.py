@@ -50,7 +50,7 @@ PROVENANCE_MEANING = {
 }
 
 # Never write a report over an observation, whatever path was asked for.
-FITS_SUFFIXES = {".fit", ".fits", ".fts", ".fz", ".gz"}
+FITS_SUFFIXES = {".xisf", ".fit", ".fits", ".fts", ".fz", ".gz"}
 
 
 # ---- values ------------------------------------------------------------------------------------
@@ -218,7 +218,7 @@ def free_name(path: Path) -> Path:
 def atomic(path: Path) -> Iterator[Path]:
     """Write to a temporary neighbour, then rename: a crash can never leave half a file under the final name."""
     if path.suffix.lower() in FITS_SUFFIXES:
-        raise JbvbsError("An export cannot be saved under a FITS file name.")
+        raise JbvbsError("An export cannot be saved under the file name of an exposure.")
     tmp = path.with_name(f".{path.name}.{os.getpid()}.part")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

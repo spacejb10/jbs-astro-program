@@ -7,7 +7,7 @@ pictures, and helps you plan what to look at: planets, the Moon, the Sun and the
 
 ## Download
 
-Get `JBAP.Setup.2.2.0.exe` from the [latest release](../../releases/latest) and double-click it. You need Windows 11, or Windows 10
+Get `JBAP.Setup.2.2.1.exe` from the [latest release](../../releases/latest) and double-click it. You need Windows 11, or Windows 10
 version 1809 or newer, 64-bit, and about 340 MB. Nothing else: no Python and no administrator password.
 
 Windows may show a blue "Windows protected your PC" window, because the program has no paid signature. If you downloaded it from this
@@ -59,7 +59,7 @@ It says "moderate" because the application never rates a dip higher when it has 
 tried on, WASP-12 b and HAT-P-32 b. For WASP-12 b the depth, length and time of the dip match the published values (see above).
 
 **What is not known yet:** both planets make deep, clear dips. Smaller dips are harder, and how many it misses has not been measured. It has not
-yet been shown to find a known variable star. The new search for fainter asteroids is an option of Moving objects: in one set of exposures
+yet been shown to find a known variable star. The new search for fainter asteroids is part of Moving objects: in one set of exposures
 nearly all it found were known asteroids, in another it found nothing. So treat a candidate as a good lead to check, not as a discovery.
 
 **It is made for all FITS exposures and for most raw photos** from DSLR and mirrorless cameras; First steps below lists the file types. So far it has
@@ -74,7 +74,7 @@ It has only been run on the computer it was built on, with Windows 11.
 
 ## First steps
 
-1. **Datasets, Import:** choose a folder of FITS exposures (`.fit`, `.fits`, `.fts`, also `.gz` and `.fz`) or raw photos (`.cr2`, `.cr3`, `.nef`,
+1. **Datasets, Import:** choose a folder of FITS exposures (`.fit`, `.fits`, `.fts`, also `.gz` and `.fz`), XISF files from PixInsight or raw photos (`.cr2`, `.cr3`, `.nef`,
    `.arw`, `.dng`, `.pef`, `.orf`, `.rw2`, `.raf`). Set the camera's clock and time zone correctly, use full RAW, and sort calibration photos
    into folders called Darks, Flats and Bias. Fujifilm X-Trans sensors and JPEG are not supported. Single subs are best: a finished
    stack has lost the changes over time that most searches need.

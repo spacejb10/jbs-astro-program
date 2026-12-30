@@ -263,15 +263,17 @@ def _facts(b: ct.Facts) -> Flowable:
     ]))  # fmt: skip
 
 
-def _picture(b: ct.Chart) -> Flowable:
+def _pictures(b: ct.Chart) -> list[Flowable]:
     from . import figures as fg
 
-    fig = fg.figure([(b.curve, b.candidate)])
-    data = io.BytesIO()
-    fg.save(fig, data, "png", dpi=190)
-    w, h = fig.get_size_inches()
-    scale = min(WIDTH / w, (A4[1] - 2 * MARGIN - 40) / h)
-    return Image(data, w * scale, h * scale)
+    out: list[Flowable] = []
+    for fig in fg.sheets(b.curve, b.candidate):
+        data = io.BytesIO()
+        fg.save(fig, data, "png", dpi=190)
+        w, h = fig.get_size_inches()
+        scale = min(WIDTH / w, (A4[1] - 2 * MARGIN - 40) / h)
+        out.append(Image(data, w * scale, h * scale))
+    return out
 
 
 def write(d: ct.Data, blocks: Sequence[ct.Block], path: Path, step: Callable[[float], None]) -> None:
@@ -304,10 +306,11 @@ def write(d: ct.Data, blocks: Sequence[ct.Block], path: Path, step: Callable[[fl
         elif isinstance(b, ct.Table):
             story += _table(b)
         else:
-            picture = _picture(b)
+            pictures = _pictures(b)
             # Its heading must not stay behind at the foot of the page before.
-            story.insert(len(story) - 1, CondPageBreak(picture.drawHeight + 15 * mm))  # type: ignore[attr-defined]
-            story += [picture, Spacer(1, 6)]
+            story.insert(len(story) - 1, CondPageBreak(pictures[0].drawHeight + 15 * mm))  # type: ignore[attr-defined]
+            for picture in pictures:
+                story += [picture, Spacer(1, 6)]
     title = f"{d.dataset.name}: investigation report"
     canvas = type("Pages", (_Numbered,), {"title": "".join(c if ord(c) in _glyphs else "?" for c in title)[:110]})
     doc = _Document(

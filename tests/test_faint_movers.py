@@ -103,11 +103,54 @@ def test_the_picture_shows_the_object_in_the_middle():
     assert abs(x - 20) <= 2 and abs(y - 20) <= 2 and grey[0, 0] < 80 < grey.max()
 
 
-def test_it_is_off_unless_asked_for():
+def test_it_is_on_unless_switched_off():
+    """It was off and hidden among the advanced settings: a night with 14 findings looked empty."""
     from jbvbs.engines.moving import MovingObjectEngine
 
-    p = next(p for p in MovingObjectEngine.params if p.name == "deep")
-    assert p.default is False and "longer" in p.label
+    assert MovingObjectEngine.resolve_params(None)["deep"] is True
+    assert MovingObjectEngine.resolve_params({"deep": False})["deep"] is False
+
+
+class Context:
+    def __init__(self, deep):
+        self.params, self.warnings = {"deep": deep}, []
+
+    def warn(self, text):
+        self.warnings.append(text)
+
+
+def fainter(monkeypatch, deep, work):
+    from jbvbs.core.models import EngineResult
+    from jbvbs.engines.moving import MovingObjectEngine
+
+    monkeypatch.setattr(MovingObjectEngine, "_deep", work)
+    ctx, out = Context(deep), EngineResult(candidates=["found before"])
+    MovingObjectEngine()._fainter(ctx, None, None, None, None, None, [], "Night", out, [], lambda f, m="": None)
+    return ctx, out
+
+
+def test_the_result_says_when_it_was_left_out(monkeypatch):
+    def never(*_):
+        raise AssertionError("it is switched off")
+
+    _, out = fainter(monkeypatch, False, never)
+    assert len(out.notes) == 1 and "switched off" in out.notes[0] and "fainter" in out.notes[0]
+
+
+def test_too_little_memory_does_not_cost_the_ordinary_findings(monkeypatch):
+    def full(*_):
+        raise MemoryError
+
+    ctx, out = fainter(monkeypatch, True, full)
+    assert out.candidates == ["found before"] and "memory" in ctx.warnings[0]
+
+
+def test_stopping_is_not_taken_for_a_lack_of_memory(monkeypatch):
+    def stop(*_):
+        raise Cancelled()
+
+    with pytest.raises(Cancelled):
+        fainter(monkeypatch, True, stop)
 
 
 def test_what_the_ordinary_search_found_is_not_listed_twice():

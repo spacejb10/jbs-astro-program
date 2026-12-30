@@ -46,6 +46,19 @@ LibRaw unpacks them. Nothing is developed: no white balance, no brightening, no 
 - **The camera may have changed the numbers already:** lossy compression, removal of hot pixels, or filtering of stars at long exposures. This can
   hide cosmic rays and disturb brightness. Lossless RAW with noise reduction switched off is best.
 - **Not supported:** reduced sizes (sRAW, mRAW), colour DNG files, Fujifilm X-Trans sensors, JPEG.
+
+## XISF files of PixInsight
+
+**Not tried on files written by PixInsight yet.** Checked with number patterns after the XISF 1.0 specification, and with real exposures that another,
+independent program had written as XISF: pixels, times and settings were the same as in the FITS files.
+
+- **Read:** the first image of a file, one or three colours, whole numbers of 8, 16 and 32 bits and decimal ones of 32 and 64 bits, uncompressed or packed with
+  zlib, LZ4 or Zstandard. A checksum in the file is compared. Masks beside the picture are left out. Not read: complex numbers, CIE L*a*b* colours,
+  pixels kept in another file.
+- **Time and settings** come from the FITS entries in the file, or from the XISF properties where such an entry is missing.
+- **Position in the sky:** PixInsight's own solution is used, but only its flat part; the fine distortion of the optics is ignored. A position that is only there as FITS
+  entries does not say from which side its rows are counted, so it could be upside down. It only serves as a start for finding the position from the stars.
+- A picture with three finished colours counts as a stack, as with FITS, and takes no part in searches over time.
 - **Sky positions** always need "Find sky positions". ASTAP gets a temporary FITS copy, which is deleted afterwards.
 
 ## Darks, flats and bias frames (optional)
@@ -67,9 +80,9 @@ Nothing needs them. **Not tried on real calibration frames yet**, only on files 
   the sensor also look at the stored pixels, because they recognise sensor defects by comparing exposures.
 - Clipped pixels are found before cleaning. The noise added by the calibration frames themselves is not part of the error bars.
 
-## Image forensics (version 1.3)
+## Image forensics (version 1.4)
 
-Each frame is measured for sky level and gradient, star size and shape, saturation, dimming, position and rotation, and is compared with the others of its group. The raw pixels of all frames from one camera are compared at fixed sensor positions: a pixel that is brighter or darker than its surroundings in frame after frame is a sensor defect, not a star. Slow changes over the session are tested with a rank test that ignores single bad frames. One finding is reported per condition, with all frames it concerns.
+Each frame is measured for sky level and gradient, star size and shape, saturation, dimming, position and rotation, and is rated against the others of its group in the table of frames. The raw pixels of all frames from one camera are compared at fixed sensor positions: a pixel that is brighter or darker than its surroundings in frame after frame is a sensor defect, not a star. Only sensor defects are reported as findings; problems with the pictures themselves, such as poor focus or a bright sky, are not.
 
 Needs at least 1 exposure.
 
@@ -142,11 +155,11 @@ Needs at least 15 exposures.
 | Search for repeating dips | on |
 | Shortest period (days) | 0.4 |
 
-## Moving objects (version 1.3)
+## Moving objects (version 1.4)
 
 Every star that belongs to the fixed sky is removed from the list of detections in each exposure, together with sensor defects and the surroundings of saturated stars. The module then looks for detections in different exposures that lie on one straight path at one constant speed, using the exposure times. How many are needed depends on how many unexplained detections there are, so that chance alignments are unlikely. Each track is checked for sensor drift, missing detections, brightness and shape.
 
-**Fainter objects (off unless switched on, takes longer).** Asteroids too faint for any single exposure can show when all exposures of a night are added up along their
+**Fainter objects (on, can be switched off, takes longer).** Asteroids too faint for any single exposure can show when all exposures of a night are added up along their
 motion. The fixed sky is taken away from each exposure, what remains is turned into signal-to-noise, and no exposure counts more than 4 sigma, so that a flash or a hot pixel
 cannot do it alone. The exposures are then added along every motion up to the limit, usually a thousand or more. With so many trials noise alone reaches high values, so the
 limit follows from their number, and must also be 0.3 sigma above the best result of the same search for dark moving spots. Those cannot be real, so they show how high the leftovers of stars reach in these very exposures. A finding must
@@ -163,7 +176,7 @@ Needs at least 4 exposures, for fainter objects 10.
 | Fastest motion (arcsec/min) | 60.0 |
 | Fastest motion without image scale (raw px/h) | 1000.0 |
 | Accepted false tracks per session | 0.01 |
-| Also search for fainter objects | off |
+| Also search for fainter objects | on |
 | Fastest motion for fainter objects (arcsec/min) | 1.2 |
 | Most tracks to list per session | 50 |
 
@@ -181,9 +194,9 @@ Needs at least 2 exposures.
 | Compare nights | on |
 | Most findings to list per field | 30 |
 
-## Discovery mode (version 1.2)
+## Discovery mode (version 1.3)
 
-Discovery mode compares every frame with the others taken of the same field. It looks for stars that vary more than similar stars, detections that repeat at one place in the sky but are missing from the combined image, detections fixed to the sensor while the field moves, unusually long structures, and frames whose sky, focus, star count or transparency differs from the rest. Each finding is a prompt for a specialist module, not a result in itself.
+Discovery mode compares every frame with the others taken of the same field. It looks for stars that vary more than similar stars, detections that repeat at one place in the sky but are missing from the combined image, detections fixed to the sensor while the field moves, and unusually long structures. Each finding is a prompt for a specialist module, not a result in itself.
 
 Needs at least 1 exposure.
 
@@ -191,7 +204,6 @@ Needs at least 1 exposure.
 |---|---|
 | Minimum detection strength | 8.0 |
 | Star scatter threshold | 5.0 |
-| Frame outlier threshold | 5.0 |
 | Minimum elongation | 4.0 |
 | Most findings of each kind | 25 |
 
@@ -234,6 +246,9 @@ error, which grows with every orbit. The dip counts as consistent only if the ti
 to mean something, and depth or duration agrees too. If the prediction has become too uncertain, the answer is that the times cannot be compared.
 The light curve shows the predicted start, centre and end with their uncertainty behind the measured points.
 
+Measurements more than 6 hours apart belong to different nights. Up to 30 nights get a graph each, all on one brightness scale; when most
+nights have fewer than 4 points, or there are more nights, one time axis is used. This changes only the drawing, no measurement or search.
+
 ## Ordinary causes and corrections
 
 Every variable star and dip gets a list of 14 ordinary causes, such as thin cloud, focus, tracking, hot pixels, neighbours and eclipsing
@@ -254,7 +269,16 @@ figures of four, whose proportions do not depend on direction or size. Places th
 least 8 stars, 40 % of those that could agree, a probability of accident below 1 in 10^12, and pixels that are square to 1.5 %. If the picture
 should hold fewer than 30 built-in stars and online lookups are allowed, Gaia's fainter stars around the place are fetched from VizieR. The estimated
 error is 1.5 times the distance that 95 % of the matched stars stay below, and at least 3 pixels. It is a flat fit: the bending of a wide lens is not
-corrected. The file must say roughly where the telescope pointed.
+corrected. For exposures in a dataset, the file must say roughly where the telescope pointed.
+
+**Whole sky.** On the Deep Sky page, if nothing fits near the place in the file, or it names none, the whole sky is searched in overlapping pieces, with the brightest
+60 stars of the picture first, then 120 and 250. This needs the size of the pixels, from the file or from its old position, to about 15 %.
+
+**Checking positions from elsewhere.** Files can carry the position of another target. On the Deep Sky page a position from the file or from ASTAP is therefore compared with
+the stars, under the same rules as an answer of the built-in matching; its middle may be off by at most 2 % of the diagonal. If it does not fit, the whole sky is searched.
+A better answer replaces it, on this computer only, and the page says by how much the old one was wrong. If none is found, the old one is shown with a warning. With fewer
+than 30 stars in the picture or in the list nothing can be said, and the position is used as it is. Tried on one picture given a position 94 degrees away. Positions of
+exposures in datasets are not checked in this way.
 
 **From few exposures.** Two exposures of each field are solved, the best one and the one furthest from it in time. If both agree within their errors,
 the others get their position by lining up the stars they share, so dithering, drift and a turned camera are included. The error of lining up is added
@@ -288,6 +312,10 @@ The size of the picture comes from pixel size, picture size and focal length in 
 The old picture is a scanned photographic plate of the Digitized Sky Survey, the oldest there is for the place, mostly from the 1950s. It is redrawn on the user's picture with both sky positions, then
 laid on more exactly with the stars that both show. The page says how many stars that were and how well they agree. It is for looking, not for measuring: the plate was taken in other
 colours with another telescope, so a change of brightness means nothing.
+
+"Colour" adds the plate in blue light of the same survey, laid on in the same way, if it was taken within three years of the red one. In the 1950s both were usually taken in the
+same night. There was no green plate: green is the mean of the two. Each plate has its own black and white level, so the colours show differences within the picture and are not
+calibrated. Marks that show in one colour only are often faults of a plate, or something that was there during one of the two exposures. Without a blue plate the picture stays black and white.
 
 ## Known limits
 

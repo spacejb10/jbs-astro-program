@@ -2,6 +2,8 @@
 
 The plate is redrawn on the pixels of the user's picture. Positions written into the plate are good to about an arcsecond or two,
 so the stars that both show are used to lay it on more exactly.
+
+A colour picture is made of two plates, one in red and one in blue light. There is no green one: green is the mean of the two.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from . import display, visible
 MAX_SIDE = 2048  # of the picture on the screen
 STEP = 32  # pixels between the places whose position is calculated; the rest lies between them
 REACH = 6.0  # arcsec within which a star of one picture is looked for in the other
+BRIGHTEST = 10  # th star of a plate, which sets the white. A few before it may be marks on the plate
 FEWEST = 8  # stars for a shift; for a turn and a change of scale three times as many
 
 
@@ -44,6 +47,9 @@ class Pair:
     stars: int  # that the two were laid over each other with, 0: only by their written positions
     miss: float  # typical distance between the two places of a star afterwards, arcsec
     whole: bool  # False: only the middle of the picture
+    levels: tuple[float, float]  # of the plate: what is shown black and white
+    blue: np.ndarray | None = None  # the plate in blue light, like ``old``
+    blue_levels: tuple[float, float] = (0.0, 1.0)
 
 
 def window(shape: tuple[int, int], arcsec: float, widest: float) -> tuple[Window, float]:
@@ -56,20 +62,44 @@ def window(shape: tuple[int, int], arcsec: float, widest: float) -> tuple[Window
     return Window(x, y, x + a, y + b), min(widest, diagonal * k * 1.02 + 1.0)
 
 
-def plate_picture(old: np.ndarray, brightness: float) -> np.ndarray:
-    """The plate for the screen. ``brightness`` from 0, where bright nebulae show their inside, to 1, where the faintest stars show."""
-    known = old[np.isfinite(old)][::7]
+def levels(plate: np.ndarray, stars: visible.Lights | None = None) -> tuple[float, float]:
+    """What is shown black and what white. The noise comes from pixels close together, so that a nebula all over the plate is not taken for it.
+
+    ``stars`` of the plate: labels and marks on it can be far brighter than anything in the sky, so white is no brighter than the brightest stars.
+    """
+    known = plate[np.isfinite(plate)][::7]
     sky = float(np.median(known))
-    noise = 1.4826 * float(np.median(np.abs(known - sky))) or 1.0
-    low, high = sky - 1.5 * noise, max(float(np.percentile(known, 99.97)), sky + 10 * noise)
+    spread = 1.4826 * float(np.median(np.abs(known - sky)))
+    steps = (plate[:, 2:] - plate[:, :-2]).ravel()[::7]
+    noise = 1.4826 * float(np.median(np.abs(steps[np.isfinite(steps)]))) / math.sqrt(2) or spread or 1.0
+    if spread > 3 * noise:  # little empty sky
+        sky = float(np.percentile(known, 10))
+    white = float(np.percentile(known, 99.97))
+    if stars is not None and len(stars.x) >= 3 * BRIGHTEST:
+        rows, cols = (np.clip(np.rint(v).astype(int), 0, n - 1) for v, n in zip((stars.y, stars.x), plate.shape, strict=True))
+        white = min(white, float(np.sort(plate[rows, cols])[-BRIGHTEST]))
+    return sky - 1.5 * noise, max(white, sky + 10 * noise)
+
+
+def _toned(plate: np.ndarray, level: tuple[float, float], brightness: float) -> np.ndarray:
+    low, high = level
     softness = 10 ** (3 * brightness - 1)
-    v = np.clip((np.nan_to_num(old, nan=low) - low) / (high - low), 0, 1)
+    v = np.clip((np.nan_to_num(plate, nan=low) - low) / (high - low), 0, 1)
     v = v ** (1 + 5 * max(0.0, 0.3 - brightness))
-    return (np.arcsinh(v * softness) / math.asinh(softness) * 255).astype(np.uint8)
+    return np.arcsinh(v * softness) / math.asinh(softness) * 255
 
 
-def lay_over(p: Any, lights: visible.Lights, part: Window, plate: np.ndarray, wcs: Any) -> Pair:
-    """``p``: an ingest.pictures.Picture with a position, ``lights`` what was detected in it."""
+def plate_picture(pair: Pair, brightness: float, colour: bool) -> np.ndarray:
+    """The plate for the screen. ``brightness`` from 0, where bright nebulae show their inside, to 1, where the faintest stars show."""
+    red = _toned(pair.old, pair.levels, brightness)
+    if not colour or pair.blue is None:
+        return red.astype(np.uint8)
+    blue = np.where(np.isfinite(pair.blue), _toned(pair.blue, pair.blue_levels, brightness), red)
+    return np.dstack([red, (red + blue) / 2, blue]).astype(np.uint8)
+
+
+def lay_over(p: Any, lights: visible.Lights, part: Window, plate: np.ndarray, wcs: Any, blue: tuple[np.ndarray, Any] | None = None) -> Pair:
+    """``p``: an ingest.pictures.Picture with a position, ``lights`` what was detected in it, ``blue`` a second plate and its position."""
     raw = p.raw[..., part.y0 : part.y1, part.x0 : part.x1]
     how = ("auto", None, None) if p.white is None else ("linear", 0.0, p.white)
     shown = display.stretch_to_u8(raw, p.bayer, MAX_SIDE, *how)
@@ -78,26 +108,31 @@ def lay_over(p: Any, lights: visible.Lights, part: Window, plate: np.ndarray, wc
     gx, gy = np.arange(0, w + STEP, STEP, float), np.arange(0, h + STEP, STEP, float)
     mx, my = np.meshgrid(gx, gy)
     ra, dec = p.sky_at(mx * shown.scale + shown.offset + part.x0, my * shown.scale + shown.offset + part.y0)
-    px, py = wcs.all_world2pix(ra, dec, 0)
-    arcsec = p.scale * shown.scale
-
-    fix, stars, miss = _by_stars(p, lights, part, plate, wcs)
-    px, py = fix[0, 0] * px + fix[0, 1] * py + fix[0, 2], fix[1, 0] * px + fix[1, 1] * py + fix[1, 2]
     rows, cols = np.mgrid[0:h, 0:w].astype(np.float32) / STEP
-    fine = [map_coordinates(g.astype(np.float32), (rows, cols), order=1) for g in (py, px)]
-    old = map_coordinates(plate, fine, order=1, cval=np.nan)
+
+    def redrawn(plate: np.ndarray, wcs: Any) -> tuple[np.ndarray, int, float, tuple[float, float]]:
+        px, py = wcs.all_world2pix(ra, dec, 0)
+        theirs = visible.detect(plate.copy())
+        fix, stars, miss = _by_stars(p, lights, part, theirs, wcs)
+        px, py = fix[0, 0] * px + fix[0, 1] * py + fix[0, 2], fix[1, 0] * px + fix[1, 1] * py + fix[1, 2]
+        fine = [map_coordinates(g.astype(np.float32), (rows, cols), order=1) for g in (py, px)]
+        return map_coordinates(plate, fine, order=1, cval=np.nan), stars, miss, levels(plate, theirs)
+
+    old, stars, miss, level = redrawn(plate, wcs)
     if np.isfinite(old).mean() < 0.2:
         raise NothingShared
-    return Pair(np.ascontiguousarray(now), old, arcsec, stars, miss, raw.shape == p.raw.shape)
+    pair = Pair(np.ascontiguousarray(now), old, p.scale * shown.scale, stars, miss, raw.shape == p.raw.shape, level)
+    if blue is not None:
+        pair.blue, _, _, pair.blue_levels = redrawn(*blue)
+    return pair
 
 
-def _by_stars(p: Any, lights: visible.Lights, part: Window, plate: np.ndarray, wcs: Any) -> tuple[np.ndarray, int, float]:
+def _by_stars(p: Any, lights: visible.Lights, part: Window, old: visible.Lights, wcs: Any) -> tuple[np.ndarray, int, float]:
     """What to change in plate pixels, how many stars say so, and how well they agree (arcsec)."""
     keep = np.array([[1.0, 0, 0], [0, 1.0, 0]])
     inside = (lights.x > part.x0) & (lights.x < part.x1) & (lights.y > part.y0) & (lights.y < part.y1)
     if np.isfinite(lights.typical):
         inside &= lights.width < 2 * lights.typical  # nebulae and galaxies are no use here
-    old = visible.detect(plate.copy())
     ours, theirs = np.flatnonzero(inside), np.flatnonzero(old.width < 2 * old.typical) if np.isfinite(old.typical) else np.arange(len(old.x))
     if len(ours) < FEWEST or len(theirs) < FEWEST:
         return keep, 0, float("nan")

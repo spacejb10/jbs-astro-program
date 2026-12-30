@@ -451,7 +451,7 @@ def split_sessions(jd: np.ndarray, gap_hours: float) -> list[np.ndarray]:
 
 class MovingObjectEngine(Engine):
     key = "moving_object"
-    version = "1.3"
+    version = "1.4"
     title = "Moving objects"
     summary = "Finds faint objects that move in a straight line at constant speed, such as asteroids and comets."
     description = (
@@ -459,8 +459,8 @@ class MovingObjectEngine(Engine):
         "sensor defects and the surroundings of saturated stars. The module then looks for detections in different "
         "exposures that lie on one straight path at one constant speed, using the exposure times. How many are needed "
         "depends on how many unexplained detections there are, so that chance alignments are unlikely. Each track is "
-        "checked for sensor drift, missing detections, brightness and shape. If you switch it on, a second, slower search adds "
-        "up all exposures along many possible motions to find objects too faint for any single exposure."
+        "checked for sensor drift, missing detections, brightness and shape. A second, slower search adds up "
+        "all exposures along many possible motions to find objects too faint for any single exposure. It can be switched off."
     )
     min_exposures = 4
     params = (
@@ -477,9 +477,9 @@ class MovingObjectEngine(Engine):
               "Used only when neither sky coordinates nor focal length and pixel size are known.", 1.0, 100000.0),
         Param("false_alarms", "Accepted false tracks per session", 0.01,
               "Average number of tracks that unrelated detections may form. Lower is stricter.", 1e-6, 1.0),
-        Param("deep", "Also search for fainter objects (takes longer)", False,
+        Param("deep", "Also search for fainter objects (takes longer)", True,
               "Adds up all exposures of a night along many possible motions, which can show asteroids too faint to see in any one of them. "
-              "Needs at least 10 exposures. Usually takes one to a few minutes more."),
+              "Needs at least 10 exposures. Takes about a minute more for 45 exposures of a DSLR, and ten minutes or longer for many large ones."),
         Param("deep_max_rate", "Fastest motion for fainter objects (arcsec/min)", 1.2,
               "Covers most main-belt asteroids. Twice as fast takes four times as long.", 0.05, 10.0),
         Param("max_candidates", "Most tracks to list per session", 50, "The best supported come first.", 1, 500),
@@ -586,9 +586,9 @@ class MovingObjectEngine(Engine):
             before = len(out.candidates)
             searched = self._session(ctx, group, left, known, sky, jd, members, name, out)
             done += searched
-            if searched and ctx.params["deep"]:
-                self._deep(ctx, group, left, master, sky, jd, members, name, out, out.candidates[before:],
-                           lambda f, m="", b=begin, p=part: progress(b + p * (0.1 + 0.9 * f), m))  # fmt: skip
+            if searched:
+                self._fainter(ctx, group, left, master, sky, jd, members, name, out, out.candidates[before:],
+                              lambda f, m="", b=begin, p=part: progress(b + p * (0.1 + 0.9 * f), m))  # fmt: skip
         if not done:
             raise InsufficientData("No single night had enough aligned frames spread over time.")
         return done
@@ -715,6 +715,22 @@ class MovingObjectEngine(Engine):
         return Linker(shuffled, slow, fast, moved, area, ctx.check_cancelled).search(int(ctx.params["min_detections"]), alarms)
 
     # ---- fainter objects -------------------------------------------------------------------------------------------
+    def _fainter(
+        self, ctx: AnalysisContext, group: FrameGroup, left: Leftovers, master: Master | None, sky: SkyMap, jd: np.ndarray,
+        members: np.ndarray, name: str, out: EngineResult, listed: list[Candidate], progress: Callable[[float, str], None],
+    ) -> None:  # fmt: skip
+        """The search for fainter objects if it is wanted. Without it the result says so, and its failure costs no other finding."""
+        if not ctx.params["deep"]:
+            out.notes.append(
+                f"{name}: the search for fainter objects was switched off, so asteroids too faint for a single exposure were not looked for. "
+                "Switch it on in the advanced settings of Moving objects."
+            )
+            return
+        try:
+            self._deep(ctx, group, left, master, sky, jd, members, name, out, listed, progress)
+        except MemoryError:
+            ctx.warn(f"{name}: there was not enough free memory to search for fainter objects. Close other programs and run it again.")
+
     def _deep(
         self, ctx: AnalysisContext, group: FrameGroup, left: Leftovers, master: Master | None, sky: SkyMap, jd: np.ndarray,
         members: np.ndarray, name: str, out: EngineResult, listed: list[Candidate], progress: Callable[[float, str], None],
@@ -764,7 +780,7 @@ class MovingObjectEngine(Engine):
             else:
                 new.append(v)
         if step > faint.grid_step(master.mean.shape, left.fwhm, 1, math.inf):
-            out.notes.append(f"{name}: there was too little free memory for the full search for fainter objects, so it was done more coarsely and the "
+            ctx.warn(f"{name}: there was too little free memory for the full search for fainter objects, so it was done more coarsely and the "
                              "faintest ones may be missed. Close other programs and run it again.")  # fmt: skip
         cap = int(ctx.params["max_candidates"])
         if len(new) > cap:

@@ -51,7 +51,7 @@ from .widgets import (
 
 UNTOUCHED = "Your files are only read. Nothing here moves, renames, changes or deletes them."
 FITS_FILTER = (
-    "Exposures (*.fit *.fits *.fts *.fit.gz *.fits.gz *.fit.fz *.fits.fz *.cr2 *.cr3 *.nef *.nrw *.arw *.dng *.pef *.orf *.rw2 *.raf);;"
+    "Exposures (*.fit *.fits *.fts *.fit.gz *.fits.gz *.fit.fz *.fits.fz *.xisf *.cr2 *.cr3 *.nef *.nrw *.arw *.dng *.pef *.orf *.rw2 *.raf);;"
     "All files (*)"
 )
 REASONS = [
@@ -291,7 +291,7 @@ class DatasetsPage(Page):
             self.veil.lift()
             self.show_empty(
                 "No exposures yet",
-                "Import a folder of exposures (FITS, or raw photos from a DSLR) to begin, or drop files and folders anywhere on this page. "
+                "Import a folder of exposures (FITS, XISF, or raw photos from a DSLR) to begin, or drop files and folders anywhere on this page. "
                 + UNTOUCHED,
                 ("Import a folder", self.import_folder),
                 ("Import files", self.import_files),
@@ -394,7 +394,7 @@ class DatasetsPage(Page):
         elif self._loaded_dataset == self.ctx.dataset_id:
             self._none.set(
                 self.icon, "This dataset has no exposures yet",
-                f"Import a folder or single files (FITS, or raw photos from a DSLR), or drop them anywhere on this page. {UNTOUCHED}",
+                f"Import a folder or single files (FITS, XISF, or raw photos from a DSLR), or drop them anywhere on this page. {UNTOUCHED}",
                 ("Import a folder", self.import_folder), ("Import files", self.import_files),
             )  # fmt: skip
             self._area.setCurrentWidget(self._none)
