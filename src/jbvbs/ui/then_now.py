@@ -20,13 +20,14 @@ from . import exports, kit, theme
 from .background import Latest, run
 from .choices import Choice, Segments
 from .deep_sky_state import DeepSky
-from .widgets import button, column, label, row, tool
+from .widgets import button, column, confirm, label, row, tool
 
 SLIDE, BLINK = "slide", "blink"
 GREY, COLOUR = "grey", "colour"
 CREDIT = "Old picture: Digitized Sky Survey, STScI. Palomar Observatory Sky Survey, National Geographic Society and Caltech."
 SHORT_CREDIT = "Old picture: Digitized Sky Survey, STScI"
-GIF_SIDE = (480, 1000)  # px, the longer side of a saved GIF, at least and at most
+GIF, PNG = "gif", "png"
+SIDES = {GIF: (900, 1600), PNG: (1200, 3000)}  # px, the longer side of what is saved, at least and at most
 SENT = (
     "The old picture comes from the archive of the Digitized Sky Survey. For this, the place in the sky at the centre of your image is sent, "
     "rounded to 0.01 degrees, and how wide the field is. Your image is never sent."
@@ -207,18 +208,15 @@ def day_text(d: date | None) -> str:
     return f"{d.day} {d:%b %Y}" if d else "date not in the file"
 
 
-def blink_frames(now: QPixmap, then: QPixmap, part: QRectF, names: tuple[str, str], credit: str) -> list[np.ndarray]:
-    """The old and the new picture as they are saved: ``part`` of them, with a name in the corner and the source below."""
-    longer = max(part.width(), part.height(), 1.0)
-    k = min(max(longer, GIF_SIDE[0]), GIF_SIDE[1]) / longer
-    w, h = max(1, round(part.width() * k)), max(1, round(part.height() * k))
+def labelled(then: np.ndarray, now: np.ndarray, names: tuple[str, str], credit: str) -> list[np.ndarray]:
+    """The old and the new picture as they are saved, with a name in the corner and the source below. For any thread."""
+    h, w = now.shape[:2]
     out = []
     for picture, name in zip((then, now), names, strict=True):
-        image = QImage(w, h, QImage.Format.Format_RGB888)
-        image.fill(QColor("black"))
+        rgb = np.ascontiguousarray(picture if picture.ndim == 3 else np.dstack([picture] * 3))
+        image = QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy()
         p = QPainter(image)
-        p.setRenderHints(QPainter.RenderHint.SmoothPixmapTransform | QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
-        p.drawPixmap(QRectF(0, 0, w, h), picture, part)
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
         for text, size, low in ((name, max(16, h // 22), False), (credit, max(10, h // 55), True)):
             font = theme.ui_font(size)
             font.setPixelSize(size)
@@ -287,8 +285,9 @@ class ThenNowDialog(QDialog):
         self.waiting.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.about = label(role="dim", wrap=True)
         self.credit = label(CREDIT, "faint", wrap=True)
-        self.save = button("Save as GIF", self._save_gif, icon="export",
-                           tip="A moving picture that blinks between the two, with their dates. It shows the part you see now, at the speed set under Blink")  # fmt: skip
+        self.save = kit.menu_button("Save", ["The part you see now, with both dates", ("Moving picture that blinks (GIF)", lambda: self._save(GIF)),
+                                             ("Two pictures in full colour (PNG)", lambda: self._save(PNG))], icon="export",
+                                    tip="Save the two as a GIF that blinks at the speed set under Blink, or as single pictures")  # fmt: skip
         self.saved = exports.SavedNote()
         foot = row(self.credit, self.save, button("Close", self.accept), spacing=theme.S3)
         foot.setStretch(0, 1)
@@ -440,20 +439,30 @@ class ThenNowDialog(QDialog):
     def gif_names(self) -> tuple[str, str]:
         return f"Then, {day_text(self._plate.taken)}", f"Now, {day_text(when(self.opened.picture.exposure.date_obs))}"
 
-    def _save_gif(self) -> None:
-        # Taken before asking for a name, so that the file holds what was in view when the button was pressed.
-        frames = blink_frames(self.view.now, self.view.then, self.view.in_view(), self.gif_names(), SHORT_CREDIT)
-        each, name = self._timer.interval(), Path(self.opened.picture.exposure.name).stem
-        path = exports.ask_path(self, "Save as GIF", f"{name} then and now", ".gif", "Moving picture")
+    def _save(self, kind: str) -> None:
+        # Taken before asking for a name, so that the file holds what was in view when the choice was made.
+        seen, names, each = self.view.in_view(), self.gif_names(), self._timer.interval()
+        pair, picture, light, colour = self._pair, self.opened.picture, self.light.value() / 100, self.colour.key == COLOUR
+        name = f"{Path(picture.exposure.name).stem} then and now"
+        path = exports.ask_path(self, "Save as GIF" if kind == GIF else "Save as two pictures", name, f".{kind}", "Moving picture" if kind == GIF else "Pictures")
         if path is None:
+            return
+        both = [path.with_name(f"{path.stem} - {which}.png") for which in ("then", "now")]
+        if kind == PNG and any(b.exists() for b in both) and not confirm(self, "Replace the pictures?", f"{both[0].name} or {both[1].name} exists already.", "Replace", danger=True):
             return
         self.saved.working(f"Saving {path.name}")
         self.save.setEnabled(False)
 
         def work() -> Path:
-            from ..reporting.gif import write_gif
+            from ..imaging import thennow
+            from ..reporting.gif import write_gif, write_pictures
 
-            return write_gif(frames, path, each)
+            sharp = thennow.detail(picture, pair, (seen.left(), seen.top(), seen.right(), seen.bottom()), SIDES[kind])
+            frames = labelled(thennow.plate_picture(sharp, light, colour), sharp.now, names, SHORT_CREDIT)
+            if kind == GIF:
+                return write_gif(frames, path, each)
+            write_pictures(frames, both)
+            return both[1]
 
         def done(show: Callable[[Any], None], result: Any) -> None:
             self.save.setEnabled(True)

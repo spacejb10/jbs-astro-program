@@ -1,3 +1,15 @@
+JB's Astro Program 2.2.3
+========================
+30 December 2026.
+- Deep Sky, "Then and now": the saved GIF is much sharper. It is now made from your full-size picture instead of the smaller one on the screen,
+  and can be up to 1600 pixels long. The old picture stays softer than yours, because there is no more detail in the plate.
+- New there: "Save" can also write the two as single PNG pictures with their dates, up to 3000 pixels long and with all their colours, for example
+  for a video.
+- New in 2.2.1, the same day: a graph for each night in the light curves, the search for fainter asteroids on by default, wrong positions
+  in files corrected on the Deep Sky page, XISF files, and the old picture of "Then and now" in colour.
+- Installing it over an older version keeps your data.
+
+
 JB's Astro Program 2.2.2
 ========================
 30 December 2026.

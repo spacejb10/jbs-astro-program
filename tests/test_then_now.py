@@ -249,25 +249,67 @@ def test_the_blinking_is_saved_with_the_dates(window, app, tmp_path, monkeypatch
     d.speed.setValue(20)
     path = tmp_path / "blink.gif"
     monkeypatch.setattr(then_now.exports, "ask_path", lambda *a: path)
-    d.save.click()
+    d._save(then_now.GIF)
     settle(app, lambda: d.save.isEnabled() and path.exists(), 30)
     with Image.open(path) as gif:
         assert gif.n_frames == 2 and gif.info["loop"] == 0 and gif.info["duration"] == 500
-        assert max(gif.size) >= then_now.GIF_SIDE[0]
+        assert max(gif.size) >= then_now.SIDES[then_now.GIF][0]
         assert gif.width / gif.height == pytest.approx(d.view.now.width() / d.view.now.height(), rel=0.01)
+    monkeypatch.setattr(then_now.exports, "ask_path", lambda *a: tmp_path / "a.png")
+    d._save(then_now.PNG)
+    settle(app, lambda: d.save.isEnabled() and (tmp_path / "a - now.png").exists(), 30)
+    assert (tmp_path / "a - then.png").exists()
     whole = d.view.in_view()
     d.view.zoom_by(4)
     assert d.view.in_view().width() < whole.width() / 2  # only what is seen is saved
     monkeypatch.setattr(then_now.exports, "ask_path", lambda *a: None)
-    d.save.click()
+    d._save(then_now.GIF)
     assert d.save.isEnabled()  # given up in the dialog
     d.done(0)
     d.deleteLater()
 
 
 def test_names_fit_into_a_narrow_picture(app):  # noqa: F811
-    from PySide6.QtCore import QRectF
-
-    a = then_now.pixmap(np.zeros((400, 60), np.uint8))
-    frames = then_now.blink_frames(a, a, QRectF(a.rect()), ("Then, 7 Nov 1951", "Now, 3 Feb 2024"), then_now.SHORT_CREDIT)
+    a = np.zeros((480, 72), np.uint8)
+    frames = then_now.labelled(a, a, ("Then, 7 Nov 1951", "Now, 3 Feb 2024"), then_now.SHORT_CREDIT)
     assert [f.shape for f in frames] == [(480, 72, 3)] * 2 and frames[0][:40].max() > 150
+
+
+@pytest.mark.parametrize("seen", [None, (40.0, 30.0, 100.0, 70.0)])
+def test_what_is_saved_comes_from_the_file_and_stays_in_place(tmp_path, monkeypatch, seen):
+    """On the screen the picture is shrunk to 96 pixels here; a saved part must show the file's own pixels at the same place."""
+    monkeypatch.setattr(thennow, "MAX_SIDE", 96)
+    p = pictures.open_picture(picture_file(tmp_path))
+    none = visible.Lights(np.empty(0), np.empty(0), np.empty(0), float("nan"))
+    part, _ = thennow.window(p.raw.shape[-2:], p.scale, 60)
+    plate = survey.read_plate(body())
+    pair = thennow.lay_over(p, none, part, plate.data, plate.wcs)
+    h, w = pair.now.shape[:2]
+    k = pair.arcsec / p.scale
+    x0, y0, x1, y1 = (v / 2 for v in seen) if seen else (0, 0, w, h)
+    long = round(max(x1 - x0, y1 - y0) * k)
+    sharp = thennow.detail(p, pair, (x0, y0, x1, y1), (long, long))
+    assert max(sharp.now.shape[:2]) == long and sharp.now.shape[:2] == sharp.old.shape and sharp.arcsec == pytest.approx(p.scale, rel=0.02)
+    y, x = np.mgrid[: sharp.old.shape[0], : sharp.old.shape[1]]
+    ok = np.isfinite(sharp.old)
+    assert ok.mean() > 0.95 and np.abs(sharp.old - (x + x0 * k + 2 * (y + y0 * k)))[ok].max() < 0.5
+    if p.bayer is None:
+        own = thennow.display.render(p.raw.astype(np.float32), pair.look[1], pair.look[0])[round(y0 * k) :, round(x0 * k) :]
+        assert np.abs(own[: sharp.now.shape[0], : sharp.now.shape[1]].astype(int) - sharp.now).max() <= 1
+
+
+def test_a_grey_picture_keeps_every_grey(tmp_path):
+    from PIL import Image
+
+    from jbvbs.reporting.gif import write_gif
+
+    grey = np.dstack([np.arange(256, dtype=np.uint8).repeat(8).reshape(32, 64)] * 3)
+    colour = grey.copy()
+    colour[..., 2] //= 2
+    with Image.open(write_gif([grey, colour], tmp_path / "a.gif", 500)) as gif:
+        assert (np.asarray(gif.convert("RGB")) == grey).all()
+        gif.seek(1)
+        assert np.abs(np.asarray(gif.convert("RGB")).astype(int) - colour).mean() < 3
+    with Image.open(write_gif([colour, grey], tmp_path / "b.gif", 500)) as gif:
+        gif.seek(1)
+        assert (np.asarray(gif.convert("RGB")) == grey).all()

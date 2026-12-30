@@ -9,7 +9,7 @@ A colour picture is made of two plates, one in red and one in blue light. There 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -50,6 +50,9 @@ class Pair:
     levels: tuple[float, float]  # of the plate: what is shown black and white
     blue: np.ndarray | None = None  # the plate in blue light, like ``old``
     blue_levels: tuple[float, float] = (0.0, 1.0)
+    part: Window | None = None  # what the pictures show, in pixels of the user's picture
+    look: tuple[str, display.Levels] | None = None  # how the user's picture was brightened
+    plates: list[tuple[np.ndarray, Any, np.ndarray]] = field(default_factory=list)  # as scanned, their position, and the correction by the stars
 
 
 def window(shape: tuple[int, int], arcsec: float, widest: float) -> tuple[Window, float]:
@@ -104,27 +107,68 @@ def lay_over(p: Any, lights: visible.Lights, part: Window, plate: np.ndarray, wc
     how = ("auto", None, None) if p.white is None else ("linear", 0.0, p.white)
     shown = display.stretch_to_u8(raw, p.bayer, MAX_SIDE, *how)
     now = shown.data
-    h, w = now.shape[:2]
-    gx, gy = np.arange(0, w + STEP, STEP, float), np.arange(0, h + STEP, STEP, float)
-    mx, my = np.meshgrid(gx, gy)
-    ra, dec = p.sky_at(mx * shown.scale + shown.offset + part.x0, my * shown.scale + shown.offset + part.y0)
-    rows, cols = np.mgrid[0:h, 0:w].astype(np.float32) / STEP
+    plates = []
 
     def redrawn(plate: np.ndarray, wcs: Any) -> tuple[np.ndarray, int, float, tuple[float, float]]:
-        px, py = wcs.all_world2pix(ra, dec, 0)
         theirs = visible.detect(plate.copy())
         fix, stars, miss = _by_stars(p, lights, part, theirs, wcs)
-        px, py = fix[0, 0] * px + fix[0, 1] * py + fix[0, 2], fix[1, 0] * px + fix[1, 1] * py + fix[1, 2]
-        fine = [map_coordinates(g.astype(np.float32), (rows, cols), order=1) for g in (py, px)]
-        return map_coordinates(plate, fine, order=1, cval=np.nan), stars, miss, levels(plate, theirs)
+        plates.append((plate, wcs, fix))
+        at = (part.x0 + shown.offset, part.y0 + shown.offset)
+        return _onto(p, now.shape[:2], at, (shown.scale, shown.scale), plate, wcs, fix), stars, miss, levels(plate, theirs)
 
     old, stars, miss, level = redrawn(plate, wcs)
     if np.isfinite(old).mean() < 0.2:
         raise NothingShared
-    pair = Pair(np.ascontiguousarray(now), old, p.scale * shown.scale, stars, miss, raw.shape == p.raw.shape, level)
+    pair = Pair(np.ascontiguousarray(now), old, p.scale * shown.scale, stars, miss, raw.shape == p.raw.shape, level, part=part,
+                look=(how[0], display.levels_of(shown.linear, *how[1:])), plates=plates)  # fmt: skip
     if blue is not None:
         pair.blue, _, _, pair.blue_levels = redrawn(*blue)
     return pair
+
+
+def _onto(p: Any, shape: tuple[int, int], first: tuple[float, float], step: tuple[float, float], plate: np.ndarray, wcs: Any, fix: np.ndarray,
+          order: int = 1) -> np.ndarray:  # fmt: skip
+    """The plate on a grid of the user's picture: ``first`` is the pixel (x, y) of the grid's first point, ``step`` the pixels between two."""
+    h, w = shape
+    mx, my = np.meshgrid(np.arange(0, w + STEP, STEP, float), np.arange(0, h + STEP, STEP, float))
+    px, py = wcs.all_world2pix(*p.sky_at(mx * step[0] + first[0], my * step[1] + first[1]), 0)
+    px, py = fix[0, 0] * px + fix[0, 1] * py + fix[0, 2], fix[1, 0] * px + fix[1, 1] * py + fix[1, 2]
+    rows, cols = np.mgrid[0:h, 0:w].astype(np.float32) / STEP
+    fine = [map_coordinates(g.astype(np.float32), (rows, cols), order=1) for g in (py, px)]
+    return map_coordinates(plate, fine, order=order, cval=np.nan)
+
+
+def detail(p: Any, pair: Pair, seen: tuple[float, float, float, float], sides: tuple[int, int]) -> Pair:
+    """A part of the pair again, from the pixels of the file instead of those of the screen, for saving.
+
+    ``seen``: left, top, right and bottom edge in pixels of ``pair.now``. ``sides``: the longer side at least and at most.
+    """
+    from PIL import Image
+
+    assert pair.part is not None and pair.look is not None
+    part, k = pair.part, pair.arcsec / p.scale
+    x0, x1 = (min(max(part.x0 + v * k, part.x0), part.x1) for v in (seen[0], seen[2]))
+    y0, y1 = (min(max(part.y0 + v * k, part.y0), part.y1) for v in (seen[1], seen[3]))
+    left, top = int(x0) // 2 * 2, int(y0) // 2 * 2  # even, so that the colours of a raw photo stay in order
+    raw = p.raw[..., top : math.ceil(y1), left : math.ceil(x1)]
+    longer = max(x1 - x0, y1 - y0)
+    side = min(max(longer, sides[0]), sides[1])
+    n = max(1, int(longer / side))  # whole pixels to average; the rest is done below
+    bayer = p.bayer if raw.ndim == 2 else None
+    if bayer and n == 1:
+        linear = display.fill_colours(raw, bayer)
+    else:
+        linear, n = display.downsample(raw, bayer, max(1, math.ceil(max(raw.shape[-2:]) / n)))
+    kind, look = pair.look
+    shown = display.render(linear, look, kind)
+    x1, y1 = min(x1, left + shown.shape[1] * n), min(y1, top + shown.shape[0] * n)  # an incomplete block at the edge is not there
+    longer = max(x1 - x0, y1 - y0)
+    w, h = (max(1, round(v * side / longer)) for v in (x1 - x0, y1 - y0))
+    now = np.asarray(Image.fromarray(shown).resize((w, h), Image.Resampling.BICUBIC, ((x0 - left) / n, (y0 - top) / n, (x1 - left) / n, (y1 - top) / n)))
+    step = ((x1 - x0) / w, (y1 - y0) / h)
+    first = (x0 + step[0] / 2 - 0.5, y0 + step[1] / 2 - 0.5)
+    old, *more = [_onto(p, (h, w), first, step, *plate, order=3) for plate in pair.plates]
+    return replace(pair, now=now, old=old, blue=more[0] if more else None, arcsec=p.scale * step[0])
 
 
 def _by_stars(p: Any, lights: visible.Lights, part: Window, old: visible.Lights, wcs: Any) -> tuple[np.ndarray, int, float]:
