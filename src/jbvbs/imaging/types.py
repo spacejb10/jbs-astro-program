@@ -62,6 +62,7 @@ class Frame:
     scale: int
     saturated: np.ndarray | None  # bool mask in analysis px, or None if none saturated
     saturation_adu: float
+    step: int | None = None  # spacing of the stored values when calibration has hidden it from ``data``
 
     def to_raw(self, x: float, y: float) -> tuple[float, float]:
         k = (self.scale - 1) / 2

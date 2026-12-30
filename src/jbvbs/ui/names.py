@@ -37,12 +37,21 @@ _FILE = re.compile(r" in (\S.*\.(?:fits?|fts)(?:\.\w+)?)(?= and \d+ more$|$)", r
 _PLACE = re.compile(r" at \(\d+, \d+\)$")
 
 
+def satellite_name(candidate: Candidate) -> str:
+    """The only known satellite that fits a trail, when an accident is unlikely. Otherwise nothing."""
+    found = candidate.extra.get("satellites") if candidate.category == Category.SATELLITE else None
+    fits = found.get("fits") if isinstance(found, dict) and found.get("sure") else None
+    return str(fits[0].get("name") or "") if fits else ""
+
+
 def display_title(candidate: Candidate) -> str:
     """ "NSV 2175 (possible match)" when the stored catalogue identity names the star, otherwise the stored title.
 
     The name is the stored ``extra["identity"]["star"]``, which the identity rules only fill from entries without a
     doubt. A star known by its Gaia number alone keeps the stored title: 19 digits help nobody to recognise it.
     """
+    if satellite := satellite_name(candidate):
+        return f"{satellite} (possible match)"
     i = idn.identity(candidate) or {}
     star, words = str(i.get("star") or "").strip(), _CLASS_WORDS.get(str(i.get("class")))
     if not star or not words or star.startswith("Gaia DR"):

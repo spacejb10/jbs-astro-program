@@ -287,7 +287,7 @@ def test_no_coordinates_and_unsuitable_kinds_are_explained(store):
 def test_satellites_are_explained(store):
     cid = saved(store, Category.SATELLITE)
     r = crossmatch_candidates(store, [cid], Settings(), no_progress, stub(store, online=False))
-    assert r["skipped"] == 1 and "orbital elements" in r["messages"][0]
+    assert r["skipped"] == 1 and "cannot be compared with satellites" in r["messages"][0]
 
 
 # ---- links

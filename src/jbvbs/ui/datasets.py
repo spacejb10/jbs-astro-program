@@ -20,14 +20,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..core.errors import JbvbsError
-from ..core.models import Exposure, Session
+from ..core.models import Dataset, Exposure, Session
 from ..ingest.raw import is_raw_name
 from ..worker.jobs import ImportJob
+from . import dataset_manager, icons, run_facts, theme
 from . import exposure_model as em
 from . import format as fmt
-from . import icons, run_facts, theme
+from .calibration_form import CalibrationForm
 from .context import AppContext
+from .dataset_manager import DatasetManager
 from .dataset_messages import DatasetMessages
 from .dataset_panel import ExposurePanel
 from .figure_strip import FigureStrip
@@ -113,7 +114,8 @@ class DatasetsPage(Page):
         )  # fmt: skip
         self.more = more_button(tip="Manage datasets and sessions")
         self.more.menu().aboutToShow.connect(self._fill_more)
-        for item in (None, self.import_button, self.more):
+        self.manage = button("Manage", self.manage_datasets, tip="Rename your datasets, or remove some or all of them")
+        for item in (None, self.manage, self.import_button, self.more):
             self.tool_row.addStretch(1) if item is None else self.tool_row.addWidget(item)
         self.panel = SidePanel("datasets", width=344)
         self.details = ExposurePanel(ctx)
@@ -283,6 +285,7 @@ class DatasetsPage(Page):
 
     def refresh(self) -> None:
         store, ds = self.ctx.store, self.ctx.dataset_id
+        self.manage.setVisible(ds is not None)
         if ds is None:
             self.latest.cancel()
             self.veil.lift()
@@ -355,9 +358,9 @@ class DatasetsPage(Page):
             fmt.duration(sum(timed) if timed else None),
             f"{untimed:,} without a recorded time not counted" if untimed and timed else "Of the used exposures",
         )
-        dates = sorted(e.date_obs for e in exposures if e.date_obs)
+        dates = sorted(e.date_obs for e in exposures if e.date_obs and e.is_light)  # darks are often taken on another day
         first, last = (fmt.parse_time(d) for d in (dates[0], dates[-1])) if dates else (None, None)
-        undated = len(exposures) - len(dates)
+        undated = sum(not e.date_obs for e in exposures)
         span = f"First {first:%H:%M}, last {last:%H:%M} UTC" if first and last else ""
         self.strip["Observed"].show_value(
             fmt.date_range(dates), ", ".join(p for p in (span, f"{undated:,} undated" if undated else "") if p)
@@ -540,7 +543,11 @@ class DatasetsPage(Page):
         if not has:
             return
         fill_menu(menu, [("Rename this dataset", self.rename_dataset), ("Remove this dataset", self.remove_dataset),
-                         None, ("New session", self.new_session)])  # fmt: skip
+                         None, ("Add calibration frames", self.add_calibration)])  # fmt: skip
+        if any(e.calibration for e in self.model.everything):
+            menu.addAction("Stop using calibration frames", self.stop_calibration)
+        menu.addSeparator()
+        menu.addAction("New session", self.new_session)
         if len(self._sessions) == 1:
             menu.addAction("Rename the session", lambda: self.rename_session(self._sessions[0].id))
         elif self._sessions:
@@ -615,42 +622,19 @@ class DatasetsPage(Page):
     def new_dataset(self) -> None:
         self._create_dataset()
 
+    def manage_datasets(self) -> None:
+        DatasetManager(self, self.ctx).exec()
+
+    def _current(self) -> Dataset | None:
+        return self.ctx.store.dataset(self.ctx.dataset_id) if self.ctx.dataset_id is not None else None
+
     def rename_dataset(self) -> None:
-        d = self.ctx.store.dataset(self.ctx.dataset_id) if self.ctx.dataset_id is not None else None
-        if d and ask_text(
-            self,
-            "Rename dataset",
-            "",
-            "Rename",
-            d.name,
-            submit=lambda n: self.ctx.store.update_dataset(d.id, name=n),
-        ):
-            self.ctx.data_changed.emit()
+        if d := self._current():
+            dataset_manager.rename(self, self.ctx, d)
 
     def remove_dataset(self) -> None:
-        d = self.ctx.store.dataset(self.ctx.dataset_id) if self.ctx.dataset_id is not None else None
-        if d is None:
-            return
-        if self.ctx.jobs.active(dataset_id=d.id):
-            inform(
-                self,
-                "This dataset is in use",
-                "A job is running or waiting for it. Cancel the job first, then try again.",
-            )
-            return
-        if confirm(
-            self,
-            f"Remove “{d.name}”?",
-            f"This removes the index of {fmt.count(d.n_exposures, 'exposure')} together with its analysis runs, "
-            "candidates and notes. It cannot be undone.\n\nThe files themselves are not touched.",
-            "Remove dataset",
-            danger=True,
-        ):
-            try:
-                self.ctx.store.delete_dataset(d.id)
-            except JbvbsError as exc:
-                inform(self, "The dataset could not be removed", str(exc))
-            self.ctx.data_changed.emit()
+        if d := self._current():
+            dataset_manager.remove(self, self.ctx, [d])
 
     # ---- importing -----------------------------------------------------------------------------
     def import_folder(self) -> None:
@@ -664,13 +648,39 @@ class DatasetsPage(Page):
             self.import_paths(files)
 
     def import_paths(self, paths: list[str]) -> None:
+        form = CalibrationForm(self, FITS_FILTER)
+        if not form.exec():
+            return
         ds = self._import_target(paths)
         if ds is None:
             return
         dataset = self.ctx.store.dataset(ds)
         self.ctx.jobs.submit(
-            ImportJob(ds, paths, True), f"Import into {dataset.name if dataset else 'dataset'}"
+            ImportJob(ds, paths, True, form.chosen, form.use), f"Import into {dataset.name if dataset else 'dataset'}"
         )
+
+    def add_calibration(self) -> None:
+        """For exposures that were imported earlier."""
+        ds = self.ctx.dataset_id
+        form = CalibrationForm(self, FITS_FILTER, importing=False)
+        if ds is not None and form.exec():
+            self.ctx.jobs.submit(ImportJob(ds, [], True, form.chosen, True), "Adding calibration frames")
+
+    def stop_calibration(self) -> None:
+        ds = self.ctx.dataset_id
+        if ds is None:
+            return
+        if self.ctx.jobs.active(dataset_id=ds):
+            inform(self, "This dataset is in use", "A job is running or waiting for it. Cancel the job first, then try again.")
+            return
+        if confirm(
+            self, "Stop using calibration frames?",
+            "The exposures of this dataset are measured as they were stored, from the next analysis on. The calibration frames stay in "
+            "the dataset, and results you already have stay as they are.",
+            "Stop using them",
+        ):  # fmt: skip
+            self.ctx.store.set_calibration(ds, None)
+            self.ctx.data_changed.emit()
 
     def _import_target(self, paths: list[str]) -> int | None:
         """Which dataset the files go into. Asks when there is a choice; None when the user backs out."""

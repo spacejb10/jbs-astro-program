@@ -6,12 +6,16 @@ from collections import Counter
 from collections.abc import Callable
 from typing import Any
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
+from ..planning import forecast as fc
 from ..planning import tonight as tn
+from ..solar.online import ago
 from . import format as fmt
 from . import kit, theme
+from .background import Latest
 from .context import AppContext
 from .page import Page
 from .planetary import PlaceForm, site_of
@@ -19,7 +23,7 @@ from .registry import PageEntry
 from .rows import RowColumn, RowsModel
 from .sky_events import LOCAL, column_widget, moment, now_jd
 from .sky_lists import SkyLists
-from .widgets import KeyValues, NoteList, button, column, hline, label, make_table, row
+from .widgets import KeyValues, NoteList, button, column, confirm, hline, label, make_table, row
 
 GROUPS = {"": "Everything", tn.DEEP: "Deep sky", tn.PLANET: "Planets", tn.CHANGE: "Changing stars"}
 KIND_ICONS = {tn.DEEP: "galaxy", tn.PLANET: "planet", tn.CHANGE: "events"}
@@ -75,6 +79,52 @@ def headline(p: tn.Plan) -> str:
     return f"{kind} from {clock(p.start)} to {clock(p.end)}, {p.hours:.1f} h. {moon}."
 
 
+class CloudStrip(QWidget):
+    """One box for every hour of the night: the fuller, the more cloud. The number is always written in it."""
+
+    H, STEP_W = 40, 46
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.hours: list[tuple[str, float]] = []
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def sizeHint(self) -> QSize:
+        return QSize(self.STEP_W * max(1, len(self.hours)), self.H)
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(120, self.H)
+
+    def show_night(self, f: fc.Forecast, start: float, end: float) -> None:
+        self.hours = [(clock(t), c) for t, c in zip(f.jd, f.cloud, strict=True) if start - fc.HOUR / 2 <= t <= end + fc.HOUR / 2]
+        text = ", ".join(f"{t} {c:.0f} %" for t, c in self.hours)
+        self.setToolTip("Clouds expected at each hour, as a share of the sky. Your local time")
+        self.setAccessibleName("Clouds expected at each hour")
+        self.setAccessibleDescription(text)
+        self.updateGeometry()
+        self.update()
+
+    def paintEvent(self, _event: Any) -> None:
+        if not self.hours:
+            return
+        p = QPainter(self)
+        w = min(self.STEP_W, self.width() / len(self.hours))
+        every = 1 if w >= 38 else 2 if w >= 19 else 3  # every how many hours there is room for the words
+        cloud, bottom = QColor(theme.TEXT_DIM), 22.0
+        for i, (hour, share) in enumerate(self.hours):
+            box = QRectF(i * w, 0, max(2.0, w - 3), bottom)
+            cloud.setAlphaF(0.45)
+            p.fillRect(box, QColor(theme.RAISED))
+            p.fillRect(QRectF(box.x(), bottom * (1 - share / 100), box.width(), bottom * share / 100), cloud)
+            if i % every == 0:
+                wide = QRectF(box.x() if every == 1 else box.x() - w / 2, 0, box.width() if every == 1 else box.width() + w, bottom)
+                p.setPen(QColor(theme.TEXT))
+                p.drawText(wide, Qt.AlignmentFlag.AlignCenter, f"{share:.0f}%")
+                p.setPen(QColor(theme.TEXT_DIM))
+                p.drawText(wide.translated(0, bottom - 2), Qt.AlignmentFlag.AlignCenter, hour)
+        p.end()
+
+
 class TonightPage(Page):
     def __init__(self, ctx: AppContext, entry: PageEntry):
         super().__init__(ctx, entry)
@@ -88,11 +138,23 @@ class TonightPage(Page):
         self.lists_row.setLayout(row(self.lists_note, button("Open Sky events", lambda: ctx.navigate("events"), "link"), None, spacing=theme.S2))
         self.place_row = QWidget()
         self.place_row.setLayout(row(label(FROM_FILES, "dim", wrap=True), button("Set my place", lambda: ctx.navigate("settings", view="analysis"), "link"), None, spacing=theme.S2))
+        self.clouds = label(role="dim", wrap=True)
+        self.strip = CloudStrip()
+        self.ask = button("Show the clouds", self._ask, "link")
+        self.ask_row = QWidget()
+        self.ask_row.setLayout(row(label("A forecast of the clouds can be shown here.", "dim"), self.ask, None, spacing=theme.S2))
+        self.forecast: fc.Forecast | None = None
+        self._site: tn.Site | None = None
+        self._weather = Latest(self)
+        self._asking = False
+        self._asked_at = 0.0  # JD of the last question, answered or not
+        self._asked_for: tn.Site | None = None
+        self._problem = ""
         self.chips = kit.ChipRow("What to list")
         self.chips.key = kit.recall("tonight.group", "")
         self.chips.chosen.connect(self._group_chosen)
         top = QWidget()
-        top.setLayout(column(self.head, self.field, self.place_row, self.lists_row, self.chips, spacing=theme.S2, margins=(theme.S4, theme.S3, theme.S4, theme.S3)))
+        top.setLayout(column(self.head, self.clouds, self.strip, self.ask_row, self.field, self.place_row, self.lists_row, self.chips, spacing=theme.S2, margins=(theme.S4, theme.S3, theme.S4, theme.S3)))
         self.model = RowsModel(COLUMNS)
         self.table = make_table(self.model)
         self.table.setSelectionMode(self.table.SelectionMode.SingleSelection)
@@ -105,7 +167,8 @@ class TonightPage(Page):
         self.foot = label(NO_WEATHER, "faint")
         self.foot.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         foot = QWidget()
-        foot.setLayout(column(self.foot, label(CREDIT, "faint", wrap=True), spacing=2, margins=(theme.S4, 6, theme.S4, 6)))
+        self.credit = label(CREDIT, "faint", wrap=True)
+        foot.setLayout(column(self.foot, self.credit, spacing=2, margins=(theme.S4, 6, theme.S4, 6)))
         self.panel = kit.SidePanel("tonight")
         self.nothing = label("Choose a row to see why it is in the list.", "dim", wrap=True)
         self.what, self.kind, self.why, self.facts = label(role="strong", wrap=True), label(role="dim"), NoteList(), KeyValues(104)
@@ -134,13 +197,16 @@ class TonightPage(Page):
             self.show_loading("Looking at tonight's sky")
         find, store, ds, lists, now = site_of(self.ctx), self.ctx.store, self.ctx.dataset_id, self.sky.lists, now_jd()
 
+        place: list[tn.Site] = []
+
         def work(wanted: Callable[[], bool]) -> tn.Plan | None:
             site = find()
             if site is None:
                 return None
+            place[:] = [site]
             return tn.plan(now, site, tn.field_of(store.exposures(ds) if ds is not None else []), lists, wanted)
 
-        self.latest.run(work, self._have, lambda exc: self.show_empty("Tonight could not be worked out", str(exc), ("Try again", self.refresh)))
+        self.latest.run(work, lambda plan: self._have(plan, place[0] if place else None), lambda exc: self.show_empty("Tonight could not be worked out", str(exc), ("Try again", self.refresh)))
 
     def _look_again(self) -> None:
         if self.isVisible():
@@ -150,9 +216,9 @@ class TonightPage(Page):
         if self.sky.lists is not None and (self.plan is None or not self.plan.had_events):
             self.refresh()
 
-    def _have(self, plan: tn.Plan | None) -> None:
+    def _have(self, plan: tn.Plan | None, site: tn.Site | None) -> None:
         self.show_content()
-        self.plan = plan
+        self.plan, self._site = plan, site
         self.place.setVisible(plan is None)
         self.host.setVisible(plan is not None)
         if plan is None:
@@ -164,6 +230,71 @@ class TonightPage(Page):
             else "Import exposures that name your telescope and camera, and the list also says what fits your field.")  # fmt: skip
         self.lists_row.setVisible(not plan.had_events)
         self.place_row.setVisible(self.ctx.settings.site_lat_deg is None or self.ctx.settings.site_lon_deg is None)
+        self._show_clouds()
+        self._fetch_clouds()
+
+    # ---- the clouds ----------------------------------------------------------------------------
+    def _ask(self) -> None:
+        if not confirm(self, "Show the clouds?", fc.WHAT_IS_SENT, "Show the clouds"):
+            return
+        self.ctx.settings.weather_enabled = True
+        try:
+            self.ctx.settings.save()
+        except OSError as exc:
+            self.ctx.settings.weather_enabled = False
+            self._problem = f"The choice could not be saved: {exc.strerror}."
+            self._show_clouds()
+            return
+        self.ctx.settings_changed.emit()  # looks at the page again, which fetches it
+
+    def _fetch_clouds(self) -> None:
+        """Only while somebody looks at the page, and at most once an hour."""
+        site, now, cfg = self._site, now_jd(), self.ctx.settings
+        if not cfg.weather_enabled or site is None or not self.isVisible():
+            return
+        place = fc.rounded(site)
+        if self._asked_for == place and (self._asking or now - self._asked_at < fc.PAUSE / 6):
+            return  # also after a failure: ten minutes
+        if self.forecast is not None and self.forecast.place == place and now - self.forecast.fetched < fc.PAUSE:
+            return
+        store = self.ctx.store
+        self._asking, self._asked_at, self._asked_for = True, now, place
+
+        def have(found: fc.Forecast) -> None:
+            self._asking, self._problem = False, ""
+            if self._site is not None and fc.rounded(self._site) == found.place:
+                self.forecast = found
+            self._show_clouds()
+
+        def failed(exc: Exception) -> None:
+            self._asking = False
+            self._problem = f"The clouds could not be fetched. {exc}"
+            self._show_clouds()
+
+        self._weather.run(lambda _wanted: fc.fetch(store, cfg, site), have, failed)
+
+    def _usable(self) -> fc.Forecast | None:
+        """The forecast, if it may be shown and says something about this night."""
+        p, now = self.plan, now_jd()
+        if not self.ctx.settings.weather_enabled or self._site is None or p is None or p.start is None or p.end is None:
+            return None
+        f = self.forecast
+        if f is None or f.place != fc.rounded(self._site) or now - f.fetched > fc.TOO_OLD:
+            f = self.forecast = fc.load(self._site, now)
+        return f if f is not None and f.covers(p.start, p.end) else None
+
+    def _show_clouds(self) -> None:
+        on, f, p = self.ctx.settings.weather_enabled, self._usable(), self.plan
+        dark = p is not None and p.start is not None
+        self.ask_row.setVisible(not on and dark)
+        self.strip.setVisible(f is not None)
+        if f is not None and p is not None and p.start is not None and p.end is not None:
+            self.clouds.setText(fc.words(f, p.start, p.end, clock))
+            self.strip.show_night(f, p.start, p.end)
+        else:
+            self.clouds.setText(self._problem or "Fetching the clouds." if on or self._problem else "")
+        self.clouds.setVisible(bool(self.clouds.text()) and (dark or bool(self._problem)))
+        self.credit.setText(f"{CREDIT} {fc.CREDIT}" if f is not None else CREDIT)
         self._fill()
 
     def _group_chosen(self, key: str) -> None:
@@ -186,7 +317,9 @@ class TonightPage(Page):
             self.table.clearSelection()
         else:
             self.table.selectRow(at)
-        self.foot.setText(NO_WEATHER if self.model.rows else f"Nothing of this kind is well placed tonight. {NO_WEATHER}")
+        f = self._usable()
+        note = NO_WEATHER if f is None else f"The clouds are a forecast, fetched {ago(max(0.0, now_jd() - f.fetched))}. They do not change the order of the list, so look outside first."
+        self.foot.setText(note if self.model.rows else f"Nothing of this kind is well placed tonight. {note}")
         self._show_details()
 
     # ---- one of them ---------------------------------------------------------------------------
@@ -207,6 +340,8 @@ class TonightPage(Page):
         self.kind.setText(f"{p.kind}. {p.verdict} tonight.")
         self.why.set_texts(p.reasons)
         facts = [("When", f"{clock(p.begin)} to {clock(p.end)}"), ("Highest", f"{p.altitude:.0f}° at {clock(p.best)}")]
+        if (f := self._usable()) is not None and f.covers(p.begin, p.end):
+            facts.append(("Clouds then", f"{fc.sky(f.mean(p.begin, p.end))}, {f.mean(p.begin, p.end):.0f} %"))
         if p.size:
             facts.append(("Size", size_text(p.size)))
         if p.mag is not None:

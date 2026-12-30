@@ -123,7 +123,7 @@ def summarise(exposures: Sequence[Exposure]) -> Overview:
         o.types[e.image_type] += 1
         o.excluded += e.excluded
         o.with_issues += bool(e.issues)
-        if e.date_obs:
+        if e.date_obs and e.is_light:  # darks are often taken on another day
             o.dates.append(e.date_obs)
         for counter, value in ((o.cameras, e.camera), (o.telescopes, e.telescope), (o.filters, e.filter)):
             counter[value or ""] += 1

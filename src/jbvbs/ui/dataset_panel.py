@@ -147,6 +147,8 @@ class ExposurePanel(QWidget):
             ("Type", fmt.IMAGE_TYPE_LABELS.get(e.image_type, e.image_type) + (", stacked image" if e.is_stack else "")),
             ("Object", e.object_name or fmt.NOT_RECORDED),
             ("Filter", e.filter or fmt.NOT_RECORDED),
+            ("Calibration", f"Cleaned with {e.calibration['text']}" if e.calibration else "None",
+             "Darks, flats or bias frames that are applied to a copy in memory whenever this exposure is measured"),
             ("Star size", "Not measured" if size is None else f"{size:.1f} px",
              "Typical width of the stars (FWHM), measured by Image forensics"),
             ("Rating", em.RATINGS.get(rating, "Not measured"), "As rated by Image forensics"),

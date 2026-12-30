@@ -16,6 +16,8 @@ class ImportJob:
     dataset_id: int
     paths: list[str]  # files and/or folders
     recursive: bool = True
+    calibration: dict[str, list[str]] = field(default_factory=dict)  # {"dark" | "flat" | "bias": files and/or folders}
+    calibrate: bool = False  # clean the dataset's exposures with the calibration frames that fit
 
 
 @dataclass(slots=True)

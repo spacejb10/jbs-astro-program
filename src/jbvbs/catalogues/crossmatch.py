@@ -12,10 +12,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ..core.errors import JbvbsError
-from ..core.models import Candidate, Category, Evidence, Measurement, Provenance, Sighting
+from ..core.models import Candidate, Category, Evidence, Exposure, Measurement, Provenance, Sighting
 from ..core.settings import Settings
 from ..core.store import Store
-from . import identity, services
+from . import identity, passing, services
 from .client import Answer, CatalogueError, Client, OfflineMiss
 from .identity import Area, Comparison, Position
 from .matching import (
@@ -51,10 +51,13 @@ HOW_TO_GET_COORDINATES = (
     "no sky coordinates, because its exposures hold no usable plate solution. Plate-solve the exposures and run the "
     "analysis again."
 )
-SATELLITE_NOTE = (
-    "Satellites are not looked up: identifying one needs orbital elements from that very day and your precise site, "
-    "which is never sent. Compare the time and direction by hand on a site such as heavens-above.com."
+NO_SITE = (
+    "naming a satellite needs the place of the telescope, and neither the file nor Settings gives it. Enter it in Settings under "
+    "Analysis. It stays on this computer."
 )
+NO_TRAIL = "this trail cannot be compared with satellites, because its exposure is a stack or lacks its time, length or plate solution."
+MAX_SIGHTINGS = 3  # of one trail; each must fit
+SURE_CHANCE = 0.05  # with more unrelated satellites than this expected to fit, one that fits means little
 SWITCHED_OFF = "online lookups are switched off, and no earlier answer is stored"
 MAX_TRACK_ALLOWANCE = 120.0  # arcsec
 MAX_SOLUTIONS = 25  # exposures whose plate solutions are compared: ample for a spread, and quick
@@ -471,6 +474,83 @@ def _now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _trail(exposure: Exposure, s: Sighting) -> passing.Trail | None:
+    from ..imaging.products import celestial_wcs
+
+    line, wcs = s.shape or {}, celestial_wcs(exposure)
+    if line.get("type") != "line" or wcs is None or exposure.is_stack or exposure.jd_utc_mid is None or not exposure.exposure_s:
+        return None
+    ra, dec = wcs.all_pix2world([line["x1"], line["x2"]], [line["y1"], line["y2"]], 0)
+    first, second = _pair(ra[0], dec[0]), _pair(ra[1], dec[1])
+    if first is None or second is None or separation_arcsec(*first, *second) < 60:
+        return None
+    return passing.Trail((first, second), exposure.jd_utc_mid - exposure.exposure_s / 172800, exposure.exposure_s)
+
+
+def _passes(client: Client, store: Store, cand: Candidate) -> tuple[passing.Match | None, str]:
+    """Which satellites fit every sighting of a trail, or why that cannot be said."""
+    from ..photometry.timing import resolve_site
+
+    result: passing.Match | None = None
+    for s in _dated(cand)[:MAX_SIGHTINGS]:
+        exposure = store.exposure(s.exposure_id)
+        trail = _trail(exposure, s) if exposure is not None else None
+        if exposure is None or trail is None:
+            continue
+        site = resolve_site([exposure], client.settings)
+        if site is None:
+            return None, NO_SITE
+        found = passing.compare(passing.orbits(client, trail.start), trail, site.lat_deg, site.lon_deg, site.elev_m or 0.0)
+        if result is not None:
+            both = {p.number for p in result.fits}
+            found.fits = [p for p in found.fits if p.number in both]
+        result = found
+    return result, "" if result is not None else NO_TRAIL
+
+
+def _orbit_age(days: float) -> str:
+    if abs(days) < 0.1:
+        return "The orbit was measured at almost the same time."
+    return f"The orbit was measured {abs(days):.1f} days {'before' if days > 0 else 'after'} the exposure."
+
+
+def pass_finding(m: passing.Match) -> Finding:
+    """In words. The distance to the satellite is left out: with its orbit it would tell where the telescope stood."""
+    f = Finding(matched=bool(m.fits))
+    for p in m.fits[: passing.LISTED]:
+        f.say(
+            f"Possibly {p.name} (catalogue number {p.number}). Its known orbit runs {p.off:.2f}° from the middle of the trail, where "
+            f"{p.allowed:.2f}° is allowed, and in the same direction to {p.angle:.1f}°, while the shutter was open. It was about "
+            f"{p.height:,.0f} km up, in sunlight. {_orbit_age(p.age)}"
+        )
+    if len(m.fits) > 1:
+        rest = len(m.fits) - passing.LISTED
+        f.say(f"{len(m.fits)} satellites fit{f', {rest} more than are listed' if rest > 0 else ''}. They cannot be told apart, because the picture does not say when in the exposure the trail was made.")
+    if m.fits and m.chance > SURE_CHANCE:
+        f.say(f"The sky was crowded there: about {m.chance:.2f} unrelated satellites would fit by accident.")
+    if not m.fits:
+        f.say(
+            f"None of {m.tested:,} satellites with a public orbit fits this trail. {m.around} others passed within {passing.AROUND:.0f}° in "
+            f"sunlight during the exposure, and {m.dark} in the shadow of the Earth, where they cannot be seen. An aircraft, a meteor or "
+            "a satellite missing from the public lists would explain that. So would a wrong clock or a wrong place in the file."
+        )
+    return f
+
+
+def look_up_passes(client: Client, store: Store, cand: Candidate) -> tuple[bool | None, str]:
+    """Compare one trail with the satellites of that night. (whether one fits, or None with the reason why nothing could be said)"""
+    m, why = _passes(client, store, cand)
+    if m is None:
+        return None, why
+    replace_entries(cand, passing.ARCHIVE.key, pass_finding(m))
+    cand.extra["satellites"] = {
+        "checked": _now(), "tested": m.tested, "around": m.around, "dark": m.dark, "sure": len(m.fits) == 1 and m.chance <= SURE_CHANCE,
+        "fits": [{"name": p.name, "number": p.number, "off_deg": round(p.off, 3), "allowed_deg": round(p.allowed, 3),
+                  "angle_deg": round(p.angle, 2), "height_km": round(p.height), "orbit_age_d": round(p.age, 2)} for p in m.fits[: passing.LISTED]],
+    }  # fmt: skip
+    return bool(m.fits), ""
+
+
 @dataclass(slots=True)
 class Outcome:
     answered: int = 0
@@ -545,10 +625,26 @@ def crossmatch_candidates(
             messages.append(f"Candidate {cid} no longer exists.")
             continue
         tag = cand.uid or str(cid)
+        if cand.category == Category.SATELLITE:
+            try:
+                fits, why = look_up_passes(client, store, cand)
+            except CatalogueError as exc:
+                skipped += 1
+                missing += isinstance(exc, OfflineMiss)
+                if not isinstance(exc, OfflineMiss):
+                    errors.append(str(exc))
+                continue
+            if fits is None:
+                skipped += 1
+                messages.append(f"{tag}: {why}")
+                continue
+            checked += 1
+            matched += int(fits)
+            store.update_candidate_body(cand, "satellite check", "a satellite fits" if fits else "no known satellite fits")
+            continue
         if not SERVICES_FOR.get(cand.category):
             skipped += 1
-            what = SATELLITE_NOTE if cand.category == Category.SATELLITE else "no catalogue applies to this kind of finding."
-            messages.append(f"{tag}: {what}")
+            messages.append(f"{tag}: no catalogue applies to this kind of finding.")
             continue
         target = locate(store, cand)
         if target is None:

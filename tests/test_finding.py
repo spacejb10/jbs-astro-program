@@ -111,6 +111,9 @@ def test_every_entry_opens_what_it_says(window, app, modules, monkeypatch, f):  
     view = f.args.get("view")
     if f.page in VIEWS:
         assert page.chips.key == view
+    elif f.page == "deepsky":
+        settle(app)
+        assert page.view.key == view and page.picker.isVisibleTo(page) == (view == "targets")
     elif f.page == "settings":
         assert page.CATEGORIES[page.stack.currentIndex()][0] == view
     elif f.page == "analysis":

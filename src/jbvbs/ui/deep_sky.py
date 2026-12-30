@@ -34,6 +34,7 @@ from .deep_sky_wall import (
 )
 from .page import Page
 from .registry import PageEntry
+from .target_picker import TargetPicker
 from .widgets import ElidedLabel, KeyValues, button, column, confirm, inform, label, row, tool
 
 FILES = (
@@ -41,6 +42,8 @@ FILES = (
     "*.cr2 *.cr3 *.nef *.nrw *.arw *.dng *.pef *.orf *.rw2 *.raf);;All files (*)"
 )
 KINDS = "deepsky.kinds"
+IMAGE, TARGETS = "image", "targets"
+VIEWS = ((IMAGE, "My image"), (TARGETS, "Pick a target"))
 WIDE = 980  # from here on the filters fit beside the sorting
 WHAT_IS_SENT = (
     "Online lookups are switched off in Settings, so the catalogues cannot be asked what is in this image, or how far away it is."
@@ -48,6 +51,8 @@ WHAT_IS_SENT = (
 CONSENT = (
     "Galaxy catalogues are far too large to come with the application, so they are asked over the internet.\n\n"
     "What is sent: the place in the sky at the centre of your image, how wide its field is, and later the place of a star you click. "
+    "For Then and now, the centre and width go to the archive of the old sky survey as well. "
+    "Under Pick a target, the place of the object you choose, to show a picture of the sky there. "
     "Your image, its file name, your name and your observing site are never sent.\n\n"
     "The answers are saved, so the same image also works without internet afterwards. This is the setting “Allow online lookups”, "
     "which the other pages use too. You can switch it off again in Settings."
@@ -121,7 +126,10 @@ class DeepSkyPage(Page):
         main.setLayout(column(self.message, self.split, self.saved, spacing=0))
         main.layout().setStretch(1, 1)
         self.host = kit.PanelHost(main, self.panel, replace_below=700)
+        self.picker = TargetPicker(ctx, self.state.client, self._turn_on)
+        self.picker.hide()
         self.body.addWidget(self.host, 1)
+        self.body.addWidget(self.picker, 1)
         self.setAcceptDrops(True)
         QShortcut(QKeySequence("Ctrl+O"), self, self.choose_file, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.state.opened.connect(self._opened)
@@ -132,6 +140,10 @@ class DeepSkyPage(Page):
 
     # ---- construction --------------------------------------------------------------------------
     def _build_top(self) -> None:
+        self.view = Choice("Deep Sky", VIEWS)
+        self.view.changed.connect(self._view_changed)
+        self.view_buttons = Segments(self.view)
+        self.view_buttons.setMinimumWidth(self.view_buttons.sizeHint().width())
         self.open_button = button("Open image", self.choose_file, "quiet", "folder", "Open your stacked or processed image: FITS, TIFF, PNG or JPEG (Ctrl+O)")
         self.file_name = ElidedLabel()
         self.file_name.setProperty("role", "dim")
@@ -148,12 +160,19 @@ class DeepSkyPage(Page):
         self.zoom_in = tool("zoom-in", "Zoom in", lambda: self.scene.zoom_by(1.25))
         self.zoom_fit = tool("fit", "Show the whole image", lambda: self.scene.fit())
         self.export = button("Export PNG", self._export, "quiet", "export", "Save the image with its labels and the targets shown below it as one picture")
+        self.then = button("Then and now", self.show_then_now, "quiet", "blink", "Compare your image with a photo of the same place from the 1950s")
         self.dark = button("Dark hours", self.show_dark_hours, "quiet", "moon", "A calendar of the hours that are dark and free of the Moon")
         self.more = kit.more_button()
         self.more.menu().aboutToShow.connect(self._fill_more)
-        for w in (self.open_button, self.file_name, self.labels, self.zoom_out, self.zoom_fit, self.zoom_in, self.export, self.dark, self.more):
+        self.image_tools = (self.open_button, self.file_name, self.labels, self.zoom_out, self.zoom_fit, self.zoom_in, self.export, self.then, self.dark)
+        self.tool_row.addWidget(self.view_buttons)
+        for w in self.image_tools:
             self.tool_row.addWidget(w)
-        self.tool_row.setStretch(1, 1)
+        self.gap = QWidget()  # keeps the last button at the right where the others are not shown
+        self.gap.hide()
+        self.tool_row.addWidget(self.gap, 1)
+        self.tool_row.addWidget(self.more)
+        self.tool_row.setStretch(2, 1)
         self.file_name.setMinimumWidth(40)
 
     def _build_picture(self) -> None:
@@ -213,6 +232,25 @@ class DeepSkyPage(Page):
         self.panel.add("object", "Object", box)
         self.panel.changed.connect(self._panel_changed)
 
+    # ---- the two parts of the page ---------------------------------------------------------------
+    def activate(self, view: str | None = None, **_: Any) -> None:
+        if view in dict(VIEWS):
+            self.view.pick(view)
+
+    def _view_changed(self) -> None:
+        """Either an image of the user, or the choice of a target. The image stays open meanwhile."""
+        targets = self.view.key == TARGETS
+        self.host.setVisible(not targets)
+        self.picker.setVisible(targets)
+        self.gap.setVisible(targets)
+        for w in self.image_tools:
+            w.setVisible(not targets)
+        self._fit_tools()
+        if targets:
+            self.show_content()
+        elif self.state.now is None:
+            self._opened()
+
     # ---- opening -------------------------------------------------------------------------------
     def choose_file(self) -> None:
         recent = kit.recall(RECENT, [])
@@ -224,16 +262,31 @@ class DeepSkyPage(Page):
     def open(self, path: str) -> None:
         self._dismissed.clear()
         self.saved.hide()
+        self.view.pick(IMAGE)
         self.state.open(path)
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
-        self.dark.setVisible(event.size().width() > 900)  # in a small window it is only in the menu
+        self._fit_tools()
+
+    def _fit_tools(self) -> None:
+        """What has no room in the top row is still in the menu, and the mouse wheel zooms."""
+        shown, w = self.view.key == IMAGE, self.width()
+        self.dark.setVisible(shown and w > 1300)
+        self.then.setVisible(shown and w > 960)
+        for b in (self.zoom_out, self.zoom_fit, self.zoom_in):
+            b.setVisible(shown and w > 860)
 
     def show_dark_hours(self) -> None:
         from .dark_calendar import DarkDialog
 
         DarkDialog(self, self.ctx, kit.recall("planets.system", "local")).exec()
+
+    def show_then_now(self) -> None:
+        from .then_now import ThenNowDialog
+
+        if self.state.now is not None and self.state.now.picture.wcs is not None:
+            ThenNowDialog(self, self.state, self._turn_on).exec()
 
     def _fill_more(self) -> None:
         menu = self.more.menu()
@@ -244,7 +297,7 @@ class DeepSkyPage(Page):
             items += ["Opened before", *((Path(r).name, lambda r=r: self.open(r)) for r in recent), None]
         o = self.state.now
         if o is not None and o.picture.wcs is not None and not self.state.busy:
-            items.append(("Ask the catalogues again", self._ask_again))
+            items += [("Then and now", self.show_then_now), ("Ask the catalogues again", self._ask_again)]
         items += [("Dark hours", self.show_dark_hours), ("About this page", self._about)]
         kit.fill_menu(menu, items)
 
@@ -269,6 +322,8 @@ class DeepSkyPage(Page):
             self.wall.cards.set_source(None)
             self.panel.close_panel()
             self._tools(False)
+            if self.view.key == TARGETS:
+                return
             if s.busy:
                 self.show_loading(s.busy)
             else:
@@ -276,7 +331,7 @@ class DeepSkyPage(Page):
                 self.show_empty(title, s.problem or (
                     "Open your stacked and processed image: FITS, TIFF, PNG or JPEG. You do not need the single exposures. Every catalogued galaxy, nebula and star cluster in it is marked and cut out, with its "
                     "distance and brightness.\n\nThe file is only read, never changed. Images opened here stay apart from the exposures in "
-                    "Variables & Transits and are never used to measure changes in brightness."), ("Open image", self.choose_file))  # fmt: skip
+                    "Variables & Transits and are never used to measure changes in brightness."), ("Open image", self.choose_file), ("Pick a target", lambda: self.view.pick(TARGETS)))  # fmt: skip
             return
         self.show_content()
         self._tools(True)
@@ -293,6 +348,7 @@ class DeepSkyPage(Page):
     def _tools(self, on: bool) -> None:
         for w in (self.labels, self.zoom_in, self.zoom_out, self.zoom_fit):
             w.setEnabled(on)
+        self.then.setEnabled(on and self.state.now is not None and self.state.now.picture.wcs is not None)
         self.export.setEnabled(on and self.state.now is not None and self.state.now.picture.wcs is not None and bool(self.state.now.found.things))
 
     # ---- what is known -------------------------------------------------------------------------
@@ -386,12 +442,13 @@ class DeepSkyPage(Page):
         if self.state.solve_problem:
             self._banner("solve", "warn", f"The position could not be found. {self.state.solve_problem}\n\n{pictures.BY_HAND}",
                          ("Try again", self.state.solve))  # fmt: skip
-        elif platesolve.find_astap(self.ctx.settings) is not None:
-            self._banner("position", "info", f"{why} ASTAP can work it out from the pattern of the stars. The file is not changed.",
+        elif o.picture.exposure.ra_deg is not None or platesolve.find_astap(self.ctx.settings) is not None:
+            self._banner("position", "info", f"{why} It can be worked out from the pattern of the stars. The file is not changed.",
                          ("Find the position", self.state.solve))  # fmt: skip
         else:
-            self._banner("position", "info", f"{why} The free program ASTAP can work it out from the stars, but it was not found on this "
-                         f"computer. Install it with its star database D05, then open the image again.\n\n{pictures.BY_HAND}",
+            self._banner("position", "info", f"{why} It does not even say roughly where, which the built-in star matching needs. The free program ASTAP "
+                         "can search the whole sky, but it was not found on this computer. Install it with one of its star databases, then open "
+                         f"the image again.\n\n{pictures.BY_HAND}",
                          ("Get ASTAP", lambda: QDesktopServices.openUrl(QUrl(platesolve.HOME_PAGE))))  # fmt: skip
 
     def _banner(self, key: str, kind: str, text: str, *actions: Any, closable: bool = True) -> None:

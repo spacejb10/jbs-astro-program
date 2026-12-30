@@ -476,6 +476,11 @@ def _site(r: _Reader) -> tuple[float | None, float | None, float | None]:
     return lat, lon - 360.0 if lon > 180 else lon, elev
 
 
+def separation_days(a: float | None, b: float | None) -> float:
+    """Between two dates, infinite when one is not known."""
+    return math.inf if a is None or b is None else abs(a - b)
+
+
 def _image_type(r: _Reader, filename: str) -> str:
     raw = r.text("IMAGETYP", "FRAMETYP", "IMAGETYPE", "OBSTYPE", "FRAME")
     kind = "unknown"

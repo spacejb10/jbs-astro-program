@@ -1,6 +1,6 @@
-"""Delete the user's name, the observing place, recently opened files and everything that can be fetched or calculated again.
+"""Remove datasets; or delete the user's name, the observing place, recently opened files and everything that can be fetched or calculated again.
 
-Results stay: datasets, analyses, candidates, light curves, notes, reports and exports. The user's own exposures and recordings are never touched.
+With the second, results stay: datasets, analyses, candidates, light curves, notes, reports and exports. The user's own exposures and recordings are never touched.
 Backups stay too, because they are the only other copy of the results; they hold what was known when they were made.
 """
 
@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import json
 import shutil
+import sqlite3
+from collections.abc import Iterable
+from contextlib import suppress
 from pathlib import Path
 
 from . import paths
@@ -47,6 +50,22 @@ def _radio_places(file: Path) -> list[str]:
         except OSError as exc:
             return [f"{file.name}: {exc.strerror}"]
     return []
+
+
+def datasets(store: Store, ids: Iterable[int]) -> list[str]:
+    """Remove datasets with all their results, and the files the application made for them. Returns what could not be deleted."""
+    kept: list[str] = []
+    for run in store.delete_datasets(ids):
+        folder = paths.runs_dir() / f"run{run:06d}"
+        if folder.is_dir():
+            kept += _empty(folder)
+            with suppress(OSError):  # only when something inside stayed, which is reported
+                folder.rmdir()
+    if not store.datasets():
+        kept += _empty(paths.home() / "cache")  # measurements of exposures that are no longer listed
+    with suppress(sqlite3.OperationalError):  # somebody is reading; the room is used again later
+        store.shrink()
+    return kept
 
 
 def everything(store: Store, cfg: Settings) -> list[str]:

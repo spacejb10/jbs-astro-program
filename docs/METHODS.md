@@ -48,6 +48,25 @@ LibRaw unpacks them. Nothing is developed: no white balance, no brightening, no 
 - **Not supported:** reduced sizes (sRAW, mRAW), colour DNG files, Fujifilm X-Trans sensors, JPEG.
 - **Sky positions** always need "Find sky positions". ASTAP gets a temporary FITS copy, which is deleted afterwards.
 
+## Darks, flats and bias frames (optional)
+
+Nothing needs them. **Not tried on real calibration frames yet**, only on files with number patterns that show whether the arithmetic is right.
+
+- **What is done:** cleaned = (stored - dark) / flat + level of the dark. The level is added back so that values keep the scale of the file.
+  This happens in memory whenever an exposure is measured or averaged. No file is changed, and no cleaned file is written.
+- **Combining:** at least 3 single frames of a kind, at most 30 (spread evenly over the set). For each pixel the lowest and highest tenth are left out,
+  at least one of each, and the rest averaged. Finished master frames made by other programs are not used.
+- **Darks** must have the same camera, size, binning, gain, offset and exposure time (within 2 %), and a sensor temperature within 5 °C. A setting
+  that one of the files does not record cannot be compared and is accepted. Darks are never scaled to another exposure time. Where none
+  fit, bias frames take their place. Darks brighter than the exposure are refused.
+- **Flats** must have the same camera, size, binning, filter and focal length (within 5 %). Of several days the nearest is used. They need darks
+  of their own exposure time, bias frames, or at least the level of darks with the same gain. Overexposed or very dark ones are refused.
+  Each colour of a colour sensor is handled apart, so colours do not change. A flat cannot know whether the camera was turned: that is up to you.
+- **Left alone:** stacks, colour cubes, and files whose header says that another program calibrated them (CALSTAT).
+- **Not cleaned:** the pictures in the image viewer, Blink and the close-ups show the stored pixels. The search for cosmic rays and the check of
+  the sensor also look at the stored pixels, because they recognise sensor defects by comparing exposures.
+- Clipped pixels are found before cleaning. The noise added by the calibration frames themselves is not part of the error bars.
+
 ## Image forensics (version 1.3)
 
 Each frame is measured for sky level and gradient, star size and shape, saturation, dimming, position and rotation, and is compared with the others of its group. The raw pixels of all frames from one camera are compared at fixed sensor positions: a pixel that is brighter or darker than its surroundings in frame after frame is a sensor defect, not a star. Slow changes over the session are tested with a rank test that ignores single bad frames. One finding is reported per condition, with all frames it concerns.
@@ -72,6 +91,12 @@ Needs at least 1 exposure.
 | Minimum strength (sigma) | 6.0 |
 | Noise events accepted per run | 1.0 |
 | Most events listed as candidates | 50 |
+
+## Naming a satellite
+
+"Check catalogues" compares a trail with the known orbits of all satellites on that day (SatChecker, IAU CPS, from CelesTrak and Space-Track, since July 2019). Only the date is sent; the comparison is made on the computer with the exposure's plate solution, time and place. A satellite is a possible match when, while the shutter was open and the Sun shone on it, its path ran within the allowed distance of the middle of the trail and in the same direction to 1 degree. Allowed are 0.02 degrees plus the angle of three times (0.7 km + 0.5 km for every day between orbit and exposure) at its distance. Orbits may be 3 days old, 10 days for those far out. The moment inside the exposure is not known, so several satellites can fit. The shadow of the Earth is taken as a cylinder. The strength of the finding never changes.
+
+Checked against SatChecker's own predictions for Greenwich on two evenings: 24 of 24 satellites were named, each as the only match among 32,000. Not checked yet on a real trail that a satellite is known to have made.
 
 ## Satellite trails (version 1.2)
 
@@ -117,11 +142,18 @@ Needs at least 15 exposures.
 | Search for repeating dips | on |
 | Shortest period (days) | 0.4 |
 
-## Moving objects (version 1.1)
+## Moving objects (version 1.3)
 
 Every star that belongs to the fixed sky is removed from the list of detections in each exposure, together with sensor defects and the surroundings of saturated stars. The module then looks for detections in different exposures that lie on one straight path at one constant speed, using the exposure times. How many are needed depends on how many unexplained detections there are, so that chance alignments are unlikely. Each track is checked for sensor drift, missing detections, brightness and shape.
 
-Needs at least 4 exposures.
+**Fainter objects (off unless switched on, takes longer).** Asteroids too faint for any single exposure can show when all exposures of a night are added up along their
+motion. The fixed sky is taken away from each exposure, what remains is turned into signal-to-noise, and no exposure counts more than 4 sigma, so that a flash or a hot pixel
+cannot do it alone. The exposures are then added along every motion up to the limit, usually a thousand or more. With so many trials noise alone reaches high values, so the
+limit follows from their number, and must also be 0.3 sigma above the best result of the same search for dark moving spots. Those cannot be real, so they show how high the leftovers of stars reach in these very exposures. A finding must
+be there throughout the night, look like a point and not be fixed to the sensor. Its marks in the single exposures are calculated places, not detections, and there are no MPC lines for it.
+Tried on two sets of exposures: in one nearly all findings were known asteroids, the other gave none, where an earlier version without the control for dark spots gave only false ones. Take those near the limit as noise until seen again.
+
+Needs at least 4 exposures, for fainter objects 10.
 
 | Setting | Default |
 |---|---|
@@ -131,6 +163,8 @@ Needs at least 4 exposures.
 | Fastest motion (arcsec/min) | 60.0 |
 | Fastest motion without image scale (raw px/h) | 1000.0 |
 | Accepted false tracks per session | 0.01 |
+| Also search for fainter objects | off |
+| Fastest motion for fainter objects (arcsec/min) | 1.2 |
 | Most tracks to list per session | 50 |
 
 ## Transient events (version 1.1)
@@ -210,9 +244,26 @@ real change. The uncorrected counts, the comparison stars with their weights and
 
 ## Sky positions without the ASIAIR's solution
 
-The application reads the plate solution in the header. If there is none, "Find sky positions" on the Datasets page can use ASTAP, a separate free
-program that must be installed first. The files are only read. The result is stored in the database, marked as calculated, with an estimated error
-of 5 raw pixels. In a first small trial it stayed within that error of the ASIAIR's own solution.
+The application reads the plate solution in the header. If there is none, "Find sky positions" on the Datasets page works it out from the stars, in one
+of two ways. Settings, Analysis decides which is tried first; the other one is the backup. The files are only read, and the result is stored in the
+database, marked as calculated.
+
+**Built-in star matching.** The application comes with 4.4 million bright stars from Gaia DR3 (to magnitude 12.6, and to 13.5 away from the Milky Way,
+at most 130 in a square degree). The brightest stars of the picture and of the sky within 3 degrees of the place in the file, then 10, are joined into
+figures of four, whose proportions do not depend on direction or size. Places that several figures name are tested with all stars. An answer needs at
+least 8 stars, 40 % of those that could agree, a probability of accident below 1 in 10^12, and pixels that are square to 1.5 %. If the picture
+should hold fewer than 30 built-in stars and online lookups are allowed, Gaia's fainter stars around the place are fetched from VizieR. The estimated
+error is 1.5 times the distance that 95 % of the matched stars stay below, and at least 3 pixels. It is a flat fit: the bending of a wide lens is not
+corrected. The file must say roughly where the telescope pointed.
+
+**From few exposures.** Two exposures of each field are solved, the best one and the one furthest from it in time. If both agree within their errors,
+the others get their position by lining up the stars they share, so dithering, drift and a turned camera are included. The error of lining up is added
+to the estimate. Exposures that cannot be lined up, and all of a field whose two solutions disagree, are solved one by one.
+
+**ASTAP**, a separate free program, may be more accurate, knows many more stars and can search the whole sky. Its estimated error is taken as 5 raw pixels.
+
+Tried in December 2026 on three set-ups only, not validated: both ways agreed to a few arcsec, and none of about 580 star lists sent to a wrong place
+in the sky was accepted.
 
 ## Joined nights
 
@@ -224,7 +275,19 @@ The magnitude is the star's instrumental magnitude minus that of the comparison 
 
 ## The Tonight page
 
-Objects must stand above 30 degrees for at least one dark hour. They are sorted by points for the hours, the height, the moonlight (how full, how far away, and how much that kind of object suffers), the fit into the user's field, and how well known they are. The points are a rule of thumb chosen by us, not a measurement. Transits are listed only when all of them falls into the dark hours, eclipses when the faintest moment does. The weather is not known.
+Objects must stand above 30 degrees for at least one dark hour. They are sorted by points for the hours, the height, the moonlight (how full, how far away, and how much that kind of object suffers), the fit into the user's field, and how well known they are. The points are a rule of thumb chosen by us, not a measurement. Transits are listed only when all of them falls into the dark hours, eclipses when the faintest moment does. The clouds, if switched on, are Open-Meteo's forecast by the hour for the rounded place. They are shown beside the list and never change its order. An hour counts as clear below 30 % cloud.
+
+## Pick a target and framing
+
+The same objects and points as on the Tonight page. An object must stay above the chosen height, in the dark, for the chosen time. Emission nebulae, planetary nebulae and supernova
+remnants count as dual-band or narrowband targets, since most of their light is in a few colours; everything else is broadband. How much moonlight such a filter keeps out is a rule of thumb.
+The size of the picture comes from pixel size, picture size and focal length in the user's exposures, or from a camera in the list and a focal length. Mosaics overlap by 15 %.
+
+## Then and now
+
+The old picture is a scanned photographic plate of the Digitized Sky Survey, the oldest there is for the place, mostly from the 1950s. It is redrawn on the user's picture with both sky positions, then
+laid on more exactly with the stars that both show. The page says how many stars that were and how well they agree. It is for looking, not for measuring: the plate was taken in other
+colours with another telescope, so a change of brightness means nothing.
 
 ## Known limits
 
@@ -232,11 +295,11 @@ Objects must stand above 30 degrees for at least one dark hour. They are sorted 
 - **Transits:** only the strongest dip of each star is reported. The repeating search covers the 30 best stars. A dip seen once is never
   rated above medium. The shape is a trapezoid without limb darkening, so the planet-to-star size is approximate.
 - **Satellites:** curved, very short or strongly defocused trails can be missed, and so can trails almost exactly along sensor rows or
-  columns. Satellites are not identified by name. Weak lines over a nebula or galaxy are not listed when too few frames can decide:
+  columns. A name is only a possible match, and only for satellites with a public orbit. Weak lines over a nebula or galaxy are not listed when too few frames can decide:
   "Show uncertain ones" on the Candidates page shows them.
 - **Cosmic rays:** a hit on or right beside a saturated star is not reported. In a single exposure, or without alignment, a bright
   star that is not quite saturated can still look like a hit, because nothing can be compared.
-- **Moving objects:** only straight paths at constant speed. MPC lines are drafts to check, not submissions.
+- **Moving objects:** only straight paths at constant speed. The search for fainter objects misses what is slower than about 3 star widths in a night, or behind bright stars and nebulae. MPC lines are drafts to check, not submissions.
 - **Transients:** events shorter than three frames are not reported. One night alone cannot reveal a supernova. Different filters or
   cameras are never compared with each other.
 - **Few frames:** below about four frames, hot pixels cannot be recognised by their sensor position.

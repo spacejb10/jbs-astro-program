@@ -227,7 +227,7 @@ def test_dataset_without_astap(store, dataset, monkeypatch):
         ps.solve_dataset(store, dataset, Settings(), quiet, lambda: False) == done
     )  # nothing to do, so no complaint
     store.add_exposures(dataset, [exposure(2)])
-    with pytest.raises(JbvbsError, match="D05 star database"):
+    with pytest.raises(JbvbsError, match="star database"):
         ps.solve_dataset(store, dataset, Settings(), quiet, lambda: False)
 
 

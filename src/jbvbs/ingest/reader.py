@@ -334,7 +334,7 @@ def _warn_if_green_is_wrong(raw: np.ndarray, pattern: str, name: str) -> None:
 
 
 def read_plane(exposure: Exposure, plane: str | None = None) -> Frame:
-    """The analysis plane described in ``imaging/types.py``."""
+    """The analysis plane described in ``imaging/types.py``, cleaned with calibration frames if the exposure has any."""
     plane = plane or default_plane(exposure)
     colour = exposure.bayer_pattern is not None or exposure.channels == 3
     if plane not in (("R", "G", "B") if colour else ("mono",)):
@@ -348,8 +348,16 @@ def read_plane(exposure: Exposure, plane: str | None = None) -> Frame:
     hot = raw >= level if math.isfinite(level) else None
     if hot is not None and not hot.any():
         hot = None
-    if exposure.bayer_pattern and exposure.channels == 1:
-        _warn_if_green_is_wrong(raw, exposure.bayer_pattern, exposure.name)
+    mosaic = exposure.bayer_pattern and exposure.channels == 1
+    if mosaic:
+        _warn_if_green_is_wrong(raw, exposure.bayer_pattern or "", exposure.name)
+    step = None
+    if exposure.calibration:  # after the clipped pixels were found, because that needs the stored values
+        from . import calibration
+
+        step = calibration.value_step(raw)
+        raw = calibration.apply(raw, exposure)
+    if mosaic:
         data = bayer_plane(raw, exposure.bayer_pattern, plane)
         if hot is not None:
             hot = bayer_any(hot, exposure.bayer_pattern, plane)
@@ -357,4 +365,4 @@ def read_plane(exposure: Exposure, plane: str | None = None) -> Frame:
         scale = 2
     else:
         data, scale = np.array(raw, dtype=np.float32, order="C"), 1
-    return Frame(exposure, data, plane, scale, hot, level)
+    return Frame(exposure, data, plane, scale, hot, level, step)

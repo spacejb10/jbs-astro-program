@@ -44,7 +44,7 @@ PAGES: tuple[PageEntry, ...] = (
     PageEntry("viewer", "Image viewer", IMAGES, "viewer", "viewer:ViewerPage", about="Look at one exposure at full size, with marks on what was found."),
     PageEntry("blink", "Blink", IMAGES, "blink", "blink:BlinkPage", about="Flick through your exposures and leave out bad ones. Your files are never moved or changed."),
     PageEntry("timeline", "Timeline", IMAGES, "timeline", "timeline:TimelinePage", about="When each exposure was taken, and in which ones something was found."),
-    PageEntry("deepsky", "Deep Sky", IMAGES, "galaxy", "deep_sky:DeepSkyPage", False, "Open a stacked picture to see which galaxies, nebulae and stars are in it, and how far away."),
+    PageEntry("deepsky", "Deep Sky", IMAGES, "galaxy", "deep_sky:DeepSkyPage", False, "Open a stacked picture to see what is in it and how far away, or pick your next target."),
     PageEntry("analysis", "Analysis", CHANGES, "analysis", "analysis:AnalysisPage", about="Search your exposures for satellites, asteroids, changing stars, planets and more."),
     PageEntry("candidates", "Candidates", CHANGES, "candidates", "candidates:CandidatesPage", about="Everything an analysis found. Look at the evidence and decide what each one is."),
     PageEntry("lightcurves", "Light curves", CHANGES, "lightcurves", "lightcurves:LightCurvesPage", about="How bright a star was over time."),

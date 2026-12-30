@@ -1,0 +1,134 @@
+"""The user's picture and an old photographic plate of the same place, laid over each other. For looking at, not for measuring.
+
+The plate is redrawn on the pixels of the user's picture. Positions written into the plate are good to about an arcsecond or two,
+so the stars that both show are used to lay it on more exactly.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+from scipy.ndimage import map_coordinates
+from scipy.spatial import cKDTree
+
+from . import display, visible
+
+MAX_SIDE = 2048  # of the picture on the screen
+STEP = 32  # pixels between the places whose position is calculated; the rest lies between them
+REACH = 6.0  # arcsec within which a star of one picture is looked for in the other
+FEWEST = 8  # stars for a shift; for a turn and a change of scale three times as many
+
+
+class NothingShared(ValueError):
+    """The plate does not cover the picture."""
+
+
+@dataclass(slots=True)
+class Window:
+    """The part of the picture that is compared, in its own pixels."""
+
+    x0: int
+    y0: int
+    x1: int
+    y1: int
+
+
+@dataclass(slots=True)
+class Pair:
+    now: np.ndarray  # uint8, (h, w) or (h, w, 3)
+    old: np.ndarray  # float32, (h, w): the plate as it was scanned, NaN beyond its edge
+    arcsec: float  # per pixel
+    stars: int  # that the two were laid over each other with, 0: only by their written positions
+    miss: float  # typical distance between the two places of a star afterwards, arcsec
+    whole: bool  # False: only the middle of the picture
+
+
+def window(shape: tuple[int, int], arcsec: float, widest: float) -> tuple[Window, float]:
+    """The middle of the picture as far as a square of ``widest`` arcmin covers it in any direction, and the square's side."""
+    h, w = shape
+    diagonal = math.hypot(h, w) * arcsec / 60
+    k = min(1.0, widest / diagonal)
+    a, b = int(w * k), int(h * k)
+    x, y = (w - a) // 4 * 2, (h - b) // 4 * 2  # even, so that the colours of a raw photo stay in order
+    return Window(x, y, x + a, y + b), min(widest, diagonal * k * 1.02 + 1.0)
+
+
+def plate_picture(old: np.ndarray, brightness: float) -> np.ndarray:
+    """The plate for the screen. ``brightness`` from 0, where bright nebulae show their inside, to 1, where the faintest stars show."""
+    known = old[np.isfinite(old)][::7]
+    sky = float(np.median(known))
+    noise = 1.4826 * float(np.median(np.abs(known - sky))) or 1.0
+    low, high = sky - 1.5 * noise, max(float(np.percentile(known, 99.97)), sky + 10 * noise)
+    softness = 10 ** (3 * brightness - 1)
+    v = np.clip((np.nan_to_num(old, nan=low) - low) / (high - low), 0, 1)
+    v = v ** (1 + 5 * max(0.0, 0.3 - brightness))
+    return (np.arcsinh(v * softness) / math.asinh(softness) * 255).astype(np.uint8)
+
+
+def lay_over(p: Any, lights: visible.Lights, part: Window, plate: np.ndarray, wcs: Any) -> Pair:
+    """``p``: an ingest.pictures.Picture with a position, ``lights`` what was detected in it."""
+    raw = p.raw[..., part.y0 : part.y1, part.x0 : part.x1]
+    how = ("auto", None, None) if p.white is None else ("linear", 0.0, p.white)
+    shown = display.stretch_to_u8(raw, p.bayer, MAX_SIDE, *how)
+    now = shown.data
+    h, w = now.shape[:2]
+    gx, gy = np.arange(0, w + STEP, STEP, float), np.arange(0, h + STEP, STEP, float)
+    mx, my = np.meshgrid(gx, gy)
+    ra, dec = p.sky_at(mx * shown.scale + shown.offset + part.x0, my * shown.scale + shown.offset + part.y0)
+    px, py = wcs.all_world2pix(ra, dec, 0)
+    arcsec = p.scale * shown.scale
+
+    fix, stars, miss = _by_stars(p, lights, part, plate, wcs)
+    px, py = fix[0, 0] * px + fix[0, 1] * py + fix[0, 2], fix[1, 0] * px + fix[1, 1] * py + fix[1, 2]
+    rows, cols = np.mgrid[0:h, 0:w].astype(np.float32) / STEP
+    fine = [map_coordinates(g.astype(np.float32), (rows, cols), order=1) for g in (py, px)]
+    old = map_coordinates(plate, fine, order=1, cval=np.nan)
+    if np.isfinite(old).mean() < 0.2:
+        raise NothingShared
+    return Pair(np.ascontiguousarray(now), old, arcsec, stars, miss, raw.shape == p.raw.shape)
+
+
+def _by_stars(p: Any, lights: visible.Lights, part: Window, plate: np.ndarray, wcs: Any) -> tuple[np.ndarray, int, float]:
+    """What to change in plate pixels, how many stars say so, and how well they agree (arcsec)."""
+    keep = np.array([[1.0, 0, 0], [0, 1.0, 0]])
+    inside = (lights.x > part.x0) & (lights.x < part.x1) & (lights.y > part.y0) & (lights.y < part.y1)
+    if np.isfinite(lights.typical):
+        inside &= lights.width < 2 * lights.typical  # nebulae and galaxies are no use here
+    old = visible.detect(plate.copy())
+    ours, theirs = np.flatnonzero(inside), np.flatnonzero(old.width < 2 * old.typical) if np.isfinite(old.typical) else np.arange(len(old.x))
+    if len(ours) < FEWEST or len(theirs) < FEWEST:
+        return keep, 0, float("nan")
+    a = np.column_stack(wcs.all_world2pix(*p.sky_at(lights.x[ours], lights.y[ours]), 0))
+    b = np.column_stack([old.x[theirs], old.y[theirs]])
+    scale = 3600 * math.sqrt(abs(np.linalg.det(wcs.pixel_scale_matrix)))
+    tree = cKDTree(b)
+    shift = _shift(a, b, REACH / scale)
+    fix = np.column_stack([np.eye(2), shift])
+    used, miss = 0, float("nan")
+    for reach in (3.0, 2.5, 2.0, 2.0):
+        moved = a @ fix[:, :2].T + fix[:, 2]
+        d, at = tree.query(moved, distance_upper_bound=reach / scale)
+        good = np.isfinite(d)
+        if good.sum() < FEWEST:
+            return keep, 0, float("nan")
+        used, miss = int(good.sum()), float(np.median(d[good])) * scale
+        if used >= 3 * FEWEST:
+            design = np.column_stack([a[good], np.ones(used)])
+            fix = np.linalg.lstsq(design, b[at[good]], rcond=None)[0].T
+        else:
+            fix = np.column_stack([np.eye(2), np.median(b[at[good]] - a[good], axis=0)])
+    return fix, used, miss
+
+
+def _shift(a: np.ndarray, b: np.ndarray, reach: float) -> np.ndarray:
+    """The shift from ``a`` to ``b`` that most pairs agree on."""
+    pairs = cKDTree(a).sparse_distance_matrix(cKDTree(b), reach, output_type="ndarray")
+    if len(pairs) < FEWEST:
+        return np.zeros(2)
+    d = b[pairs["j"]] - a[pairs["i"]]
+    tree = cKDTree(d)
+    n = tree.query_ball_point(d, reach / 6, return_length=True)
+    return np.median(d[tree.query_ball_point(d[int(np.argmax(n))], reach / 6)], axis=0)

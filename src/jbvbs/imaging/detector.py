@@ -671,7 +671,7 @@ class PixelLibrary:
         extra = None if fallback is None else [[round(float(v), 4) for v in row] for row in fallback]
         parts = [PIXELS_VERSION, PRODUCTS_VERSION, bool(e.bayer_pattern), e.hdu_index, e.egain, extra]
         tag = hashlib.blake2b(json.dumps(parts).encode(), digest_size=6).hexdigest()
-        return self._cache.path("pixels", f"{e.content_id}-{tag}.npz")
+        return self._cache.path("pixels", f"{e.pixels_id}-{tag}.npz")  # the raw pixels, but judged with measured stars
 
     def frame(
         self, e: Exposure, p: FrameProducts, fallback: np.ndarray | None, check: Check, alone: bool = False

@@ -217,7 +217,7 @@ def look_for_nights(
     if base.ra_deg is None or base.dec_deg is None:
         return (
             "Other nights are found by the star's place in the sky, and these exposures do not say where they point exactly. "
-            "Settings, Analysis can work it out with the free program ASTAP."
+            "\"Find sky positions\" on the Datasets page can work it out from the stars."
         )
     ra, dec = base.ra_deg, base.dec_deg
     names = {d.id: d.name for d in store.datasets()}

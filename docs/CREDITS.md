@@ -97,12 +97,35 @@ under Solar, three dots, Credits. None of these organisations has checked or end
 - `gaia_s_cnc.tsv`, `gcvs_rows.tsv`, `vsx_rows.tsv`, `deepsky_*.json`: short excerpts of catalogues, from VizieR (CDS, Strasbourg): Gaia (ESA, DPAC),
   the General Catalogue of Variable Stars, the AAVSO International Variable Star Index and the catalogues named inside.
 
+# Sky pictures on the Deep Sky page
+None of them is part of the app: each is fetched when it is needed and kept on that computer.
+
+- **Then and now:** The Digitized Sky Surveys were produced at the Space Telescope Science Institute under U.S. Government grant NAG W-2166. The images are based on
+  photographic data obtained using the Oschin Schmidt Telescope on Palomar Mountain and the UK Schmidt Telescope. The plates of the 1950s are from the National Geographic
+  Society and Palomar Observatory Sky Survey (POSS-I), made by the California Institute of Technology with grants from the National Geographic Society. <https://archive.stsci.edu/dss/>
+- **Framing:** the colour version of the Digitized Sky Survey by CDS and AAO, through the service hips2fits of CDS, Strasbourg.
+
 # The Tonight page
 
 - Galaxies, nebulae and clusters: OpenNGC by Mattia Verga, <https://github.com/mattiaverga/OpenNGC>, under
   [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The file `src/jbvbs/planning/data/targets.json` is under the same licence.
 - Changed: a selection of 474 objects, made by `tools/pack_targets.py`, with fewer columns, rounded positions and four names added or replaced.
 - Transits and eclipses: the same lists as on the Sky events page.
+- The same objects are used by "Pick a target" on the Deep Sky page, with the direction in which they lie, also from OpenNGC.
+- Clouds: weather data by [Open-Meteo.com](https://open-meteo.com), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Averages and words are ours.
+  Its free service is for non-commercial use, which this application is.
+
+# Built-in stars for finding sky positions
+
+`src/jbvbs/catalogues/data/stars.npz`: places and brightnesses of 4.4 million stars from Gaia DR3, moved to 2025 with their own motions, made by
+`tools/pack_stars.py`. This work has made use of data from the European Space Agency (ESA) mission [Gaia](https://www.cosmos.esa.int/gaia), processed by
+the Gaia Data Processing and Analysis Consortium ([DPAC](https://www.cosmos.esa.int/web/gaia/dpac/consortium)). Funding for the DPAC has been provided by
+national institutions, in particular the institutions participating in the Gaia Multilateral Agreement.
+
+# Names of satellites
+
+- Orbits: SatChecker, IAU Centre for the Protection of the Dark and Quiet Sky from Satellite Constellation Interference, <https://satchecker.readthedocs.io>,
+  from CelesTrak and Space-Track. `tests/data/passes.json` holds twelve of them with its own predictions, `tests/data/forecast.json` one answer of Open-Meteo.
 
 # The Lunar page
 

@@ -24,9 +24,12 @@ class Settings:
     online_enabled: bool = False  # catalogue lookups are strictly opt-in
     catalogue_cache_days: int = 30
     auto_identify: bool = True  # look new variable stars and transits up after an analysis, when lookups are allowed
+    weather_enabled: bool = False  # the cloud forecast on the Tonight page; it sends the rounded place, so it is asked for by itself
     update_checks: bool = False  # look for a new version at every start; separate from the lookups above
     update_asked: bool = False
-    # Plate solving with a separately installed ASTAP. Empty = look in the usual places.
+    # Finding sky positions: "own" tries the built-in star matching first, "astap" the program ASTAP. The other one is the backup.
+    solver: str = "own"
+    # A separately installed ASTAP. Empty = look in the usual places.
     astap_path: str = ""
     # Session grouping
     session_gap_hours: float = 4.0

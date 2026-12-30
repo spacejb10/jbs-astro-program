@@ -132,16 +132,35 @@ def run_job(job: Job, queue: Any, cancel: Any) -> None:
 
 def _import(job: ImportJob, rep: Reporter, cfg: settings.Settings) -> dict[str, Any]:
     from ..core.store import Store
+    from ..ingest import calibration
     from ..ingest.scanner import import_paths
 
-    r = import_paths(Store(), job.dataset_id, job.paths, job.recursive, cfg, rep.progress, rep.cancelled)
-    return {
-        "added": r.added,
-        "duplicates": r.duplicates,
-        "relinked": r.relinked,
-        "failed": r.failed,
-        "warnings": r.warnings,
+    store = Store()
+    steps: list[tuple[str | None, list[str]]] = [*job.calibration.items()]  # first, so that their kind is known
+    if job.paths or not steps:
+        steps.append((None, job.paths))
+    results, seen = [], set()
+    parts = len(steps) + job.calibrate
+
+    def part(i: int) -> Callable[[float, str], None]:
+        return lambda f, m: rep.progress((i + f) / parts, m)
+
+    for i, (kind, where) in enumerate(steps):
+        r = import_paths(store, job.dataset_id, where, job.recursive, cfg, part(i), rep.cancelled, kind, seen)
+        results.append(r)
+        seen |= r.files
+    payload: dict[str, Any] = {
+        "added": sum(r.added for r in results),
+        "duplicates": sum(r.duplicates for r in results),
+        "relinked": sum(r.relinked for r in results),
+        "failed": [f for r in results for f in r.failed],
+        "warnings": [w for r in results for w in r.warnings],
     }
+    if job.calibrate:
+        done = calibration.prepare(store, job.dataset_id, part(len(steps)), rep.cancelled)
+        payload["calibrated"] = {"used": done.used, "lights": done.lights, "kinds": done.kinds, "messages": done.messages}
+        payload["warnings"] += done.messages
+    return payload
 
 
 def _report(job: ReportJob, rep: Reporter, cfg: settings.Settings) -> dict[str, Any]:
@@ -170,10 +189,26 @@ def _catalogue(job: CatalogueJob, rep: Reporter, cfg: settings.Settings) -> dict
 
 
 def _plate_solve(job: PlateSolveJob, rep: Reporter, cfg: settings.Settings) -> dict[str, Any]:
+    from ..catalogues import skies, solver
+    from ..catalogues.client import Client
     from ..core.store import Store
-    from ..ingest.platesolve import solve_dataset
+    from ..imaging.products import ProductStore
 
-    return solve_dataset(Store(), job.dataset_id, cfg, rep.progress, rep.cancelled)
+    store = Store()
+
+    def check() -> None:
+        if rep.cancelled():
+            raise Cancelled
+        cfg.online_enabled = cfg.online_enabled and settings.load().online_enabled
+
+    client, memory = Client(store, cfg, check), solver.Memory()
+    products = ProductStore(cfg, paths.cache_dir(), store, rep.cancelled)
+    try:
+        return skies.solve_dataset(
+            store, job.dataset_id, cfg, products, rep.progress, rep.cancelled, lambda e, at: solver.solve(e, at, client, check, memory)
+        )
+    finally:
+        products.close()
 
 
 IDENTIFIED = (Category.VARIABLE_STAR, Category.TRANSIT)

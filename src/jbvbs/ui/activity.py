@@ -132,5 +132,5 @@ def details_of(info: JobInfo) -> str:
         lines += [f"{path}\n    {reason}" for path, reason in info.payload.get("failed", [])]
     lines += [str(w) for w in [*info.payload.get("warnings", []), *info.warnings]]
     if lines and isinstance(info.job, ImportJob) and info.payload.get("failed"):
-        lines.insert(0, f"{fmt.count(len(info.payload['failed']), 'file')} could not be read:")
+        lines.insert(0, f"{fmt.count(len(info.payload['failed']), 'file')} could not be used:")
     return "\n".join(lines)

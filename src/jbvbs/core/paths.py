@@ -49,6 +49,11 @@ def cache_dir() -> Path:
     return _sub("cache")
 
 
+def calibration_dir() -> Path:
+    """Prepared darks, flats and bias frames that exposures rely on. Made from the user's files."""
+    return _sub("calibration")
+
+
 def runs_dir() -> Path:
     """Artefacts belonging to stored analysis runs: not regenerable without re-running."""
     return _sub("runs")

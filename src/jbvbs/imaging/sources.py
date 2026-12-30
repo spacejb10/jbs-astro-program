@@ -217,7 +217,7 @@ def measure_frame(frame: Frame) -> tuple[FrameProducts, list[str]]:
     del work, ignore
     # EGAIN normally refers to native ADC units, so padded 12/14-bit values need it divided by the padding factor.
     # Where a program already did that, the errors come out too large rather than too small.
-    step = adu_step(data, frame.scale == 2 and frame.plane == "G") or 1
+    step = frame.step or adu_step(data, frame.scale == 2 and frame.plane == "G") or 1
     step = step if step in NATIVE_STEPS else 1
     gain = plane_gain(frame.exposure, frame.plane)
     found = detect(

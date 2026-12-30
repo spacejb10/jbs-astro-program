@@ -1,4 +1,5 @@
-"""Sky coordinates for exposures whose header holds none, found by ASTAP: a separate, free program the user installs.
+"""Sky coordinates for exposures whose header holds none, found by the application itself (``catalogues/solver.py``, handed in as ``own``)
+or by ASTAP: a separate, free program the user can install. Each stands in for the other.
 
 The original files are only ever read. ASTAP writes its answer to a temporary folder of this application, and the
 few numbers that make up a solution are stored beside the exposure's record, marked with where they came from.
@@ -14,7 +15,7 @@ import subprocess
 import tempfile
 import time
 import warnings
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -35,14 +36,21 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("jbvbs.platesolve")
 
+Position = tuple[float, float]
+Own = Callable[[Exposure, Position | None], tuple[dict[str, Any] | None, str]]  # (solution or None, the reason if None)
+ASTAP_KNOWS_MORE = "ASTAP, a free program, may still manage these: it knows many more stars. Settings, Analysis says how to use it."
+
 HOME_PAGE = "https://www.hnsky.org/astap.htm"
-INSTALL = f"Get ASTAP (free) from {HOME_PAGE}: install the program and also its D05 star database."
+INSTALL = (
+    f"Get ASTAP (free) from {HOME_PAGE}: install the program and also a star database: D05 for a field of "
+    "view above 0.6 degrees, D20 or D50 for a smaller one."
+)
 NO_PROGRAM = (
     "ASTAP was not found on this computer. It is needed to work out sky coordinates for exposures that have none. "
     f"{INSTALL} If it is already installed, enter its location in Settings."
 )
 NO_DATABASE = (
-    f"ASTAP is installed, but its star database is missing or damaged. Get the D05 database from {HOME_PAGE} and "
+    f"ASTAP is installed, but its star database is missing or damaged. Get the D05 or D20 database from {HOME_PAGE} and "
     "install it in the same folder as ASTAP."
 )
 
@@ -353,11 +361,26 @@ def solve_exposure(
     return None, reason
 
 
+def _with_astap(
+    e: Exposure, exe: Path, database: Path | None, position: Position | None, only_near: bool, cancelled: Callable[[], bool]
+) -> tuple[dict[str, Any] | None, str]:
+    tries = attempts(position, is_raw_name(e.path) and not (e.focal_length_mm and e.pixel_size_um))
+    if only_near:
+        tries = [a for a in tries if a.radius <= NEAR_DEG]
+    if not tries:
+        return None, "Not tried with ASTAP: the file records no position, and similar exposures could not be solved either."
+    return solve_exposure(e, exe, database, tries, cancelled)
+
+
 def _text(path: Path) -> str:
     try:
         return path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
+
+
+def _setup(e: Exposure) -> tuple:
+    return e.camera, e.width, e.height, e.focal_length_mm, e.object_name
 
 
 def solve_dataset(
@@ -366,36 +389,42 @@ def solve_dataset(
     settings: Settings,
     progress: Callable[[float, str], None],
     cancelled: Callable[[], bool],
+    own: Own | None = None,
+    only: Collection[int] | None = None,
 ) -> dict[str, Any]:
-    """Solve every light exposure without usable sky coordinates, one after another. Each result is saved at once."""
+    """Solve every light exposure without usable sky coordinates (or those of ``only``), one after another. Each result is saved at once."""
     lights = store.exposures(dataset_id, include_excluded=False, lights_only=True)
-    todo = [e for e in lights if plate_solution(e) is None]
+    todo = [e for e in lights if (only is None or e.id in only) and plate_solution(e) is None]
     out: dict[str, Any] = {"solved": 0, "already": len(lights) - len(todo), "failed": [], "messages": []}
     if not todo:
         return out
     exe = find_astap(settings)
-    if exe is None:
+    if exe is None and own is None:
         raise JbvbsError(NO_PROGRAM)
-    database = find_database(exe)
+    database = find_database(exe) if exe is not None else None
+    used: set[str] = set()
     known: dict[tuple, tuple[float, float]] = {}  # set-up -> where it pointed last
+    for e in lights:
+        if e.solution and plate_solution(e) is not None:
+            known[_setup(e)] = (e.solution["cards"]["CRVAL1"], e.solution["cards"]["CRVAL2"])
     failures: dict[tuple, int] = {}
     for i, e in enumerate(todo):
         if cancelled():
             raise Cancelled("Cancelled by the user.")
         progress(i / len(todo), f"Finding sky coordinates of {e.name}")
-        setup = (e.camera, e.width, e.height, e.focal_length_mm, e.object_name)
+        setup = _setup(e)
         position = known.get(setup)
         if e.ra_deg is not None and e.dec_deg is not None:
             position = (e.ra_deg, e.dec_deg)
-        unknown_scale = is_raw_name(e.path) and not (e.focal_length_mm and e.pixel_size_um)
-        tries = attempts(position, unknown_scale)
-        if setup in known or failures.get(setup, 0) >= MAX_LONG_FAILURES:
-            tries = [a for a in tries if a.radius <= NEAR_DEG]
-        if not tries:
-            why = "Not tried: the file records no position, and similar exposures could not be solved either."
-            out["failed"].append([e.name, why])
-            continue
-        solution, reason = solve_exposure(e, exe, database, tries, cancelled)
+        solution, reason = None, ""
+        if own is not None and (settings.solver != "astap" or exe is None):
+            solution, reason = own(e, position)
+        if solution is None and exe is not None:
+            solution, theirs = _with_astap(e, exe, database, position, setup in known or failures.get(setup, 0) >= MAX_LONG_FAILURES, cancelled)
+            reason = f"{reason} {theirs}".strip()
+            if solution is None and own is not None and settings.solver == "astap":
+                solution, mine = own(e, position)
+                reason = f"{reason} {mine}".strip()
         if solution is None:
             out["failed"].append([e.name, reason])
             failures[setup] = failures.get(setup, 0) + 1
@@ -404,10 +433,13 @@ def solve_dataset(
         store.set_plate_solution(e.id, solution)
         out["solved"] += 1
         known[setup] = (solution["cards"]["CRVAL1"], solution["cards"]["CRVAL2"])
-        if out["solved"] == 1:
+        if solution["source"] not in used:
+            used.add(solution["source"])
             out["messages"].append(
                 f"Solved with {solution['source']}. Positions are estimated to be good to {solution['error_arcsec']:.0f} "
                 "arcsec, worst in the corners. The original files were not changed."
             )
+    if out["failed"] and exe is None:
+        out["messages"].append(ASTAP_KNOWS_MORE)
     progress(1.0, "Sky coordinates finished")
     return out

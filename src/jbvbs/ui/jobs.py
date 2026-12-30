@@ -243,8 +243,21 @@ def import_summary(info: JobInfo) -> str:
     if p.get("relinked"):
         parts.append(f"{p['relinked']:,} found at a new location")
     if p.get("failed"):
-        parts.append(f"{count(len(p['failed']), 'file')} could not be read")
-    return ", ".join(parts) + "."
+        parts.append(f"{count(len(p['failed']), 'file')} could not be used")
+    return ", ".join(parts) + "." + calibration_summary(p)
+
+
+def calibration_summary(payload: dict[str, Any]) -> str:
+    """How far the calibration frames could be used. Empty when there are none."""
+    from .format import count
+
+    c = payload.get("calibrated") or {}
+    words = {"dark": "darks", "flat": "flats", "bias": "bias frames"}
+    if c.get("used"):
+        kinds = [words[k] for k in words if k in c["kinds"]]
+        listed = " and ".join([", ".join(kinds[:-1]), kinds[-1]] if len(kinds) > 1 else kinds)
+        return f" {count(c['used'], 'exposure')} will be cleaned with {listed} when an analysis runs."
+    return " The calibration frames could not be used." if c.get("messages") else ""
 
 
 def solve_summary(info: JobInfo) -> str:

@@ -752,7 +752,7 @@ def build_photometry(
             unreadable += 1
             continue
         if gains is None:
-            step = adu_step(frame.data, plane_is_mean)
+            step = frame.step or adu_step(frame.data, plane_is_mean)
             sample = np.ravel(frame.data)[:: max(1, frame.data.size // 200000)]
             low = float(np.nanpercentile(sample, 0.1))  # near the darkest sky: a lower limit to the true sky signal
             bound = float((sky[j] - low) / sky_rms[j] ** 2) if sky_rms[j] > 0 else None

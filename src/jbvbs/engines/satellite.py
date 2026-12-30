@@ -318,8 +318,8 @@ class SatelliteEngine(Engine):
             limitations=[
                 "Tried on one night of one camera so far.",
                 "A weak trail in front of a bright nebula or galaxy may be counted as uncertain instead of being listed.",
-                "The satellite is not identified. That needs its orbital elements for the date, an accurate observing "
-                "site and a clock good to about a second.",
+                "The satellite is not named here. Check catalogues does that afterwards, for exposures with a plate solution, a place "
+                "and a time.",
                 "Trails that follow a pixel row or column to within a few hundredths of a degree over most of the frame "
                 "are removed together with sensor banding.",
                 "Curved, very short and very wide (strongly out of focus) trails can be missed.",
@@ -835,8 +835,8 @@ class SatelliteEngine(Engine):
             alternatives=self._alternatives(t.kind, f),
             follow_up=[
                 "Look at the trail in the viewer: dashes, colour changes or parallel lines point to an aircraft.",
-                "To identify a satellite, compare with orbital elements from the same date (for example from "
-                "Heavens-Above or Space-Track), using your site and the exact start time of the exposure.",
+                "Press Check catalogues to compare the trail with the known satellites of that night. It needs a plate solution, "
+                "your place and a clock that is right.",
                 "Exclude or clip the affected frame when stacking.",
             ],
             ra_deg=ra,

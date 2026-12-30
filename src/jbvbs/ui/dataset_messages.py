@@ -72,8 +72,8 @@ class DatasetMessages(QWidget):
             self.imports.show_message("error", f"The import stopped. {info.message}", ("Try again", self._repeat_import))
         elif info.outcome == EventKind.CANCELLED:
             self.imports.show_message("info", f"Import cancelled. {info.message}", ("Import again", self._repeat_import))
-        elif info.payload.get("failed"):
-            self.imports.show_message("warn", f"{info.label}: {import_summary(info)}", ("Show files", self.show_files))
+        elif info.payload.get("failed") or (info.payload.get("calibrated") or {}).get("messages"):
+            self.imports.show_message("warn", f"{info.label}: {import_summary(info)}", ("Show details", self.show_files))
         else:
             self.imports.show_message("good", f"{info.label}: {import_summary(info)}")
             self._good_news.start()
@@ -110,7 +110,7 @@ class DatasetMessages(QWidget):
             self.sky.show_message(
                 "warn",
                 f"{fmt.count(self._lost, 'exposure')} {does} not say where in the sky the picture is, so stars in them "
-                "have pixel positions only and cannot be looked up. The free program ASTAP can work the positions out.",
+                "have pixel positions only and cannot be looked up. The positions can be worked out from the pattern of the stars.",
                 ("Find sky positions", self.find_sky),
             )
         else:

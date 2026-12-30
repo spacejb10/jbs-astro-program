@@ -343,6 +343,8 @@ def by_interest(items: Iterable[Candidate]) -> list[Candidate]:
 
 def seen_in(c: Candidate) -> str:
     """Exposures, not positions: a defect map holds many positions in one exposure."""
+    if c.extra.get("added_up"):
+        return f"the sum of {c.extra['added_up']} exposures, not in a single one"
     n, places = len({s.exposure_id for s in c.sightings}), len(c.sightings)
     text = tx.count(n, "exposure")
     return text if places == n else f"{text}, {places:,} positions"
@@ -379,7 +381,8 @@ def _observations(d: Data, lim: Limits) -> list[Block]:
         return [*out, Para(tx.NO_DATA)]
     lights = [e for e in ex if e.is_light and not e.excluded and not e.is_stack]
     timed = [e.exposure_s for e in lights if e.exposure_s is not None]
-    starts = sorted(e.date_obs for e in ex if e.date_obs)
+    starts = sorted(e.date_obs for e in ex if e.date_obs and e.is_light)  # darks are often taken on another day
+    dateless = sum(not e.date_obs for e in ex)
     pointing = [(e.ra_deg, e.dec_deg) for e in ex if e.ra_deg is not None and e.dec_deg is not None]
     site = next(((e.site_lat_deg, e.site_lon_deg) for e in ex if e.site_lat_deg is not None and e.site_lon_deg is not None), None)
     total = _hours(sum(timed)) if timed else tx.NOT_RECORDED
@@ -405,12 +408,13 @@ def _observations(d: Data, lim: Limits) -> list[Block]:
         Facts([
             ("First exposure started", f"{tx.date_time(starts[0])} UTC" if starts else tx.NOT_RECORDED),
             ("Last exposure started", f"{tx.date_time(starts[-1])} UTC" if starts else tx.NOT_RECORDED),
-            ("Exposures without a time", f"{len(ex) - len(starts):,}"),
+            ("Exposures without a time", f"{dateless:,}"),
             ("Frame types", _tally(e.image_type for e in ex)),
             ("Filters", _tally(e.filter for e in ex)),
             ("Object", _tally(e.object_name for e in ex)),
             ("Pointing of the first exposure", f"RA {pointing[0][0]:.5f}°, Dec {pointing[0][1]:+.5f}°" if pointing else tx.NOT_RECORDED),
             ("Light exposure time (calculated)", total),
+            ("Calibration frames", _calibration(lights)),
         ]),
     ]  # fmt: skip
     named = [s for s in d.sessions if s.n_exposures]
@@ -420,6 +424,13 @@ def _observations(d: Data, lim: Limits) -> list[Block]:
                 _table(["Session", "First start (UTC)", "Last start (UTC)", "Exposures"], rows, lim.rows, "sessions")]  # fmt: skip
     out += _exposure_tables(ex, lim)
     return out
+
+
+def _calibration(lights: list[Exposure]) -> str:
+    cleaned = [e.calibration["text"] for e in lights if e.calibration]
+    if not cleaned:
+        return "None used by this application"
+    return f"Used for {len(cleaned):,} of {len(lights):,} light exposures at the time of this report ({_tally(cleaned)})"
 
 
 def _exposure_tables(ex: list[Exposure], lim: Limits) -> list[Block]:

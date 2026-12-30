@@ -259,6 +259,20 @@ def test_a_solution_is_remembered_and_the_file_is_not_touched(tmp_path, monkeypa
     assert p.wcs is not None and pictures.open_picture(path).wcs is not None and path.read_bytes() == before
 
 
+def test_the_built_in_way_can_read_the_copy_it_gets(tmp_path, monkeypatch):
+    """The copy is another file than the picture, with another size, one plane and no calibration."""
+    from jbvbs.ingest.reader import read_plane
+
+    monkeypatch.setattr(platesolve, "find_astap", lambda _s: None)
+
+    def own(e, _at):
+        assert read_plane(e).data.shape == (e.height, e.width)
+        return {"cards": dict(CARDS), "source": "own", "error_arcsec": 2.0}, ""
+
+    p = pictures.solve(pictures.open_picture(picture_file(tmp_path, CTYPE1="", CTYPE2="")), Settings(), own=own)
+    assert p.wcs is not None
+
+
 # ---- stacks stay out of brightness measurements ------------------------------------------------
 def test_stacks_are_never_measured():
     from jbvbs.photometry.measure import build_photometry

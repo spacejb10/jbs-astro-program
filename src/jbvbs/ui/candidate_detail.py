@@ -5,13 +5,14 @@ One plain sentence comes first, then the picture. The numbers behind it wait und
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from PySide6.QtCore import QSize, Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QGridLayout, QVBoxLayout, QWidget
+from PySide6.QtGui import QDesktopServices, QImage, QPixmap
+from PySide6.QtWidgets import QGridLayout, QLabel, QVBoxLayout, QWidget
 
 from ..core.models import Candidate, Category, Exposure, HistoryEntry, LightCurve, Measurement, Provenance
 from ..reporting import identity as idn
@@ -37,6 +38,22 @@ from .widgets import (
     plain_tip,
     row,
 )
+
+
+def stack_picture(c: Candidate, side: int = 180) -> QPixmap | None:
+    """The sum of the exposures that the faint search keeps with a finding."""
+    kept = c.extra.get("stack")
+    if not isinstance(kept, dict):
+        return None
+    try:
+        n, grey = int(kept["side"]), base64.b64decode(kept["grey"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if len(grey) != n * n:
+        return None
+    image = QPixmap.fromImage(QImage(grey, n, n, n, QImage.Format.Format_Grayscale8))
+    return image.scaled(side, side, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+
 
 # Things in the sky, which a catalogue could know. The others come from the camera, the air or something passing by.
 SKY = (Category.VARIABLE_STAR, Category.TRANSIT, Category.MOVING_OBJECT, Category.TRANSIENT, Category.ANOMALY)
@@ -78,7 +95,7 @@ def catalogue_blocker(c: Candidate, online: bool) -> str | None:
     if sky_position(c) is None:
         return (
             "This candidate has no sky coordinates, because its exposures hold no usable plate solution. The Datasets "
-            "page can work one out if the free program ASTAP is installed. Run the analysis again afterwards."
+            "page can work one out from the stars. Run the analysis again afterwards."
         )
     if not online:
         return "Online lookups are switched off. You can allow them in Settings, which also says what is sent."
@@ -247,7 +264,14 @@ class DetailView(Scroll):
             parts.append(plot)
         facts = QWidget()
         line = f"Seen in {seen_in(c)}, {time_span(c)}." if c.sightings else "Not tied to an exposure."
-        facts.setLayout(column(label(line, "dim", wrap=True, selectable=True), None, spacing=theme.S3))
+        lines: list[Any] = [label(line, "dim", wrap=True, selectable=True)]
+        if (stack := stack_picture(c)) is not None:
+            shown = QLabel()
+            shown.setPixmap(stack)
+            shown.setAccessibleName("The exposures added up along the motion")
+            note = "All exposures added up along its motion: the dot in the middle is the object. The pictures of single exposures show only its calculated place."
+            lines.append(row(shown, label(note, "dim", wrap=True), spacing=theme.S4))
+        facts.setLayout(column(*lines, None, spacing=theme.S3))
         placed = [s for s in c.sightings if centre_and_half(s) is not None and s.exposure_id in self.exposures]
         if placed:
             strip = CutoutStrip(self.ctx)

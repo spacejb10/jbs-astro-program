@@ -36,6 +36,10 @@ else goes through jobs. The two for Blink only read, and run in a background thr
   ImportSummary(added, duplicates, relinked, failed: list[tuple[path, reason]], warnings)`; groups new
   exposures into sessions by time gap.
 
+* `ingest/calibration.py`: `prepare(store, dataset_id, progress, cancelled) -> Outcome` combines darks, flats and bias frames into the folder
+  `calibration` of the application data and writes `Exposure.calibration`; `apply(raw, exposure)` is called by `read_plane` only. `read_raw`
+  always gives the stored pixels. Anything kept on disk that depends on measured pixels is named with `Exposure.pixels_id`, not `content_id`.
+
 ## imaging
 * `imaging/products.py`: `ProductStore(settings, cache_dir, store, cancelled)` with
   * `frame(exposure, plane=None) -> Frame` (most recent one kept; caller may not modify in place)
@@ -72,11 +76,16 @@ else goes through jobs. The two for Blink only read, and run in a background thr
 
 ## engines
 One file each, class name as in `engines/registry.py`.
+`engines/faint_movers.py`: adding up along motions, numpy only, `search(maps, slow, fast) -> Outcome`; used by `engines/moving.py`.
 `engines/combine.py`: `merge_duplicates(store, dataset_id, parent_run_id)`.
 
 ## catalogues
 * `catalogues/crossmatch.py`: `crossmatch_candidates(store, candidate_ids, settings, progress) -> dict`; adds
   Evidence with provenance CATALOGUE. Respects `settings.online_enabled`; cached results work offline.
+* `catalogues/passing.py`: `orbits(client, jd)` (one download per night, kept in the cache), `compare(orbits, trail, lat, lon, elevation) -> Match`. The result
+  is stored by `crossmatch.py` in `extra["satellites"]`; never store the distance to the satellite, it tells the place.
+* `planning/forecast.py`: clouds from Open-Meteo, `fetch(store, settings, site)`, only with `settings.weather_enabled`. The only request that holds a place (0.1 degrees).
+* `catalogues/survey.py`: sky pictures, `colour(client, ra, dec, degrees)` and `oldest(client, ra, dec, arcmin) -> Plate`; only a place in the sky is sent. Kept in the data folder.
 * `catalogues/links.py`: `links_for(ra_deg, dec_deg, jd) -> list[(label, url)]`, no network.
 
 ## reporting
@@ -125,4 +134,7 @@ verdict: consistent | inconsistent | insufficient_coverage | uncertain_ephemeris
 
 `Exposure.solution` is a plate solution made by this application. `imaging.products.celestial_wcs` prefers a valid header
 solution and falls back to it. `ingest/platesolve.py`: `find_astap(settings) -> Path | None`,
-`solve_dataset(store, dataset_id, settings, progress, cancelled) -> {"solved": n, "already": n, "failed": [[file, reason]], "messages": []}`.
+`solve_dataset(store, dataset_id, settings, progress, cancelled, own) -> {"solved": n, "already": n, "failed": [[file, reason]], "messages": []}`.
+`own(exposure, position) -> (solution | None, reason)` is the built-in way, `catalogues/solver.py`, handed in by the worker because `ingest` may not
+import it. The worker calls `catalogues/skies.py`, which solves two exposures of
+each group and carries the rest over from the alignment (`ProductStore.register`); such a solution also has `"from"`: file name. `Settings.solver`: `"own"` or `"astap"` first. The stars are in `catalogues/data/stars.npz`, made by `tools/pack_stars.py`.

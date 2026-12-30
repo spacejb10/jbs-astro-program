@@ -52,7 +52,7 @@ def main(*files: str) -> None:
             name = {"C": "Caldwell"}.get(m[1], m[1]) + f" {int(m[2])}{m[3]}" if m else r["Name"]
             fame = 3 if messier else 2 if common else 1 if caldwell else 0
             out.append([messier or name, name if messier else "", common, kind, round(degrees(r["RA"]) * 15, 4), round(degrees(r["Dec"]), 4), size,
-                        number(r["MinAx"]), mag, fame])  # fmt: skip
+                        number(r["MinAx"]), mag, fame, number(r["PosAng"])])  # fmt: skip
     out.sort(key=lambda r: (-r[9], r[0]))
     target = Path(__file__).parents[1] / "src/jbvbs/planning/data/targets.json"
     target.write_text("[\n" + ",\n".join(json.dumps(r, ensure_ascii=False) for r in out) + "\n]\n", encoding="utf-8", newline="\n")

@@ -54,7 +54,8 @@ def test_the_asteroid_question_holds_no_exact_position(store):
 def test_settings_name_every_service():
     from jbvbs.ui.settings_page import ONLINE_TEXT
 
-    assert "projectpluto.com" in " ".join(ONLINE_TEXT)
+    text = " ".join(ONLINE_TEXT)
+    assert "projectpluto.com" in text and "SatChecker" in text and "cloud forecast" in text
 
 
 # ---- what people share -----------------------------------------------------------------------------------

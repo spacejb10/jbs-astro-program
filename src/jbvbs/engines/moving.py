@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import numpy as np
+import psutil
 from scipy.spatial import cKDTree
 from scipy.stats import chi2, poisson
 
@@ -37,7 +38,8 @@ from ..imaging.residuals import (
     optional,
 )
 from ..imaging.sources import clean_stars
-from ..imaging.types import FrameGroup
+from ..imaging.types import FrameGroup, Master
+from . import faint_movers as faint
 from .base import AnalysisContext, Engine, Param
 from .common import report_frames
 
@@ -449,7 +451,7 @@ def split_sessions(jd: np.ndarray, gap_hours: float) -> list[np.ndarray]:
 
 class MovingObjectEngine(Engine):
     key = "moving_object"
-    version = "1.2"
+    version = "1.3"
     title = "Moving objects"
     summary = "Finds faint objects that move in a straight line at constant speed, such as asteroids and comets."
     description = (
@@ -457,7 +459,8 @@ class MovingObjectEngine(Engine):
         "sensor defects and the surroundings of saturated stars. The module then looks for detections in different "
         "exposures that lie on one straight path at one constant speed, using the exposure times. How many are needed "
         "depends on how many unexplained detections there are, so that chance alignments are unlikely. Each track is "
-        "checked for sensor drift, missing detections, brightness and shape."
+        "checked for sensor drift, missing detections, brightness and shape. If you switch it on, a second, slower search adds "
+        "up all exposures along many possible motions to find objects too faint for any single exposure."
     )
     min_exposures = 4
     params = (
@@ -474,6 +477,11 @@ class MovingObjectEngine(Engine):
               "Used only when neither sky coordinates nor focal length and pixel size are known.", 1.0, 100000.0),
         Param("false_alarms", "Accepted false tracks per session", 0.01,
               "Average number of tracks that unrelated detections may form. Lower is stricter.", 1e-6, 1.0),
+        Param("deep", "Also search for fainter objects (takes longer)", False,
+              "Adds up all exposures of a night along many possible motions, which can show asteroids too faint to see in any one of them. "
+              "Needs at least 10 exposures. Usually takes one to a few minutes more."),
+        Param("deep_max_rate", "Fastest motion for fainter objects (arcsec/min)", 1.2,
+              "Covers most main-belt asteroids. Twice as fast takes four times as long.", 0.05, 10.0),
         Param("max_candidates", "Most tracks to list per session", 50, "The best supported come first.", 1, 500),
     )  # fmt: skip
 
@@ -539,8 +547,12 @@ class MovingObjectEngine(Engine):
         if len(dated) < self.min_exposures:
             raise InsufficientData(f"Only {len(dated)} dated frames could be aligned; {self.min_exposures} are needed.")
         known: KnownSky | None = None
+        master: Master | None = None
         try:
-            known = KnownSky.of(ctx.products.master(group, lambda f, m="": progress(0.4 + 0.4 * f, m)))
+            master = ctx.products.master(group, lambda f, m="": progress(0.4 + 0.4 * f, m))
+            known = KnownSky.of(master)
+            if not ctx.params["deep"]:
+                master = None  # large
             if len(known.sources) == 0:
                 known = None
         except (JbvbsError, MemoryError) as exc:
@@ -566,11 +578,17 @@ class MovingObjectEngine(Engine):
         done = 0
         for s, members in enumerate(sessions):
             name = group.label if len(sessions) == 1 else f"{group.label}, night {s + 1}"
-            progress(0.84 + 0.16 * s / len(sessions), f"Linking detections: {name}")
+            begin, part = 0.84 + 0.16 * s / len(sessions), 0.16 / len(sessions)
+            progress(begin, f"Linking detections: {name}")
             if len(members) < self.min_exposures:
                 out.notes.append(f"{name}: {len(members)} aligned frames are too few to follow motion.")
                 continue
-            done += self._session(ctx, group, left, known, sky, jd, members, name, out)
+            before = len(out.candidates)
+            searched = self._session(ctx, group, left, known, sky, jd, members, name, out)
+            done += searched
+            if searched and ctx.params["deep"]:
+                self._deep(ctx, group, left, master, sky, jd, members, name, out, out.candidates[before:],
+                           lambda f, m="", b=begin, p=part: progress(b + p * (0.1 + 0.9 * f), m))  # fmt: skip
         if not done:
             raise InsufficientData("No single night had enough aligned frames spread over time.")
         return done
@@ -696,6 +714,159 @@ class MovingObjectEngine(Engine):
         shuffled = Points(points.t, index, points.x, points.y, points.err)
         return Linker(shuffled, slow, fast, moved, area, ctx.check_cancelled).search(int(ctx.params["min_detections"]), alarms)
 
+    # ---- fainter objects -------------------------------------------------------------------------------------------
+    def _deep(
+        self, ctx: AnalysisContext, group: FrameGroup, left: Leftovers, master: Master | None, sky: SkyMap, jd: np.ndarray,
+        members: np.ndarray, name: str, out: EngineResult, listed: list[Candidate], progress: Callable[[float, str], None],
+    ) -> None:  # fmt: skip
+        if master is None:
+            out.notes.append(f"{name}: fainter objects could not be searched for without a combined image.")
+            return
+        if len(members) < faint.FEWEST:
+            out.notes.append(f"{name}: {len(members)} exposures are too few to search for fainter objects; {faint.FEWEST} are needed.")
+            return
+        middle = (jd[members[0]] + jd[members[-1]]) / 2
+        t = (jd[members] - middle) * 1440.0
+        arc = float(np.ptp(t))
+        slow, fast, _ = self._limits(ctx, left, members, arc, sky)
+        slow = max(slow, 3 * left.fwhm / arc)  # slower ones are part of the combined image
+        if sky.arcsec_per_px:
+            fast = min(fast, ctx.params["deep_max_rate"] / sky.arcsec_per_px)
+        if fast <= slow:
+            out.notes.append(f"{name}: the session is too short to search for fainter objects that move this slowly.")
+            return
+        products = [left.products[i] for i in members]
+        factors = [left.factors[i].value for i in members]
+        rms = np.array([p.bkg_rms * f for p, f in zip(products, factors, strict=True)])
+        level = float(np.median(rms))
+        noise = np.maximum(np.where(np.isfinite(master.std), master.std, level), 0.8 * level).astype(np.float32)
+        blocked = faint.blocked_by_stars(master.mean, level / math.sqrt(master.n_frames), master.count, master.n_frames)
+        step = faint.grid_step(master.mean.shape, left.fwhm, len(members), psutil.virtual_memory().available)
+        most = faint.unit_for(level / rms)
+        maps = []
+        for n, (i, p, f) in enumerate(zip(members, products, factors, strict=True)):
+            progress(0.35 * n / len(members), f"Preparing exposures for the fainter search ({n + 1} of {len(members)})")
+            image = ctx.products.aligned(left.exposures[i], p, f, master.mean.shape)
+            maps.append(faint.whole(faint.snr_map(image, master.mean, noise, blocked, left.fwhm)[::step, ::step], level / rms[n], most))
+        m = faint.Maps(maps, most, level / rms, t, step, left.fwhm / step)
+        found = faint.search(m, slow, fast, ctx.check_cancelled, lambda f, text: progress(0.35 + 0.65 * f, text))
+        unit, factor = ("arcsec/min", sky.arcsec_per_px) if sky.arcsec_per_px else ("raw px/h", left.products[0].scale * 60.0)
+        factor = float(factor or 1.0)
+        for text in found.notes:
+            out.notes.append(f"{name}: in the search for fainter objects, {text}.")
+        new, again, fixed = [], 0, 0
+        for v in found.movers:
+            places = np.array([self._on_sensor(p, v, q) for p, q in zip(products, t, strict=True)])
+            if sensor_extent(places) < 2.0 and v.speed * arc > 3 * max(sensor_extent(places), 0.5):
+                fixed += 1
+            elif any(self._same_object(c, v, middle, left.fwhm) for c in listed):
+                again += 1
+            else:
+                new.append(v)
+        if step > faint.grid_step(master.mean.shape, left.fwhm, 1, math.inf):
+            out.notes.append(f"{name}: there was too little free memory for the full search for fainter objects, so it was done more coarsely and the "
+                             "faintest ones may be missed. Close other programs and run it again.")  # fmt: skip
+        cap = int(ctx.params["max_candidates"])
+        if len(new) > cap:
+            out.notes.append(f"{name}: only the {cap} clearest of {len(new)} fainter objects are listed.")
+        for v in new[:cap]:
+            out.candidates.append(self._faint_candidate(ctx, group, left, members, t, v, m, found, sky, name))
+        text = (f"{name}: for fainter objects, {len(members)} exposures were added up along {found.motions} motions from {slow * factor:.2g} to "
+                f"{found.fastest * factor:.2g} {unit}. A sum needed a signal-to-noise of {found.need:.1f}; the best dark spot, which "
+                f"cannot be real, reached {found.control:.1f}. {len(new)} new object(s) found")  # fmt: skip
+        text += f", {again} that the ordinary search had found already" if again else ""
+        text += f", {found.weak} rejected as no clearer than such spots, not there all the time or not like a point" if found.weak else ""
+        text += f", {fixed} rejected as fixed to the sensor" if fixed else ""
+        out.notes.append(text + ".")
+        out.summary.append(Measurement(f"{name}: fainter objects found by adding up", len(new), note="Too faint to see in single exposures."))
+
+    @staticmethod
+    def _on_sensor(p: Any, v: faint.Mover, t: float) -> tuple[float, float]:
+        x, y = apply_transform(invert(p.transform), v.x + v.vx * t, v.y + v.vy * t)
+        return float(x), float(y)
+
+    @staticmethod
+    def _same_object(c: Candidate, v: faint.Mover, middle: float, fwhm: float) -> bool:
+        path = c.extra.get("path_reference_px")
+        if not path:
+            return False
+        t = (middle - path["jd"]) * 1440.0
+        near = math.hypot(path["x"] + path["vx"] * t - v.x, path["y"] + path["vy"] * t - v.y)
+        return near < 3 * fwhm and math.hypot(path["vx"] - v.vx, path["vy"] - v.vy) < 0.3 * max(v.speed, 1e-9)
+
+    def _faint_candidate(
+        self, ctx: AnalysisContext, group: FrameGroup, left: Leftovers, members: np.ndarray, t: np.ndarray, v: faint.Mover, m: faint.Maps,
+        found: faint.Outcome, sky: SkyMap, name: str,
+    ) -> Candidate:  # fmt: skip
+        scale, per_px = left.products[0].scale, sky.arcsec_per_px
+        x, y = v.x + v.vx * t, v.y + v.vy * t
+        ra, dec = sky.radec(x, y)
+        sightings = []
+        for n, i in enumerate(members):
+            e, p = left.exposures[i], left.products[i]
+            rx, ry = p.to_raw(*self._on_sensor(p, v, t[n]))
+            if not (0 <= rx < p.shape[1] * scale and 0 <= ry < p.shape[0] * scale):
+                continue
+            sightings.append(Sighting(
+                exposure_id=e.id or 0, x=rx, y=ry, jd_utc_mid=e.jd_utc_mid,
+                values={"ra_deg": optional(ra[n]), "dec_deg": optional(dec[n]), "snr": float(v.each[n])},
+                shape={"type": "circle", "r": max(8.0, 2.5 * left.fwhm * scale)}))  # fmt: skip
+        n = len(sightings)
+        arc = float(np.ptp(t))
+        middle = int(np.argmin(np.abs(t)))
+        speed = f"{v.speed * per_px:.2f} arcsec/min" if per_px else f"{v.speed * scale * 60:.0f} px/h"
+        error = 2.0 * left.fwhm / v.snr / arc  # roughly: the place at each end is known to about the star width over the signal-to-noise
+        margin = v.snr - found.need
+        reasons = [
+            f"All {len(members)} exposures added up along its motion reach a signal-to-noise of {v.snr:.1f}. {found.need:.1f} was needed, given how many "
+            f"places and motions were tried, and the best dark spot, which cannot be real, reached only {found.control:.1f}.",
+            "Its light is there throughout the night, not only in a few exposures, and it is shaped like a point.",
+        ]
+        if margin < 1:
+            reasons.append("Weakness: it is hardly above the limit. A leftover of stars or of the sensor is possible.")
+        reasons.append("Weakness: no single exposure shows it clearly, so it cannot be followed by eye.")
+        angle = sky.position_angle(float(x[0]), float(y[0]), float(x[-1]), float(y[-1]))
+        speeds = [Measurement("Speed", v.speed * scale * 60, "raw px/h", error * scale * 60, Provenance.MODELLED)]
+        if per_px:
+            speeds.insert(0, Measurement("Speed", v.speed * per_px, "arcsec/min", error * per_px, Provenance.MODELLED, f"Image scale from {sky.scale_source}."))
+        if angle is not None:
+            speeds.append(Measurement("Direction of motion (position angle)", angle, "deg", math.degrees(error / v.speed), Provenance.MODELLED, "From north towards east."))
+        evidence = [
+            Evidence(f"It appears only when {len(members)} exposures are added up along one motion. The marks show the calculated place in each exposure.", Provenance.INTERPRETATION),
+            Evidence(f"It moved {v.speed * arc * scale:.0f} raw px between the first and the last exposure."),
+        ]  # fmt: skip
+        if per_px:
+            evidence.append(Evidence(f"The speed is {rate_reading(v.speed * per_px)}.", Provenance.INTERPRETATION))
+        first = left.exposures[members[0]]
+        return Candidate(
+            category=Category.MOVING_OBJECT,
+            title=f"Possible faint moving object, {speed}, from {len(members)} exposures added up",
+            method=(
+                f"The combined image was taken away from {len(members)} exposures. These were added up along {found.motions} straight motions at constant "
+                f"speed. Sums of at least {found.need:.1f} sigma were kept if the light was there throughout and shaped like a point."
+            ),
+            quality=Quality.MEDIUM if margin >= 1 else Quality.LOW,
+            quality_reasons=reasons,
+            sightings=sightings,
+            dedupe_key=f"moving-faint:{first.content_id[:12]}:{round(v.x * scale / 12)}:{round(v.y * scale / 12)}",
+            measurements=[Measurement("Signal-to-noise of the sum", v.snr, "", note="Of all exposures together."), *speeds,
+                          Measurement("Typical signal-to-noise in one exposure", float(np.median(v.each))),
+                          Measurement("Time between first and last exposure", arc, "min")],
+            evidence=evidence,
+            alternatives=[
+                "A known asteroid: by far the most likely explanation",
+                "Noise, or leftovers of stars, that add up by chance",
+                "A faint reflection that wanders as the field drifts",
+            ],
+            follow_up=[
+                "Look it up with the catalogue check, which compares its place, time and speed with known asteroids.",
+                "If nothing known is there, observe the field again the same or the next night.",
+            ],
+            ra_deg=optional(ra[middle]),
+            dec_deg=optional(dec[middle]),
+            extra={"group": group.key, "session": name, "added_up": n, "stack": faint.picture(m, v), "sky_solution_from": sky.source},
+        )  # fmt: skip
+
     # ---- checks ----------------------------------------------------------------------------------------------------
     def _checks(
         self, k: Track, left: Leftovers, members: np.ndarray, t: np.ndarray, known: KnownSky | None, need: int, min_snr: float
@@ -815,6 +986,7 @@ class MovingObjectEngine(Engine):
             "session": name,
             "motion_reference_px_per_min": {"vx": m.vx, "vy": m.vy, "error": m.v_err},
             "sky_solution_from": sky.source,
+            "path_reference_px": {"jd": float(left.exposures[members[0]].jd_utc_mid or 0) + m.t0 / 1440, "x": m.x0, "y": m.y0, "vx": m.vx, "vy": m.vy},
         }
         if lines:
             extra["mpc_draft"] = lines

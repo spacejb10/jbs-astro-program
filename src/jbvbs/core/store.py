@@ -143,9 +143,10 @@ def _known(cls: type, body: dict[str, Any]) -> dict[str, Any]:
 
 def _keep_catalogue(old: dict[str, Any], new: dict[str, Any]) -> None:
     """Carry catalogue answers over to a re-measured candidate: a new run does not make them out of date."""
-    identity = (old.get("extra") or {}).get("identity")
-    if identity and not (new.get("extra") or {}).get("identity"):
-        new["extra"] = {**(new.get("extra") or {}), "identity": identity}
+    for key in ("identity", "satellites"):
+        known = (old.get("extra") or {}).get(key)
+        if known and not (new.get("extra") or {}).get(key):
+            new["extra"] = {**(new.get("extra") or {}), key: known}
     book = (old.get("extra") or {}).get("catalogue")
     if not book or (new.get("extra") or {}).get("catalogue"):
         return
@@ -238,11 +239,23 @@ class Store:
             raise JbvbsError(f"A dataset called “{name}” already exists.") from exc
 
     def delete_dataset(self, dataset_id: int) -> None:
-        """Remove the index and its results. The FITS files themselves are never touched."""
+        self.delete_datasets([dataset_id])
+
+    def delete_datasets(self, dataset_ids: Iterable[int]) -> list[int]:
+        """Remove the index, its results and its log, all or nothing. The FITS files themselves are never touched.
+        Returns the numbers of the runs that went with it. SQLite gives such numbers out again, so nothing may keep using them."""
+        runs: list[int] = []
         with self._tx() as c:
-            row = c.execute("SELECT name FROM datasets WHERE id=?", (dataset_id,)).fetchone()
-            c.execute("DELETE FROM datasets WHERE id=?", (dataset_id,))
-            self.log("dataset removed", row["name"] if row else str(dataset_id))
+            for i in dataset_ids:
+                runs += [r["id"] for r in c.execute("SELECT id FROM runs WHERE dataset_id=?", (i,))]
+                c.execute("DELETE FROM history WHERE dataset_id=? OR candidate_id IN (SELECT id FROM candidates WHERE dataset_id=?)", (i, i))
+                c.execute("DELETE FROM datasets WHERE id=?", (i,))
+        return runs
+
+    def shrink(self) -> None:
+        """Give the room of deleted rows back, and with it what they held."""
+        self._con.execute("VACUUM")
+        self._con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
     def sessions(self, dataset_id: int) -> list[Session]:
         rows = self._con.execute(
@@ -297,6 +310,8 @@ class Store:
                     # Same content, so sky coordinates worked out earlier still hold.
                     if not body.get("solution"):
                         body["solution"] = json.loads(old["body"]).get("solution")
+                    if not body.get("calibration"):
+                        body["calibration"] = json.loads(old["body"]).get("calibration")
                     c.execute(
                         "UPDATE exposures SET path=?,jd=?,body=? WHERE id=?",
                         (e.path, e.jd_utc_mid, _dump(body), old["id"]),
@@ -340,6 +355,38 @@ class Store:
             body = json.loads(r["body"])
             body["solution"] = solution
             c.execute("UPDATE exposures SET body=? WHERE id=?", (_dump(body), exposure_id))
+
+    def set_calibration(self, dataset_id: int, recipes: dict[int, dict[str, Any] | None] | None) -> None:
+        """Which prepared calibration frames each exposure uses. ``recipes`` None: none, for the whole dataset."""
+        with self._tx() as c:
+            if recipes is None:
+                rows = c.execute(
+                    "SELECT id FROM exposures WHERE dataset_id=? AND json_extract(body,'$.calibration') IS NOT NULL", (dataset_id,)
+                )
+                recipes = {r["id"]: None for r in rows.fetchall()}
+            for i, recipe in recipes.items():
+                value = None if recipe is None else _dump(recipe)
+                c.execute(
+                    "UPDATE exposures SET body=json_set(body,'$.calibration',json(?)) WHERE id=? AND dataset_id=?",
+                    (value or "null", i, dataset_id),
+                )
+            used = sum(r is not None for r in recipes.values())
+            text = f"used for {used} exposures" if used else "not used"
+            self.log("calibration frames", text, dataset_id=dataset_id)
+
+    def calibration_names(self) -> set[str]:
+        """Prepared calibration frames in use, over all datasets."""
+        rows = self._con.execute(
+            "SELECT DISTINCT json_extract(body,'$.calibration.dark') d, json_extract(body,'$.calibration.flat') f FROM exposures"
+        )
+        return {n for r in rows for n in (r["d"], r["f"]) if n}
+
+    def set_image_type(self, exposure_ids: Sequence[int], image_type: str) -> None:
+        """For files that do not say themselves what kind of frame they are."""
+        with self._tx() as c:
+            c.executemany(
+                "UPDATE exposures SET body=json_set(body,'$.image_type',?) WHERE id=?", [(image_type, i) for i in exposure_ids]
+            )
 
     def known_files(self, dataset_id: int) -> dict[str, tuple[int, int]]:
         """{path: (size, mtime_ns)} so an import can skip files already indexed and unchanged."""
@@ -674,8 +721,7 @@ class Store:
             for r in c.execute("SELECT id, body FROM exposures").fetchall():
                 c.execute("UPDATE exposures SET body=? WHERE id=?", (_dump(tidy(json.loads(r["body"]))), r["id"]))
             c.execute("DELETE FROM catalogue_cache")
-        self._con.execute("VACUUM")
-        self._con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        self.shrink()
 
     # ---- catalogue cache -----------------------------------------------------------------------
     def cache_get(self, service: str, key: str, max_age_days: float | None = None) -> tuple[str, Any] | None:

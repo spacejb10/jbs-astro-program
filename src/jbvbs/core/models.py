@@ -139,6 +139,9 @@ class Exposure:
     # A plate solution made by this application, kept apart from the header and never written to the file:
     # {"cards": {WCS keyword: value}, "source": "ASTAP 2026.12.12", "when": iso, "error_arcsec": float}
     solution: dict[str, Any] | None = None
+    # Which prepared calibration frames are applied whenever this exposure is measured, see ingest/calibration.py:
+    # {"id": key, "dark": name, "level": ADU, "flat": name or None, "text": "20 darks, 15 flats"}. None: none are used
+    calibration: dict[str, Any] | None = None
     issues: list[str] = field(default_factory=list)  # human-readable metadata problems
     excluded: bool = False  # user removed it from analysis
     exclude_reason: str | None = None
@@ -146,6 +149,11 @@ class Exposure:
     @property
     def name(self) -> str:
         return self.path.replace("\\", "/").rsplit("/", 1)[-1]
+
+    @property
+    def pixels_id(self) -> str:
+        """Names the pixels that are measured: the content id, and the calibration if there is one. For stored results."""
+        return f"{self.content_id}-{self.calibration['id']}" if self.calibration and self.content_id else self.content_id
 
     @property
     def is_light(self) -> bool:

@@ -1,6 +1,6 @@
 """One place that turns exposures into measurements, within the memory and heat limits of a laptop.
 
-Images are read one at a time and dropped; the small results are cached on disk under the exposure's content id,
+Images are read one at a time and dropped; the small results are cached on disk under the exposure's content id and calibration,
 so a second analysis of the same files does not read them again.
 """
 
@@ -134,7 +134,7 @@ Registration = tuple[np.ndarray | None, float, int, str | None]
 
 
 def _registration_name(reference: Exposure, plane: str) -> str:
-    return f"{reference.content_id}-{_tag(REGISTRATION_VERSION, _PRODUCTS_TAG, plane)}.npz"
+    return f"{reference.pixels_id}-{_tag(REGISTRATION_VERSION, _PRODUCTS_TAG, plane)}.npz"
 
 
 def _read_registrations(path: Path) -> dict[str, Registration]:
@@ -164,14 +164,14 @@ def saved_alignment(cache_dir: Path, limit_gb: float, exposures: Sequence[Exposu
     cache = DiskCache(cache_dir, limit_gb)
     best: dict[int, np.ndarray] = {}
     for ref in exposures:
-        if not ref.content_id:
+        if not ref.pixels_id:
             continue
         known = cache.load(cache.path("registration", _registration_name(ref, default_plane(ref))), _read_registrations)
         if not known:
             continue
         found: dict[int, np.ndarray] = {}
         for e in exposures:
-            T = np.eye(3) if e.id == ref.id else known.get(e.content_id, (None,))[0]
+            T = np.eye(3) if e.id == ref.id else known.get(e.pixels_id, (None,))[0]
             if e.id is not None and e.id in wanted and T is not None:
                 found[e.id] = raw_transform(T, plane_scale(e))
         if len(found) > max(1, len(best)):
@@ -269,7 +269,7 @@ class ProductStore:
     # ---- single frames -------------------------------------------------------------------------
     def frame(self, exposure: Exposure, plane: str | None = None) -> Frame:
         """The analysis plane of one exposure. The last one is kept, so do not modify it in place."""
-        key = (exposure.content_id or exposure.path, plane or default_plane(exposure))
+        key = (exposure.pixels_id or exposure.path, plane or default_plane(exposure))
         if self._frame is not None and self._frame[0] == key:
             return replace(self._frame[1], exposure=exposure)
         self._frame = None  # release the old image before reading the next
@@ -281,10 +281,10 @@ class ProductStore:
     def _products_path(self, e: Exposure) -> Path:
         # The Bayer pattern and HDU come from header parsing, which may improve while the file stays the same.
         extra = _tag(e.bayer_pattern, e.hdu_index, e.channels, e.egain)
-        return self._cache.path("products", f"{e.content_id}-{_PRODUCTS_TAG}-{extra}.npz")
+        return self._cache.path("products", f"{e.pixels_id}-{_PRODUCTS_TAG}-{extra}.npz")
 
     def _cached(self, e: Exposure) -> FrameProducts | None:
-        if not e.content_id:
+        if not e.pixels_id:
             return None
 
         def read(path: Path) -> tuple[FrameProducts, list[str]]:
@@ -304,7 +304,7 @@ class ProductStore:
 
     def _keep(self, e: Exposure, products: FrameProducts, notes: list[str]) -> FrameProducts:
         products.exposure_id = _id(e)
-        if e.content_id:
+        if e.pixels_id:
             self._cache.save_arrays(self._products_path(e), _pack(products, notes))
         self._remember(e, notes)
         return products
@@ -369,7 +369,8 @@ class ProductStore:
         # Per process: ~150 MB of libraries, the raw image, and about five float32 planes at the peak.
         e = max(todo, key=lambda x: x.width * x.height)
         plane_px = e.width * e.height / plane_scale(e) ** 2
-        each_gb = (150e6 + e.width * e.height * e.channels * abs(e.bitpix) / 8 + plane_px * 21) / 1024**3
+        extra = e.width * e.height * 8 if any(x.calibration for x in todo) else 0  # the cleaned copy, and the frames used
+        each_gb = (150e6 + e.width * e.height * e.channels * abs(e.bitpix) / 8 + plane_px * 21 + extra) / 1024**3
         room = int((hardware.available_ram_gb() - self.settings.min_free_ram_gb) / each_gb)
         return max(1, min(self._workers, room, len(todo)))
 
@@ -463,7 +464,7 @@ class ProductStore:
                     p, transform=np.eye(3), reg_rms_px=0.0, reg_matches=len(ref_xy), reg_error=None
                 )
                 continue
-            content = by_id[eid].content_id
+            content = by_id[eid].pixels_id
             result = known.get(content)
             if result is None:
                 result = self._align(p, ref_xy, reference.shape)
@@ -521,10 +522,10 @@ class ProductStore:
         reference = frames[ref_id]
         by_id = {_id(e): e for e in group.exposures}
         chosen = self._select_for_master(frames, by_id, ref_id)
-        members = [by_id[i].content_id for i, _ in chosen]
+        members = [by_id[i].pixels_id for i, _ in chosen]
         path = self._cache.path(
             "masters",
-            f"{group.key}-{_tag(MASTER_VERSION, _PRODUCTS_TAG, by_id[ref_id].content_id, sorted(members))}.npz",
+            f"{group.key}-{_tag(MASTER_VERSION, _PRODUCTS_TAG, by_id[ref_id].pixels_id, sorted(members))}.npz",
         )
 
         def read(p: Path) -> Master:
@@ -613,6 +614,10 @@ class ProductStore:
         typical = float(np.median(list(noise.values())))
         return [(i, f) for i, f in aligned if i == ref_id or noise[i] <= 3 * typical]
 
+    def aligned(self, e: Exposure, p: FrameProducts, factor: float, shape: tuple[int, int]) -> np.ndarray:
+        """An exposure without its sky, multiplied by ``factor``, on the pixels of the group's reference. NaN beyond its edge."""
+        return self._aligned(e, p, factor, shape)
+
     def _aligned(self, e: Exposure, p: FrameProducts, factor: float, shape: tuple[int, int]) -> np.ndarray:
         self._frame = None  # this needs the room, and must not alter the shared copy
         self._wait_for_memory()
@@ -682,7 +687,7 @@ class ProductStore:
         params = _tag(
             getattr(measure, "VERSION", 1), _PRODUCTS_TAG, REGISTRATION_VERSION, MASTER_VERSION,
             group.reference_id, sorted(frames),
-            [(_id(e), e.content_id, e.jd_utc_mid) for e in group.exposures],
+            [(_id(e), e.pixels_id, e.jd_utc_mid) for e in group.exposures],
             s.site_lat_deg, s.site_lon_deg, s.site_elev_m, s.telescope_aperture_mm, *self._borrowed_sky(group, frames),
         )  # fmt: skip
         path = self._cache.path("photometry", f"{group.key}-{params}.npz")

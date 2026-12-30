@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 
 from ..core.errors import Cancelled, FitsReadError
@@ -12,7 +12,7 @@ from ..core.models import Exposure
 from ..core.settings import Settings
 from ..core.store import Store
 from .headers import datetime_to_jd, jd_to_datetime, parse_datetime
-from .raw import COMPUTER_ZONE
+from .raw import COMPUTER_ZONE, is_raw_name
 from .reader import is_image_name, read_exposure
 
 log = logging.getLogger("jbvbs.ingest")
@@ -28,6 +28,7 @@ class ImportSummary:
     relinked: int = 0
     failed: list[tuple[str, str]] = field(default_factory=list)  # (path, reason)
     warnings: list[str] = field(default_factory=list)
+    files: set[str] = field(default_factory=set)  # everything that was looked at, spelled as os.path.normcase does
 
 
 def find_files(paths: Sequence[str], recursive: bool, failed: list[tuple[str, str]]) -> Iterator[str]:
@@ -120,13 +121,22 @@ def _summarise(e: Exposure, counts: dict[str, int]) -> None:
     elif COMPUTER_ZONE in (e.time_source or ""):
         _count(counts, "do not say which time zone the camera's clock was set to; this computer's time zone was used, so check the times")
     if not e.is_light:
-        _count(counts, "are calibration frames (dark, flat or bias); they are indexed but not searched")
+        _count(counts, "are calibration frames (dark, flat or bias); nothing is searched for in them")
     if e.image_type == "unknown":
         _count(counts, "do not say what type of frame they are and are treated as light frames")
 
 
 def _count(counts: dict[str, int], what: str) -> None:
     counts[what] = counts.get(what, 0) + 1
+
+
+def _as_kind(e: Exposure, kind: str) -> None:
+    """The user says what these frames are. Files that say it themselves are believed, so a wrong folder does no harm."""
+    unsaid = e.image_type == "unknown" or (e.image_type == "light" and is_raw_name(e.path))  # a camera never says it
+    if unsaid:
+        e.image_type = kind
+    elif e.image_type == "light":
+        raise FitsReadError(f"The file says it is a light frame, so it was not used as a {kind} frame.")
 
 
 def import_paths(
@@ -137,15 +147,26 @@ def import_paths(
     settings: Settings,
     progress: Callable[[float, str], None],
     cancelled: Callable[[], bool],
+    kind: str | None = None,
+    skip: Collection[str] = (),
 ) -> ImportSummary:
-    """Index exposures. One bad file never stops the import, and a cancelled import keeps what it has read."""
+    """Index exposures. One bad file never stops the import, and a cancelled import keeps what it has read.
+
+    ``kind``: these are calibration frames of this kind. They are not sorted into sessions, because they are often taken
+    on another day. ``skip``: files (as in ``ImportSummary.files``) dealt with already.
+    """
     out = ImportSummary()
     progress(0.0, "Looking for exposures")
     files: list[str] = []
     for path in find_files(paths, recursive, out.failed):
+        if os.path.normcase(path) in skip:
+            continue
+        out.files.add(os.path.normcase(path))
         files.append(path)
         if len(files) % 200 == 0:
             progress(0.0, f"Found {len(files)} files")
+    if not files and skip:
+        return out
     if not files:
         out.warnings.append("No FITS files or raw photos were found.")
         return out
@@ -155,6 +176,7 @@ def import_paths(
     pending: list[Exposure] = []
     new_ids: set[str] = set()
     changed: list[str] = []
+    retyped: list[str] = []
     counts: dict[str, int] = {}
 
     def flush() -> None:
@@ -176,8 +198,11 @@ def import_paths(
                     stat = os.stat(path)
                     if (stat.st_size, stat.st_mtime_ns) == previous[1]:
                         out.duplicates += 1
+                        retyped.append(previous[0])
                         continue
                 exposure = read_exposure(path)
+                if kind:
+                    _as_kind(exposure, kind)
             except FitsReadError as exc:
                 out.failed.append((path, str(exc)))
                 continue
@@ -203,10 +228,30 @@ def import_paths(
         flush()
         if new_ids:
             _retire_changed(store, dataset_id, changed, new_ids, out)
-            assign_sessions(store, dataset_id, new_ids - before, settings.session_gap_hours)
+            if kind is None:
+                assign_sessions(store, dataset_id, new_ids - before, settings.session_gap_hours)
+        if kind and retyped:
+            _retype(store, dataset_id, set(retyped), kind, out)
     out.warnings += [f"{n} of the files read {what}." for what, n in counts.items()]
     progress(1.0, "Import finished")
     return out
+
+
+def _retype(store: Store, dataset_id: int, names: set[str], kind: str, out: ImportSummary) -> None:
+    """Files that were imported earlier as ordinary exposures, and are now said to be calibration frames."""
+    ids = []
+    for e in store.exposures(dataset_id):
+        if e.path not in names:
+            continue
+        before = e.image_type
+        try:
+            _as_kind(e, kind)
+        except FitsReadError as exc:
+            out.failed.append((e.path, str(exc)))
+            continue
+        if e.image_type != before and e.id is not None:
+            ids.append(e.id)
+    store.set_image_type(ids, kind)
 
 
 def _retire_changed(

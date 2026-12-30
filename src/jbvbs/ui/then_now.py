@@ -1,0 +1,355 @@
+"""Then and now: the user's picture and a photographic plate of the same place from the 1950s, to slide or blink between."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import date
+from typing import Any
+
+import numpy as np
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import QDialog, QSizePolicy, QSlider, QWidget
+
+from ..catalogues import deepsky as ds
+from ..catalogues import survey
+from ..catalogues.client import OfflineMiss
+from ..core.errors import Cancelled, JbvbsError
+from . import kit, theme
+from .background import Latest
+from .choices import Choice, Segments
+from .deep_sky_state import DeepSky
+from .widgets import button, column, label, row, tool
+
+SLIDE, BLINK = "slide", "blink"
+CREDIT = "Old picture: Digitized Sky Survey, STScI. Palomar Observatory Sky Survey, National Geographic Society and Caltech."
+SENT = (
+    "The old picture comes from the archive of the Digitized Sky Survey. For this, the place in the sky at the centre of your image is sent, "
+    "rounded to 0.01 degrees, and how wide the field is. Your image is never sent."
+)
+
+
+def pixmap(a: np.ndarray) -> QPixmap:
+    a = np.ascontiguousarray(a)
+    h, w = a.shape[:2]
+    kind = QImage.Format.Format_Grayscale8 if a.ndim == 2 else QImage.Format.Format_RGB888
+    return QPixmap.fromImage(QImage(a.data, w, h, a.strides[0], kind))  # fromImage copies
+
+
+class CompareView(QWidget):
+    """Two pictures of the same size in one place. Drag the line, drag the picture, zoom with the wheel."""
+
+    flipped = Signal(bool)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.now, self.then = QPixmap(), QPixmap()
+        self.names = ("", "")
+        self.sliding = True
+        self.showing_then = False  # while blinking
+        self.line = 0.5  # share of the width; the old picture is at its left
+        self.zoom = 1.0  # 1: the whole picture
+        self.middle = QPointF(0.5, 0.5)
+        self._drag: tuple[str, QPointF, QPointF] | None = None
+        self.setMinimumSize(320, 220)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setMouseTracking(True)
+        self.setAccessibleName("The old and the new picture. Left and right move the line, plus and minus zoom, Space changes the picture while blinking")
+
+    def sizeHint(self) -> QSize:
+        return QSize(1000, 620)
+
+    def set_pictures(self, now: QPixmap, then: QPixmap, names: tuple[str, str]) -> None:
+        self.now, self.then, self.names = now, then, names
+        self.update()
+
+    def look_at(self, x: float, y: float, share: float) -> None:
+        """``x`` and ``y`` in the middle, as shares of the picture, with ``share`` of its width in view."""
+        self.middle = QPointF(x, y)
+        self.zoom = max(1.0, min(12.0, 1 / max(share, 0.01)))
+        self._keep_inside()
+        self.update()
+
+    def _scale(self) -> float:
+        if self.now.isNull():
+            return 1.0
+        return min(self.width() / self.now.width(), self.height() / self.now.height()) * self.zoom
+
+    def place(self) -> QRectF:
+        """Where the whole picture lies in the widget."""
+        k = self._scale()
+        w, h = self.now.width() * k, self.now.height() * k
+        return QRectF(self.width() / 2 - self.middle.x() * w, self.height() / 2 - self.middle.y() * h, w, h)
+
+    def _keep_inside(self) -> None:
+        r = self.place()
+        x, y = self.middle.x(), self.middle.y()
+        half_w, half_h = self.width() / 2 / max(r.width(), 1), self.height() / 2 / max(r.height(), 1)
+        self.middle = QPointF(0.5 if half_w >= 0.5 else min(1 - half_w, max(half_w, x)), 0.5 if half_h >= 0.5 else min(1 - half_h, max(half_h, y)))
+
+    def zoom_by(self, factor: float, at: QPointF | None = None) -> None:
+        at = at or QPointF(self.width() / 2, self.height() / 2)
+        r = self.place()
+        x, y = (at.x() - r.x()) / max(r.width(), 1), (at.y() - r.y()) / max(r.height(), 1)
+        self.zoom = max(1.0, min(12.0, self.zoom * factor))
+        r = self.place()
+        self.middle = QPointF(x + (self.width() / 2 - at.x()) / max(r.width(), 1), y + (self.height() / 2 - at.y()) / max(r.height(), 1))
+        self._keep_inside()
+        self.update()
+
+    def fit(self) -> None:
+        self.zoom, self.middle = 1.0, QPointF(0.5, 0.5)
+        self.update()
+
+    def flip(self) -> None:
+        self.showing_then = not self.showing_then
+        self.flipped.emit(self.showing_then)
+        self.update()
+
+    # ---- hands ---------------------------------------------------------------------------------
+    def _on_line(self, at: QPointF) -> bool:
+        return self.sliding and abs(at.x() - self.line * self.width()) < 14
+
+    def mousePressEvent(self, event: Any) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag = ("line" if self._on_line(event.position()) else "picture", event.position(), QPointF(self.middle))
+
+    def mouseMoveEvent(self, event: Any) -> None:
+        at = event.position()
+        if self._drag is None:
+            self.setCursor(Qt.CursorShape.SplitHCursor if self._on_line(at) else Qt.CursorShape.OpenHandCursor if self.zoom > 1 else Qt.CursorShape.ArrowCursor)
+            return
+        what, start, middle = self._drag
+        if what == "line":
+            self.line = min(1.0, max(0.0, at.x() / max(1, self.width())))
+        else:
+            r, d = self.place(), at - start
+            self.middle = QPointF(middle.x() - d.x() / max(r.width(), 1), middle.y() - d.y() / max(r.height(), 1))
+            self._keep_inside()
+        self.update()
+
+    def mouseReleaseEvent(self, _event: Any) -> None:
+        self._drag = None
+
+    def wheelEvent(self, event: Any) -> None:
+        self.zoom_by(1.2 if event.angleDelta().y() > 0 else 1 / 1.2, event.position())
+        event.accept()
+
+    def resizeEvent(self, event: Any) -> None:
+        super().resizeEvent(event)
+        self._keep_inside()
+
+    def keyPressEvent(self, event: Any) -> None:
+        key = event.key()
+        if key in (Qt.Key.Key_Left, Qt.Key.Key_Right) and self.sliding:
+            self.line = min(1.0, max(0.0, self.line + (0.02 if key == Qt.Key.Key_Right else -0.02)))
+            self.update()
+        elif key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
+            self.zoom_by(1.2)
+        elif key == Qt.Key.Key_Minus:
+            self.zoom_by(1 / 1.2)
+        elif key == Qt.Key.Key_Space and not self.sliding:
+            self.flip()
+        else:
+            super().keyPressEvent(event)
+
+    # ---- drawing -------------------------------------------------------------------------------
+    def paintEvent(self, _event: Any) -> None:
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor("black"))
+        if self.now.isNull():
+            p.end()
+            return
+        p.setRenderHints(QPainter.RenderHint.SmoothPixmapTransform | QPainter.RenderHint.Antialiasing)
+        r, whole = self.place(), QRectF(self.now.rect())
+        cut = self.line * self.width() if self.sliding else self.width() if self.showing_then else 0.0
+        for picture, left, right in ((self.then, 0.0, cut), (self.now, cut, float(self.width()))):
+            if right > left:
+                p.setClipRect(QRectF(left, 0, right - left, self.height()))
+                p.drawPixmap(r, picture, whole)
+        p.setClipping(False)
+        if self.sliding:
+            p.setPen(QPen(QColor(0, 0, 0, 140), 4))
+            p.drawLine(QPointF(cut, 0), QPointF(cut, self.height()))
+            p.setPen(QPen(QColor("white"), 2))
+            p.drawLine(QPointF(cut, 0), QPointF(cut, self.height()))
+            p.setBrush(QColor("white"))
+            p.drawEllipse(QPointF(cut, self.height() / 2), 7, 7)
+        if self.sliding or self.showing_then:
+            self._tag(p, self.names[0], left=True)
+        if self.sliding or not self.showing_then:
+            self._tag(p, self.names[1], left=False)
+        p.end()
+
+    def _tag(self, p: QPainter, text: str, left: bool) -> None:
+        w = p.fontMetrics().horizontalAdvance(text) + 20
+        box = QRectF(10 if left else self.width() - w - 10, 10, w, 26)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(0, 0, 0, 170))
+        p.drawRoundedRect(box, 5, 5)
+        p.setPen(QColor("white"))
+        p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+
+
+def when(text: str | None) -> date | None:
+    try:
+        return date.fromisoformat((text or "")[:10])
+    except ValueError:
+        return None
+
+
+class ThenNowDialog(QDialog):
+    def __init__(self, parent: QWidget | None, state: DeepSky, turn_on: Callable[[], None]):
+        super().__init__(parent)
+        assert state.now is not None and state.now.picture.wcs is not None
+        self.state, self.opened, self._turn_on = state, state.now, turn_on
+        self.setWindowTitle("Then and now")
+        self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint)
+        self.resize(1040, 760)
+        self._pair: Any = None
+        self._latest = Latest(self)
+        self.view = CompareView()
+        self.mode = Choice("How to compare", ((SLIDE, "Slide"), (BLINK, "Blink")), "thennow.mode")
+        self.mode.changed.connect(self._mode_changed)
+        self.speed = QSlider(Qt.Orientation.Horizontal)
+        self.speed.setRange(2, 20)  # changes in ten seconds
+        self.speed.setValue(10)
+        self.speed.setAccessibleName("Speed of the blinking")
+        self.speed.setMaximumWidth(120)
+        self.speed.valueChanged.connect(lambda v: self._timer.setInterval(10_000 // v))
+        self.speed_row = QWidget()
+        self.speed_row.setLayout(row(label("Speed", "dim"), self.speed, spacing=theme.S2))
+        self.light = QSlider(Qt.Orientation.Horizontal)
+        self.light.setRange(0, 100)
+        self.light.setValue(35)
+        self.light.setAccessibleName("Brightness of the old picture")
+        self.light.setMaximumWidth(150)
+        self.light.valueChanged.connect(self._redraw)
+        self.tools = QWidget()
+        self.tools.setLayout(row(
+            Segments(self.mode), self.speed_row, label("Old picture's brightness", "dim"), self.light, None, tool("zoom-out", "Zoom out", lambda: self.view.zoom_by(0.8)),
+            tool("fit", "Show everything", self.view.fit), tool("zoom-in", "Zoom in", lambda: self.view.zoom_by(1.25)), spacing=theme.S2))  # fmt: skip
+        self.message = kit.Banner()
+        self.waiting = label(role="dim", wrap=True)
+        self.waiting.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.about = label(role="dim", wrap=True)
+        self.credit = label(CREDIT, "faint", wrap=True)
+        foot = row(self.credit, button("Close", self.accept), spacing=theme.S3)
+        foot.setStretch(0, 1)
+        lay = column(self.message, self.tools, self.waiting, self.view, self.about, foot,
+                     spacing=theme.S2, margins=(theme.S4, theme.S3, theme.S4, theme.S3))  # fmt: skip
+        lay.setStretch(3, 1)
+        self.setLayout(lay)
+        self._timer = QTimer(self, interval=1000)
+        self._timer.timeout.connect(self.view.flip)
+        self.message.hide()
+        self._ready(False)
+        self.load()
+
+    def showEvent(self, event: Any) -> None:
+        theme.tint_title_bar(self)
+        super().showEvent(event)
+
+    def done(self, result: int) -> None:
+        self._timer.stop()
+        self._latest.run(lambda _wanted: None, lambda _none: None)  # a transfer that still runs is given up
+        super().done(result)
+
+    def _ready(self, on: bool) -> None:
+        for w in (self.view, self.tools, self.about, self.credit):
+            w.setVisible(on)
+        self.waiting.setVisible(not on)
+        if on:
+            self._mode_changed()
+
+    # ---- fetching ------------------------------------------------------------------------------
+    def load(self) -> None:
+        from ..imaging import thennow, visible
+
+        self.message.hide()
+        self.waiting.setText("Fetching a picture of this place from the old sky survey. The first time this can take a minute.")
+        o, state = self.opened, self.state
+
+        def work(wanted: Callable[[], bool]) -> tuple[Any, survey.Plate]:
+            from ..ingest.pictures import green
+
+            def check() -> None:
+                if not wanted():
+                    raise Cancelled
+
+            p = o.picture
+            part, side = thennow.window(p.shape, p.scale, survey.WIDEST)
+            ra, dec = p.to_sky((part.x0 + part.x1) / 2, (part.y0 + part.y1) / 2)
+            plate = survey.oldest(state.client(check), ra, dec, side)
+            check()
+            if o.lights is None:
+                o.lights = visible.detect(green(p), 2 if p.bayer else 1)
+            return thennow.lay_over(p, o.lights, part, plate.data, plate.wcs), plate
+
+        self._latest.run(work, lambda got: self._have(*got), self._failed)
+
+    def _failed(self, exc: Exception) -> None:
+        from ..imaging.thennow import NothingShared
+
+        self.waiting.setText("")
+        if isinstance(exc, OfflineMiss) and not self.state.online:
+            self.message.show_message("info", SENT + " Online lookups are switched off.", ("Turn on lookups", self._allow), closable=False)
+        elif isinstance(exc, NothingShared):
+            self.message.show_message("info", survey.NO_PLATE, closable=False)
+        else:
+            text = str(exc) if isinstance(exc, JbvbsError) else "Something unexpected went wrong. The log file has the details."
+            self.message.show_message("warn", text, ("Try again", self.load), closable=False)
+
+    def _allow(self) -> None:
+        self._turn_on()
+        if self.state.online:
+            self.load()
+
+    # ---- showing -------------------------------------------------------------------------------
+    def _have(self, pair: Any, plate: survey.Plate) -> None:
+        self._pair = pair
+        mine = when(self.opened.picture.exposure.date_obs)
+        self._names = (f"{plate.taken.year}", f"Yours, {mine.year}" if mine else "Yours")
+        self._now = pixmap(pair.now)
+        self._redraw()
+        self._ready(True)
+        text = f"The old picture is a photographic plate from {plate.taken.day} {plate.taken:%B %Y}"
+        text += f", {mine.year - plate.taken.year} years before yours. " if mine and mine.year > plate.taken.year else ". "
+        text += ("The two are laid over each other by their stars, " f"{pair.stars} of them, which agree to about {pair.miss:.1f}″. " if pair.stars else
+                 "Too few stars are in both to line them up exactly, so they may be a few arcseconds apart. ")  # fmt: skip
+        if not pair.whole:
+            text += "The old pictures are at most 1° wide, so only the middle of yours is shown. "
+        self.about.setText(text + "It was taken in red light with another telescope: things that look brighter or fainter need not have changed. Look for what moved or grew.")
+        self._start_at()
+
+    def _start_at(self) -> None:
+        """Close to the chosen object, or to the largest nebula if it is small in the picture."""
+        found = self.opened.found.things
+        t = self.state.chosen or max((x for x in found if x.kind == ds.NEBULA and x.size), key=lambda x: x.size or 0, default=None)
+        if t is None or not t.size or t.x != t.x:
+            return
+        from ..imaging import thennow
+
+        p = self.opened.picture
+        part, _ = thennow.window(p.shape, p.scale, survey.WIDEST)
+        w, h = part.x1 - part.x0, part.y1 - part.y0
+        share = t.size * 60 / p.scale / w * 2.2
+        x, y = (t.x - part.x0) / w, (t.y - part.y0) / h
+        if share < 0.7 and 0 < x < 1 and 0 < y < 1:
+            self.view.look_at(x, y, max(share, 0.12))
+
+    def _redraw(self) -> None:
+        if self._pair is not None:
+            from ..imaging.thennow import plate_picture
+
+            self.view.set_pictures(self._now, pixmap(plate_picture(self._pair.old, self.light.value() / 100)), self._names)
+
+    def _mode_changed(self) -> None:
+        self.view.sliding = self.mode.key == SLIDE
+        self.speed_row.setVisible(not self.view.sliding)
+        if self.view.sliding:
+            self._timer.stop()
+        else:
+            self._timer.start()
+        self.view.update()

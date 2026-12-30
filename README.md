@@ -7,8 +7,8 @@ pictures, and helps you plan what to look at: planets, the Moon, the Sun and the
 
 ## Download
 
-Get `JBAP.Setup.2.1.1.exe` from the [latest release](../../releases/latest) and double-click it. You need Windows 11, or Windows 10
-version 1809 or newer, 64-bit, and about 315 MB. Nothing else: no Python and no administrator password.
+Get `JBAP.Setup.2.2.0.exe` from the [latest release](../../releases/latest) and double-click it. You need Windows 11, or Windows 10
+version 1809 or newer, 64-bit, and about 340 MB. Nothing else: no Python and no administrator password.
 
 Windows may show a blue "Windows protected your PC" window, because the program has no paid signature. If you downloaded it from this
 page, choose **More info**, then **Run anyway**. The release lists a SHA-256 checksum, so that you can check the file.
@@ -17,9 +17,9 @@ page, choose **More info**, then **Run anyway**. The release lists a SHA-256 che
 
 | | |
 |---|---|
-| **Your images** | Import FITS exposures or raw photos from a DSLR, look at them at full size, flick through them to spot clouds, trails and poor tracking (Blink), and leave bad ones out. Open a stacked picture and see which galaxies, nebulae, clusters and stars are in it, and how far away |
+| **Your images** | Import FITS exposures or raw photos from a DSLR, look at them at full size, flick through them to spot clouds, trails and poor tracking (Blink), and leave bad ones out. Open a stacked picture and see which galaxies, nebulae, clusters and stars are in it, and how far away. Compare a picture with a photo of the same place from the 1950s (Then and now) |
 | **Find what changed** | Variable stars, exoplanet transits, satellites, moving objects, flashes, cosmic rays and faults in the images, each with its evidence and its ordinary explanations. Join several nights of one star, and write a report for the AAVSO. Reports as a web page, PDF or tables |
-| **Tonight** | What is worth pointing your telescope at tonight, best first and why: galaxies, nebulae, clusters, planets and stars that change |
+| **Tonight** | What is worth pointing your telescope at tonight, best first and why: galaxies, nebulae, clusters, planets and stars that change. With a forecast of the clouds if you want one. Or pick a target yourself by height, type and filter, and see it in the frame of your own camera |
 | **Sky events** | When known variable stars and planet transits are predicted |
 | **Planetary** | Which planets are worth a look, Jupiter's moons, shadows and Red Spot, Saturn's rings, every planet as a globe |
 | **Lunar** | Tonight's Moon and its best craters, a large map with real shadows, eclipses, and nights without moonlight |
@@ -59,7 +59,8 @@ It says "moderate" because the application never rates a dip higher when it has 
 tried on, WASP-12 b and HAT-P-32 b. For WASP-12 b the depth, length and time of the dip match the published values (see above).
 
 **What is not known yet:** both planets make deep, clear dips. Smaller dips are harder, and how many it misses has not been measured. It has not
-yet been shown to find a known variable star or asteroid. So treat a candidate as a good lead to check, not as a discovery.
+yet been shown to find a known variable star. The new search for fainter asteroids is an option of Moving objects: in one set of exposures
+nearly all it found were known asteroids, in another it found nothing. So treat a candidate as a good lead to check, not as a discovery.
 
 **It is made for all FITS exposures and for most raw photos** from DSLR and mirrorless cameras; First steps below lists the file types. So far it has
 been tried on FITS files from a ZWO ASIAIR and two observatories, and on raw photos from one camera. If yours does not open or looks wrong,
@@ -77,6 +78,8 @@ It has only been run on the computer it was built on, with Windows 11.
    `.arw`, `.dng`, `.pef`, `.orf`, `.rw2`, `.raf`). Set the camera's clock and time zone correctly, use full RAW, and sort calibration photos
    into folders called Darks, Flats and Bias. Fujifilm X-Trans sensors and JPEG are not supported. Single subs are best: a finished
    stack has lost the changes over time that most searches need.
+   **Darks, flats and bias frames are optional:** the import asks for them, and you can just go on without. If you add some (at least 3 of a
+   kind), the app picks those that fit and cleans a copy in memory. This is new and has not been tried on real calibration frames yet.
 2. **Blink** (optional): flick through the exposures and press X to leave a bad one out. This only marks it: no file is moved, changed or deleted.
 3. **Analysis, Run combined analysis.**
 4. **Candidates:** look at the evidence of each, then mark it for follow-up or dismiss it.
@@ -100,7 +103,8 @@ These are the numbers needed to run at all. Useful transit or variable star resu
 - There is no account, no tracking and no advertising.
 - It connects to the internet only if you allow online lookups in Settings, allow it to look for new versions (it asks once), or press a
   button that says it fetches something. Looking for a new version asks GitHub one question that is the same for everybody. Settings
-  lists what is sent and where. Your name and your observing site are never sent.
+  lists what is sent and where. Your name and your exact observing site are never sent. The cloud forecast
+  on the Tonight page is the one thing that needs a place: it has its own switch, is off until you say yes, and sends your place rounded to 0.1 degrees (about 11 km).
 - Everything it writes is in the folder `JBs Vibecoded BS Data` in your user folder, named after the application's first name. Back it up
   to keep your work. Uninstalling leaves it alone.
 - Exports leave private details out by default: your observing site is rounded to 0.1 degrees (about 11 km) or left out, and files are named

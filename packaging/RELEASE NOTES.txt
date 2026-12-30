@@ -1,3 +1,23 @@
+JB's Astro Program 2.2.0
+========================
+30 December 2026.
+- Deep Sky, "Pick a target": choose by height, type (galaxy, emission nebula, planetary nebula and more) and filter (broadband, dual band,
+  narrowband), and see the object in the frame of your own camera. The camera comes from your exposures or from a list. Turn the frame, move it, or
+  plan a mosaic.
+- Deep Sky, "Then and now": your picture beside a photographic plate of the same place, mostly from the 1950s. Slide or blink between them.
+- Moving objects can also search for fainter asteroids, too faint for any single exposure. This is off until you switch it on, takes longer and
+  needs at least 10 exposures. Almost anything it finds is a known asteroid: look it up with "Check catalogues" first.
+- Sky positions without ASTAP: the application now finds out itself where an image points, with 4.4 million stars that come with it. The file must
+  name a rough place. ASTAP still works, may be more accurate and knows more stars: choose it in Settings, Analysis.
+- Optional darks, flats and bias frames when importing, or later on the Datasets page. Your files are not changed. Not tried on real
+  calibration frames yet, so please report what you see.
+- Satellite trails can get a name: "Check catalogues" compares them with public orbits. A name is a possible match, not a proof.
+- Tonight: a forecast of the clouds, off until you agree. It is the only thing that sends your place, rounded to about 11 km.
+- Datasets: rename them, or remove some or all of them at once. Your image files stay where they are.
+- Known problem: a dip of only two or three low points can come from a few pixels of the camera and still be rated "moderate" as a planet transit.
+- Installing it over an older version keeps your data.
+
+
 JB's Astro Program 2.1.1
 ========================
 30 December 2026.

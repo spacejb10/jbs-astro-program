@@ -164,13 +164,16 @@ class DeepSky(QObject):
         if o is None or self.busy or o.picture.wcs is not None:
             return
         token = self._token
-        self.busy, self.solve_problem = "Finding the position with ASTAP. This can take some minutes", ""
+        self.busy, self.solve_problem = "Finding the position from the stars. This can take some minutes", ""
         self.changed.emit()
 
         def work() -> Opened:
+            from ..catalogues import solver
             from ..ingest.pictures import solve
 
-            p = solve(o.picture, self._ctx.settings, lambda: self._stop or token != self._token)
+            check = self._checker(token)
+            client = self.client(check)
+            p = solve(o.picture, self._ctx.settings, lambda: self._stop or token != self._token, lambda e, at: solver.solve(e, at, client, check))
             return Opened(p, shown(p))
 
         def done(new: Opened) -> None:

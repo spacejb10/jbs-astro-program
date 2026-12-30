@@ -113,7 +113,7 @@ def test_looking_through_the_datasets(tmp_path):
     assert j.nights == 2 and j.sets == ["night 1", "night 2"] and len(j.curve.jd_utc_mid) == 12
     assert j.curve.rel_flux[-1] == pytest.approx(0.9)
     assert "another filter" in " ".join(j.text)
-    assert "ASTAP" in nights.look_for_nights(Shelf(), 1, replace(base, ra_deg=None), Settings())
+    assert "Find sky positions" in nights.look_for_nights(Shelf(), 1, replace(base, ra_deg=None), Settings())
     alone = Shelf()
     alone.datasets = lambda: [SimpleNamespace(id=1, name="night 1")]
     assert "No other night" in nights.look_for_nights(alone, 1, base, Settings())

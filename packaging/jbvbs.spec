@@ -17,7 +17,8 @@ hidden += ["PySide6.QtOpenGL", "PySide6.QtOpenGLWidgets"]
 
 datas = [(str(ROOT / "src/jbvbs/ui/assets"), "jbvbs/ui/assets"), (str(ROOT / "src/jbvbs/planetary/data"), "jbvbs/planetary/data"),
          (str(ROOT / "src/jbvbs/lunar/data"), "jbvbs/lunar/data"),
-         (str(ROOT / "src/jbvbs/planning/data"), "jbvbs/planning/data")]
+         (str(ROOT / "src/jbvbs/planning/data"), "jbvbs/planning/data"),
+         (str(ROOT / "src/jbvbs/catalogues/data"), "jbvbs/catalogues/data")]
 datas += collect_data_files("plotly", includes=["package_data/plotly.min.js"])
 
 a = Analysis(

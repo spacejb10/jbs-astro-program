@@ -1,6 +1,7 @@
 """What to shoot tonight: deep-sky objects, planets, and known stars that change while it is dark, best first.
 
-Everything is calculated on this computer from the time, the place and stored lists. The weather is not known here.
+Everything is calculated on this computer from the time, the place and stored lists. The weather is not known here; the clouds are
+added by the page from ``forecast``, when the user wants them.
 The points are a rule of thumb for sorting, not a measurement; the reasons are given in words beside them.
 """
 
@@ -45,6 +46,7 @@ class Target:
     width: float | None
     mag: float | None
     fame: int  # 3 Messier, 2 has a common name, 1 Caldwell
+    angle: float | None = None  # of the long way, degrees from north towards east
 
     @property
     def title(self) -> str:
@@ -151,16 +153,19 @@ def _longest(on: np.ndarray) -> tuple[int, int] | None:
     return int(a), int(b - 1)
 
 
-def deep_sky(t: np.ndarray, site: Site, frame: Field | None, moon_up: np.ndarray, moon_at: np.ndarray, lit: float) -> list[Pick]:
-    """``t`` covers the dark hours in even steps."""
-    out: list[Pick] = []
+def judge(
+    pool: Sequence[Target], t: np.ndarray, site: Site, frame: Field | None, moon_up: np.ndarray, moon_at: np.ndarray, lit: float,
+    low: float = LOW, least: float = LEAST_HOURS, through: float = 1.0,
+) -> list[tuple[Target, Pick]]:  # fmt: skip
+    """Those above ``low`` for ``least`` hours. ``t`` covers the dark hours in even steps; ``through``: share of the moonlight a filter lets in."""
+    out: list[tuple[Target, Pick]] = []
     step = float(t[1] - t[0]) * 24
-    for g in targets():
-        if 90 - abs(site[0] - g.dec) < LOW:
+    for g in pool:
+        if 90 - abs(site[0] - g.dec) < low:
             continue
         high = ev.altitude(t, np.radians(g.ra), np.radians(g.dec), *site)
-        run = _longest(high >= LOW)
-        if run is None or (run[1] - run[0]) * step < LEAST_HOURS:
+        run = _longest(high >= low)
+        if run is None or (run[1] - run[0]) * step < least:
             continue
         here = slice(run[0], run[1] + 1)
         hours = (run[1] - run[0]) * step
@@ -169,22 +174,29 @@ def deep_sky(t: np.ndarray, site: Site, frame: Field | None, moon_up: np.ndarray
         best = run[0] + int(np.argmax(high[here]))
         top = float(high[best])
         framing, words = fits(g.size, frame)
-        harm = min(1.0, 1.6 * glow) * BOTHERED.get(g.kind, 1.0)
-        points = 22 * min(hours, 5) / 5 + 15 * min((top - LOW) / 40, 1) + 38 * (1 - harm) + 15 * framing + 10 * g.fame / 3
-        reasons = [f"Above {LOW:.0f}° for {hours:.1f} dark hours, {top:.0f}° at best."]
+        harm = min(1.0, 1.6 * glow) * BOTHERED.get(g.kind, 1.0) * through
+        points = 22 * min(hours, 5) / 5 + 15 * min(max(top - LOW, 0) / 40, 1) + 38 * (1 - harm) + 15 * framing + 10 * g.fame / 3
+        reasons = [f"Above {low:.0f}° for {hours:.1f} dark hours, {top:.0f}° at best."]
         share_up = float(moon_up[here].mean())
         near = float(away[moon_up[here]].min()) if share_up else None
         if harm > 0.35:
             reasons.append(f"The Moon is {lit * 100:.0f} % lit and {near:.0f}° away, which drowns faint parts.")
+        elif near is not None and lit > 0.1 and through < 1:
+            reasons.append(f"The Moon is {lit * 100:.0f} % lit and {near:.0f}° away, but your filter keeps most of its light out.")
         elif near is not None and lit > 0.1:
             reasons.append(f"Some moonlight: {lit * 100:.0f} % lit, {near:.0f}° away.")
         else:
             reasons.append("No moonlight to speak of.")
         if words:
             reasons.append(words)
-        out.append(Pick(DEEP, g.title, g.kind, float(t[run[0]]), float(t[run[1]]), float(t[best]), top, points, reasons, g.mag, g.size,
-                        g.ra, g.dec, near))  # fmt: skip
-    out.sort(key=lambda p: -p.points)
+        out.append((g, Pick(DEEP, g.title, g.kind, float(t[run[0]]), float(t[run[1]]), float(t[best]), top, points, reasons, g.mag, g.size,
+                            g.ra, g.dec, near)))  # fmt: skip
+    return out
+
+
+def deep_sky(t: np.ndarray, site: Site, frame: Field | None, moon_up: np.ndarray, moon_at: np.ndarray, lit: float) -> list[Pick]:
+    """The best ones, without neighbours that share a picture."""
+    out = sorted((p for _, p in judge(targets(), t, site, frame, moon_up, moon_at, lit)), key=lambda p: -p.points)
     kept: list[Pick] = []
     for p in out:
         close = any(abs(p.dec - k.dec) < 0.5 and abs((p.ra - k.ra + 180) % 360 - 180) * math.cos(math.radians(p.dec)) < 0.5 for k in kept)  # type: ignore[operator]

@@ -30,9 +30,10 @@ from PySide6.QtWidgets import (
 from .. import APP_NAME, __version__
 from ..core import forget, hardware, paths
 from ..core.settings import Settings
-from . import background, greeting, palettes, theme
+from . import background, dataset_manager, greeting, palettes, theme
 from . import format as fmt
 from .context import AppContext
+from .dataset_manager import DatasetManager
 from .flow import FlowRow
 from .kit import Banner, Fold, reading_column, recall, remember
 from .lists import TwoLineList
@@ -54,19 +55,26 @@ from .widgets import (
 )
 
 FIELD_W = 150
+SOLVERS = (("own", "Built-in star matching"), ("astap", "ASTAP"))
 FORM_W = 680
 
 ONLINE_SHORT = (
     "Checks candidates against star catalogues. Only a candidate's sky position is sent and, for moving objects, flashes and "
-    "unexplained findings, the time of observation. Never your images, file names, observing site or results."
+    "unexplained findings, the time of observation. For satellite trails only the date. "
+    "To find the sky position of a small field, roughly where the telescope pointed. Never your images, file names, observing site or results."
 )
 ONLINE_TEXT = (
-    "Off: the application makes no network connections, except to look for a new version if you allow that under Application.",
+    "Off: the application makes no network connections, except to look for a new version if you allow that under Application, and "
+    "for the cloud forecast if you allow that below.",
     "On: when you ask to check a candidate, and after an analysis for new variable stars and transits if you allow that below, "
     "its sky coordinates (right ascension and declination) and the search radius are sent to public astronomy services: the "
     "Gaia archive (ESA), SIMBAD and VizieR (CDS, Strasbourg, or its mirrors at Harvard in the USA and IDIA in South Africa when "
     "Strasbourg does not answer) and, for moving objects, flashes and unexplained findings and with the observation times, "
     "SkyBoT (IMCCE, Paris), which gets the coordinates rounded to 0.1 degrees.",
+    "For a satellite trail, the known orbits of all satellites on that day are fetched from SatChecker (International Astronomical Union). "
+    "Only the date is sent, to the nearest noon or midnight. The trail is compared with them on this computer.",
+    "When you ask for the sky position of a picture that shows only a small part of the sky, the place the telescope was told to point at, "
+    "rounded to 0.1 degrees, is sent to VizieR to get the faint stars there. The picture is compared with them on this computer.",
     "The NASA Exoplanet Archive is only asked for its complete lists of planets, which are searched on this computer, and for "
     "the published details of a star by its name. The Sky events page fetches complete lists too, of planets from there and of "
     "variable stars from VizieR, only when you ask for it. What you look for in them stays on this computer. Only if you agree there, the positions of the stars you click are sent to "
@@ -77,9 +85,10 @@ ONLINE_TEXT = (
     "pulse shapes from Jodrell Bank (UK) by the pulsar's name, and the map and hydrogen of the sky from CDS (Strasbourg) by the spot you click. The examples come from Zenodo (CERN, Switzerland) and e-CALLISTO. Your place and your own recordings are never sent.",
     "The Planets page fetches one general list, the place of Jupiter's Red Spot, from projectpluto.com when you ask for it there.",
     "The Deep Sky page sends the centre of the picture you open there, rounded to a hundredth of a degree, and the radius of its field to "
-    "VizieR and SIMBAD, and the place of a star or empty spot you click in it to VizieR. The picture itself is never sent.",
+    "VizieR and SIMBAD, and the place of a star or empty spot you click in it to VizieR. For Then and now, the same centre and the width go to the Digitized Sky Survey (Space "
+    "Telescope Science Institute, USA). When you pick a target there, the place of that object goes to CDS for a picture of the sky. Your picture itself is never sent.",
     "Like any website, these services also see your internet address. Images, file names, your site location and your results "
-    "are never sent.",
+    "are never sent. The only exception is the cloud forecast, which has its own switch and gets the rounded place.",
 )
 SHORTCUTS = (
     ("Ctrl+K", "Search everything the application can do"),
@@ -394,6 +403,12 @@ class SettingsPage(Page):
         for w in (self.lat, self.lon, self.elev, self.aperture):
             w.setFixedWidth(FIELD_W)
             w.setPlaceholderText("Not set")
+        self.solver = QComboBox()
+        for key, name in SOLVERS:
+            self.solver.addItem(name, key)
+        self.solver.setFixedWidth(260)
+        guard_wheel(self.solver, self)
+        self.solver.activated.connect(lambda _i: self._apply(solver=self.solver.currentData()))
         self.astap.setFixedWidth(260)
         self.astap.setPlaceholderText("Look in the usual places")
         choose = button("Choose file", self._choose_astap)
@@ -429,12 +444,15 @@ class SettingsPage(Page):
             column(
                 label("Finding sky positions", "heading"),
                 label(
-                    "Exposures from an ASIAIR normally say where they point. For those that do not, the free program ASTAP can "
-                    "work it out on this computer, without the internet. Your files are only read.",
+                    "Some exposures do not say exactly where they point. It can be worked out from the stars, in two ways, and each stands "
+                    "in when the other finds nothing. The built-in way needs no other program, but the file must say roughly where the "
+                    "telescope pointed. The free program ASTAP may be more accurate, knows many more stars and can search the whole sky. "
+                    "Your files are only read.",
                     "faint",
                     wrap=True,
                 ),
             ),
+            self._row("solver", "Try first", "The other way is the backup", self.solver),
             self._row("astap", "ASTAP program", "Full path of astap.exe or astap_cli.exe", self.astap),
             row(choose, self.astap_state, None),
             *(links if self.ctx.has_page("analysis") else []),
@@ -447,6 +465,13 @@ class SettingsPage(Page):
             "Look up new findings after every analysis",
             "For possible variable stars and transits. Otherwise only when you ask.",
             lambda on: self._apply(auto_identify=on),
+        )
+        self.weather, weather = self._switch(
+            "weather",
+            "Cloud forecast on the Tonight page",
+            "Separate from the lookups above. While that page is open, the place it uses is sent to the weather service Open-Meteo, "
+            "rounded to 0.1 degrees (about 11 km).",
+            lambda on: self._apply(weather_enabled=on),
         )
         self.cache_days = QSpinBox()
         self._number(self.cache_days, 1, 3650, " days", "catalogue_cache_days")
@@ -464,6 +489,8 @@ class SettingsPage(Page):
                 "Within this time a repeated question is answered from this computer.",
                 self.cache_days,
             ),
+            hline(),
+            weather,
         )
 
     def _build_storage(self) -> QWidget:
@@ -472,6 +499,10 @@ class SettingsPage(Page):
         self.cache_text = label("Measuring", "dim")
         self.clear = button("Clear stored measurements", self._clear_cache)
         self.cache_result = NoteList()
+        self.manage = button("Manage datasets", lambda: DatasetManager(self, self.ctx).exec())
+        self.clear_all = button("Clear all datasets", lambda: dataset_manager.remove(self, self.ctx, self.ctx.store.datasets()), "danger")
+        self.ctx.data_changed.connect(self._show_datasets)
+        self._show_datasets()
         self.forget = button("Delete my name, place and saved copies", self._forget)
         self.forget_result = NoteList()
         self.folder = ElidedLabel()
@@ -489,6 +520,17 @@ class SettingsPage(Page):
                 ),
             ),
             line,
+            hline(),
+            column(
+                label("Datasets", "heading"),
+                label(
+                    "Clearing removes every dataset with its analyses, candidates, light curves and notes, for example after trying things out. "
+                    f"{dataset_manager.NOT_TOUCHED} Manage datasets lets you rename them or remove only some.",
+                    "faint",
+                    wrap=True,
+                ),
+            ),
+            row(self.manage, self.clear_all, None),
             hline(),
             self._row(
                 "limit",
@@ -611,9 +653,11 @@ class SettingsPage(Page):
             field = getattr(self, key)
             if self.rows[key].problem.isHidden() and not field.hasFocus():  # keep what is still being corrected
                 field.setText("" if v is None else v if isinstance(v, str) else repr(v).removesuffix(".0"))
+        self.solver.setCurrentIndex(max(0, self.solver.findData(cfg.solver)))
         self.online.setChecked(cfg.online_enabled)
         self.update_checks.setChecked(cfg.update_checks)
         self.auto.setChecked(cfg.auto_identify)
+        self.weather.setChecked(cfg.weather_enabled)
         self._show_online(cfg.online_enabled)
         self.cache_days.setValue(cfg.catalogue_cache_days)
         self.limit.setValue(cfg.cache_limit_gb)
@@ -711,7 +755,7 @@ class SettingsPage(Page):
 
         def show(found: Path | None) -> None:
             self.astap_state.setText(
-                f"Found: {found}" if found else "ASTAP is not installed. It is only needed for exposures without a sky position."
+                f"Found: {found}" if found else "ASTAP is not installed. You only need it if the built-in way cannot find a position."
             )
 
         background.run(self, find, show)
@@ -765,6 +809,12 @@ class SettingsPage(Page):
             lambda n: self.cache_text.setText(f"{fmt.file_size(n)} in use now"),
             lambda exc: self.cache_text.setText(f"The size could not be read: {exc}"),
         )
+
+    def _show_datasets(self) -> None:
+        some = bool(self.ctx.store.datasets())
+        for b in (self.manage, self.clear_all):
+            b.setEnabled(some)
+            b.setToolTip("" if some else "There are no datasets")
 
     def _show_cache_state(self, _info: Any = None) -> None:
         busy = self.ctx.jobs.busy

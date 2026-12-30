@@ -78,9 +78,14 @@ class Picture:
     def _turn(self, y: Any) -> Any:
         return self.shape[0] - 1 - y if self.flipped else y
 
-    def to_sky(self, x: float, y: float) -> tuple[float, float]:
+    def sky_at(self, x: Any, y: Any) -> tuple[Any, Any]:
+        """RA and Dec of many pixels at once."""
         assert self.wcs is not None
         ra, dec = self.wcs.all_pix2world(x, self._turn(y), 0)
+        return ra, dec
+
+    def to_sky(self, x: float, y: float) -> tuple[float, float]:
+        ra, dec = self.sky_at(x, y)
         return float(ra), float(dec)
 
     def to_pixels(self, ra: Any, dec: Any) -> tuple[np.ndarray, np.ndarray]:
@@ -293,14 +298,15 @@ def _stored() -> dict[str, Any]:
     return found if isinstance(found, dict) else {}
 
 
-def solve(p: Picture, settings: Settings, cancelled: Callable[[], bool] = lambda: False) -> Picture:
-    """Find the position with ASTAP. It works on a small copy, never on the user's file. Raises JbvbsError in plain words."""
+def solve(p: Picture, settings: Settings, cancelled: Callable[[], bool] = lambda: False, own: platesolve.Own | None = None) -> Picture:
+    """Find the position, with the application's own matching (``own``) or ASTAP. Both get a small copy, never the user's file.
+    Raises JbvbsError in plain words."""
     from astropy.io import fits
 
     if p.wcs is not None:
         raise JbvbsError("This picture already has a position.")
     exe = platesolve.find_astap(settings)
-    if exe is None:
+    if exe is None and own is None:
         raise JbvbsError(platesolve.NO_PROGRAM)
     plane = green(p)
     k = 2 if p.bayer else 1
@@ -312,13 +318,26 @@ def solve(p: Picture, settings: Settings, cancelled: Callable[[], bool] = lambda
         at = None if e.ra_deg is None or e.dec_deg is None else (e.ra_deg, e.dec_deg)
         # The copy carries no focal length, so ASTAP has to find the scale itself.
         tries = [replace(a, any_scale=True) for a in platesolve.attempts(at)]
-        solution, reason = platesolve.solve_exposure(e, exe, platesolve.find_database(exe), tries, cancelled)
+        ways: list[Callable[[], tuple[dict[str, Any] | None, str]]] = []
+        if own is not None:
+            mine = replace(e, pixel_size_um=e.pixel_size_um and e.pixel_size_um * k, is_stack=False, channels=1, hdu_index=0, calibration=None,
+                           file_size=copy.stat().st_size)  # fmt: skip
+            ways.append(lambda: own(mine, at))
+        if exe is not None:
+            ways.insert(0 if settings.solver == "astap" else len(ways),
+                        lambda: platesolve.solve_exposure(e, exe, platesolve.find_database(exe), tries, cancelled))  # fmt: skip
+        solution, reasons = None, []
+        for way in ways:
+            solution, reason = way()
+            if solution is not None:
+                break
+            reasons.append(reason)
     if solution is None:
-        raise JbvbsError(reason)
+        raise JbvbsError(" ".join([*reasons, *([platesolve.ASTAP_KNOWS_MORE] if exe is None else [])]))
     solution = {**solution, "cards": _enlarge(solution["cards"], k), "when": datetime.now(UTC).isoformat(timespec="seconds")}
     wcs = platesolve.build_wcs(solution["cards"], p.shape[1], p.shape[0])
     if wcs is None:
-        raise JbvbsError("ASTAP's answer does not fit this picture, so it was not used.")
+        raise JbvbsError("The answer does not fit this picture, so it was not used.")
     kept = _stored() | {p.exposure.content_id: solution}
     target = _solutions_file()
     tmp = target.with_suffix(".tmp")
