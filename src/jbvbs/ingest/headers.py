@@ -403,6 +403,9 @@ def _pointing(r: _Reader) -> tuple[float | None, float | None]:
                 ra, dec = obj_ra, obj_dec
             else:
                 r.issues.append(f"RA/DEC and OBJCTRA/OBJCTDEC differ by {gap:.1f} degrees; RA/DEC was used.")
+    elif ra is not None and dec is not None and ra <= 24 and _given_in_hours(r, ra_key, ra, dec):
+        r.issues.append(f"{ra_key} is in hours in this file; it was converted to degrees.")
+        ra *= 15
     if ra is None or dec is None:
         ra, dec = obj_ra, obj_dec
     if (ra is None or dec is None) and _has_celestial_wcs(r.h):
@@ -416,6 +419,25 @@ def _pointing(r: _Reader) -> tuple[float | None, float | None]:
     if ra is None or dec is None:
         return None, None
     return ra % 360.0, dec
+
+
+def _given_in_hours(r: _Reader, key: str | None, ra: float, dec: float) -> bool:
+    """Whether a plain number of at most 24 is hours. AstroImageJ writes RA_OBJ so, NASA's TESS files write degrees.
+
+    Only the file's own sky solution decides, because nothing else tells the two apart safely.
+    """
+    if not _has_celestial_wcs(r.h):
+        return False
+    kind = str(r.h.get("CTYPE1") or "").upper()[:4], str(r.h.get("CTYPE2") or "").upper()[:4]
+    if "RA--" not in kind:
+        return False
+    lon = 1 if kind[0] == "RA--" else 2
+    ra0, dec0 = number(r.h.get(f"CRVAL{lon}")), number(r.h.get(f"CRVAL{3 - lon}"))
+    if ra0 is None or dec0 is None or not -90 <= dec0 <= 90:
+        return False
+    # The solution's reference point lies in or near the picture. 3 degrees allows for wide fields.
+    as_hours, as_degrees = separation_deg(ra * 15, dec, ra0, dec0), separation_deg(ra, dec, ra0, dec0)
+    return as_hours < 3.0 and as_degrees > 3 * max(as_hours, 0.5)
 
 
 def separation_deg(ra1: float, dec1: float, ra2: float, dec2: float) -> float:

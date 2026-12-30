@@ -162,7 +162,7 @@ class CurvePanel(QWidget):
         self.star_facts.set_rows([
             ("Sky position", f"RA {fmt.ra(lc.ra_deg)}\nDec {fmt.dec(lc.dec_deg)}" if lc.ra_deg is not None else fmt.NOT_RECORDED, "Calculated from the sky position of the exposures"),
             ("Measured in", f"{sum(f is not None for f in lc.rel_flux):,} of {fmt.count(len(lc.jd_utc_mid), 'exposure')}"),
-            ("Scatter", percent(entry.rms), "Calculated: how much the brightness scatters, used points only"),
+            ("Scatter", percent(lc.stats.get("rms") if lc.key.endswith(":joined") else entry.rms), "Calculated: how much the brightness scatters, used points only"),
             ("From noise", noise, noise_tip),
         ])  # fmt: skip
         self._show_period(lc)

@@ -107,6 +107,24 @@ def test_sensor_fixed():
     assert not mov.is_sensor_fixed(checks(sensor_path_px=0.5, path_px=1.0))
 
 
+def test_smudges_are_told_from_comets():
+    """The numbers are those of false tracks in the public HAT-P-32 exposures of MicroObservatory."""
+    assert mov.is_smudge(checks(n=4, width_ratio=4.0, expected=5, found_expected=4))
+    assert mov.is_smudge(checks(n=5, width_ratio=4.39, expected=39, found_expected=4))
+    assert mov.is_smudge(checks(n=7, width_ratio=4.39, expected=39, found_expected=5))
+    assert not mov.is_smudge(checks(n=5))  # as narrow as a star
+    assert not mov.is_smudge(checks(n=8, width_ratio=4.0))  # wide, but always there: a comet
+    assert not mov.is_smudge(checks(n=5, width_ratio=3.0, width_expected=3.0))  # smeared by its own motion
+
+
+def test_one_stray_detection_does_not_hide_a_sensor_defect():
+    spot = np.array([[329.6, 144.6], [328.2, 144.3], [328.8, 145.5], [328.4, 144.6]])
+    stray = np.vstack([[376.0, 99.0], spot])
+    assert mov.sensor_extent(stray) < 2.0 < np.hypot(*np.ptp(stray, axis=0))
+    walk = np.column_stack([np.arange(6) * 5.0, np.zeros(6)])
+    assert mov.sensor_extent(walk) >= 20
+
+
 def test_optics_scale():
     e = Exposure("a", focal_length_mm=206.264806, pixel_size_um=1.0)
     assert res.optics_scale(e) == pytest.approx(1.0)

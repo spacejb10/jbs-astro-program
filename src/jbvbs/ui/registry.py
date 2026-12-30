@@ -49,6 +49,7 @@ PAGES: tuple[PageEntry, ...] = (
     PageEntry("candidates", "Candidates", CHANGES, "candidates", "candidates:CandidatesPage", about="Everything an analysis found. Look at the evidence and decide what each one is."),
     PageEntry("lightcurves", "Light curves", CHANGES, "lightcurves", "lightcurves:LightCurvesPage", about="How bright a star was over time."),
     PageEntry("reports", "Reports", CHANGES, "reports", "reports:ReportsPage", about="Save what was found as a web page, a PDF or tables."),
+    PageEntry("tonight", "Tonight", SKY, "telescope", "tonight:TonightPage", False, "What is worth pointing your telescope at tonight, best first, and why."),
     PageEntry("events", "Sky events", SKY, "events", "sky_events:SkyEventsPage", False, "When known stars will change in brightness, and when planets will cross their stars."),
     PageEntry("planetary", "Planetary", SKY, "planet", "planetary:PlanetaryPage", False, "Which planets are worth a look, and how each one looks at any time."),
     PageEntry("lunar", "Lunar", SKY, "moon", "lunar:LunarPage", False, "The Moon tonight, a map with real shadows, eclipses, and nights without moonlight."),
@@ -60,7 +61,7 @@ PAGES: tuple[PageEntry, ...] = (
 # fixed, so that a new order of the menu does not change what the hands have learnt
 KEYS = {
     HOME: "Alt+Home", "dashboard": "Ctrl+1", "datasets": "Ctrl+2", "viewer": "Ctrl+3", "timeline": "Ctrl+4", "analysis": "Ctrl+5", "candidates": "Ctrl+6", "lightcurves": "Ctrl+7",
-    "reports": "Ctrl+8", "events": "Ctrl+9", "settings": "Ctrl+0", "deepsky": "Ctrl+G", "planetary": "Ctrl+P", "solar": "Ctrl+U", "lunar": "Ctrl+L", "radio": "Ctrl+R", "blink": "Ctrl+B",
+    "reports": "Ctrl+8", "events": "Ctrl+9", "settings": "Ctrl+0", "deepsky": "Ctrl+G", "planetary": "Ctrl+P", "solar": "Ctrl+U", "lunar": "Ctrl+L", "radio": "Ctrl+R", "blink": "Ctrl+B", "tonight": "Ctrl+T",
 }  # fmt: skip
 
 

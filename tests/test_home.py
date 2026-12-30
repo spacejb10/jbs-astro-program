@@ -102,7 +102,7 @@ def test_the_line_changes(window, app, monkeypatch):  # noqa: F811
 
 def test_tiles_open_their_sections_and_placeholders_do_nothing(window, app):  # noqa: F811
     tiles = {t.section.title: t for t in window.pages["home"].tiles}
-    assert list(tiles) == ["Variables & Transits", "Sky events", "Deep Sky", "Planetary", "Solar", "Lunar", "Radio"]
+    assert list(tiles) == ["Variables & Transits", "Tonight", "Sky events", "Deep Sky", "Planetary", "Solar", "Lunar", "Radio"]
     for title, t in tiles.items():
         assert t.section.icon in icons.names() and t.section.ready == t.isEnabled()
         if not t.section.ready:
@@ -120,7 +120,7 @@ def test_tiles_open_their_sections_and_placeholders_do_nothing(window, app):  # 
 
 def test_one_switch_hides_all_placeholders_and_a_page_makes_one_real(monkeypatch):
     monkeypatch.setattr(sections, "SHOW_PLACEHOLDERS", False)
-    assert [s.title for s in sections.shown()] == ["Variables & Transits", "Sky events", "Deep Sky", "Planetary", "Solar", "Lunar", "Radio"]
+    assert [s.title for s in sections.shown()] == ["Variables & Transits", "Tonight", "Sky events", "Deep Sky", "Planetary", "Solar", "Lunar", "Radio"]
     monkeypatch.setattr(sections, "SECTIONS", (*sections.SECTIONS, sections.Section("New", "Test", "sun", "viewer")))
     assert sections.shown()[-1].title == "New"
 
@@ -142,7 +142,7 @@ def test_the_home_button_is_always_there(window, app, size):  # noqa: F811
         window.navigate(e.key)
         settle(app)
         b = window._nav_buttons["home"]
-        assert b.isVisible() and window.nav.rect().contains(b.geometry()) and b.height() >= 26  # 18 buttons share 480 pixels
+        assert b.isVisible() and window.nav.rect().contains(b.geometry()) and min(x.height() for x in window._nav_buttons.values()) >= 25  # 19 buttons share 480 pixels
 
 
 def test_the_navigation_never_makes_a_low_window_taller(window, app):  # noqa: F811
@@ -156,7 +156,7 @@ def test_the_navigation_never_makes_a_low_window_taller(window, app):  # noqa: F
 
 def test_numbers_of_the_other_pages_stay_the_same():
     keys = {e.key: k for e, k in MainWindow._shortcuts()}
-    assert keys["events"] == "Ctrl+9" and keys["analysis"] == "Ctrl+5" and keys["home"] == "Alt+Home" and keys["deepsky"] == "Ctrl+G" and keys["planetary"] == "Ctrl+P" and keys["solar"] == "Ctrl+U" and keys["lunar"] == "Ctrl+L" and keys["dashboard"] == "Ctrl+1" and keys["settings"] == "Ctrl+0"
+    assert keys["events"] == "Ctrl+9" and keys["tonight"] == "Ctrl+T" and keys["analysis"] == "Ctrl+5" and keys["home"] == "Alt+Home" and keys["deepsky"] == "Ctrl+G" and keys["planetary"] == "Ctrl+P" and keys["solar"] == "Ctrl+U" and keys["lunar"] == "Ctrl+L" and keys["dashboard"] == "Ctrl+1" and keys["settings"] == "Ctrl+0"
 
 
 def test_a_new_theme_keeps_the_name(window, app):  # noqa: F811

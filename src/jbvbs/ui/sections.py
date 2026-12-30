@@ -43,6 +43,8 @@ def _views(page: str, *views: tuple[str, str]) -> tuple[Link, ...]:
 SECTIONS: tuple[Section, ...] = (
     Section("Variables & Transits", "Search your exposures for changing stars, planets and more", "lightcurves", "dashboard",
             (Link("Import exposures", "datasets", {"import_now": True}), Link("Run an analysis", "analysis", {"view": "modules"}), Link("See what was found", "candidates"), Link("Light curves", "lightcurves"))),
+    Section("Tonight", "What is worth shooting tonight, best first", "telescope", "tonight",
+            (Link("Galaxies, nebulae and clusters", "tonight", {"group": "deep"}), Link("Planets", "tonight", {"group": "planet"}), Link("Stars that change", "tonight", {"group": "change"}))),
     Section("Sky events", "See when known stars and planets will change", "events", "events",
             (Link("Planet transits", "events", {"kind": "transit"}), Link("Eclipsing stars", "events", {"kind": "eclipse"}))),
     Section("Deep Sky", "Find the galaxies, nebulae and more in your images", "galaxy", "deepsky",

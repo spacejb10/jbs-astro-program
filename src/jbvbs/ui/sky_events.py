@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -153,6 +153,25 @@ def rows_of(lists: ev.Lists, p: ev.Predicted) -> list[Row]:
     return out
 
 
+MOST_NAMED = 300  # objects looked up beyond the chosen days: half a name can fit thousands
+FAR_AHEAD = 1100.0  # days: longer than the period of nearly every entry
+
+
+def rows_beyond(lists: ev.Lists, words: str, have: Iterable[int], start: float, site: tuple[float, float] | None, only_visible: bool) -> list[Row]:
+    """The next event of everything with this name that has none in the chosen days."""
+    taken = set(have)
+    found = [i for i, e in enumerate(lists.entries) if i not in taken and (words in plain(e.name) or words in plain(e.ident))]
+    found.sort(key=lambda i: (plain(lists.entries[i].name) != words, len(lists.entries[i].name)))
+    found = found[:MOST_NAMED]
+    if not found:
+        return []
+    some = ev.Lists([lists.entries[i] for i in found], lists.fetched, lists.lengths)
+    rows = rows_of(some, ev.predict(some, start, FAR_AHEAD, site, only_visible and site is not None))
+    for r in rows:
+        r.index = found[r.index]
+    return rows
+
+
 @dataclass(slots=True)
 class Filter:
     kind: str = ""
@@ -289,6 +308,7 @@ class SkyEventsPage(Page):
         self.rows: list[Row] = []
         self.site: tuple[float, float] | None = None
         self._left_out, self._made, self._chosen = 0, 0.0, -1
+        self._beyond: tuple[Any, list[Row]] = (None, [])  # for which name, and its events after the chosen days
         self._drawn_from: ev.Lists | None = None
 
         self.when = Choice("When", [(1, "24 hours"), (7, "7 days"), (30, "30 days"), (90, "3 months")], "sky.when", 7)
@@ -523,9 +543,9 @@ class SkyEventsPage(Page):
             self.veil.show_text("Working out the times")
 
         def work(wanted: Callable[[], bool]) -> Prediction:
-            from ..photometry.timing import resolve_site
+            from ..photometry.timing import observer_site
 
-            found = resolve_site(store.exposures(ds) if ds is not None else [], settings)
+            found = observer_site(store.exposures(ds) if ds is not None else [], settings)
             site = rough(found)
             p = ev.predict(lists, start, days, site, only and site is not None, wanted)
             return Prediction(rows_of(lists, p), ev.unpredictable(lists, start), site)
@@ -540,6 +560,7 @@ class SkyEventsPage(Page):
         self.veil.lift()
         had_site = self.site is not None
         self.rows, self.site, self._left_out = p.rows, p.site, p.left_out
+        self._beyond = (None, [])
         known = p.site is not None
         self.visible.setEnabled(known)
         self.visible.setToolTip(
@@ -585,12 +606,23 @@ class SkyEventsPage(Page):
         self.visible.setChecked(False)
         self._filter()
 
+    def _rows_for(self, words: str) -> list[Row]:
+        """The rows of the chosen days. Whoever asks for a name wants its next event, however far away that is."""
+        lists = self.sky.lists
+        if len(words) < 2 or lists is None:
+            return self.rows
+        if self._beyond[0] != words:
+            only = self.visible.isChecked() and self.site is not None
+            self._beyond = (words, rows_beyond(lists, words, (r.index for r in self.rows), now_jd(), self.site, only))
+        return sorted([*self.rows, *self._beyond[1]], key=lambda r: r.jd)
+
     def _filter(self) -> None:
         f = self.filter
-        per_kind = Counter(r.e.kind for r in self.rows if passes(r, f, "kind"))
+        rows = self._rows_for(f.words)
+        per_kind = Counter(r.e.kind for r in rows if passes(r, f, "kind"))
         chips = [("", "All", per_kind.total()), *((k, t, per_kind[k]) for k, t in ev.KINDS.items())]
         self.kinds.set_chips(chips, f.kind)
-        per_place = Counter(r.e.constellation for r in self.rows if passes(r, f, "constellation"))
+        per_place = Counter(r.e.constellation for r in rows if passes(r, f, "constellation"))
         box = self.constellation
         box.blockSignals(True)
         box.clear()
@@ -599,7 +631,7 @@ class SkyEventsPage(Page):
             box.addItem(f"{name}  {per_place[name]:,}", name)
         box.setCurrentIndex(max(0, box.findData(f.constellation)))
         box.blockSignals(False)
-        shown = [r for r in self.rows if passes(r, f)]
+        shown = [r for r in rows if passes(r, f)]
         if f.words:  # the very name first, then the others by time
             shown.sort(key=lambda r: plain(r.e.name) != f.words)
         self.model.set_rows(shown)
@@ -609,20 +641,22 @@ class SkyEventsPage(Page):
         by_name = f.words and (f != Filter(words=f.words) or self.visible.isChecked())
         self.none_text.setText(
             "Nothing with this name matches the other filters." if by_name
-            else f"Nothing with this name has a predictable event in the next {self.when.text}." if f.words
+            else "Nothing with this name is in the lists, or its period is too uncertain to predict from." if f.words
             else "No predicted event matches. Look further ahead, or loosen the filters.")  # fmt: skip
         self.clear.setText("Clear the other filters" if by_name else "Clear the name" if f.words else "Clear the filters")
         self.export.setEnabled(bool(shown))
         self.export.setToolTip("Save the rows of this list as a table (CSV)" if shown else "There is nothing in the list")
-        self._say(len(shown))
+        self._say(len(shown), len(f.words) > 1)
 
-    def _say(self, n: int) -> None:
+    def _say(self, n: int, by_name: bool = False) -> None:
         lists = self.sky.lists
         if lists is None:
             return
         then = fmt.parse_time(lists.fetched)
         old = then is not None and (datetime.now(UTC) - then).days > STALE_AFTER
-        text = f"{fmt.count(n, 'object')} with an event in the next {self.when.text}, each with its next one. Predicted from catalogues, not measured."
+        span = "with this name" if by_name else f"with an event in the next {self.when.text}"
+        ahead = "each with its next event, however far ahead" if by_name else "each with its next one"
+        text = f"{fmt.count(n, 'object')} {span}, {ahead}. Predicted from catalogues, not measured."
         self.status.setText(f"{text} Lists from {fmt.date(lists.fetched)}{', update them in the menu' if old else ''}.")
         self.status.setToolTip(plain_tip(self.status.text()))
 

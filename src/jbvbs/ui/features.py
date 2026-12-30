@@ -52,9 +52,10 @@ FEATURES: tuple[Feature, ...] = (
     _module("Check my exposures for problems", "forensics", "Focus, tracking, sky, sensor defects and changed settings", "image forensics quality hot pixel bad blurry star size sky glow dust clouds cloudy"),
     _module("Look for anything unusual", "discovery", "Scans everything, and names the module to use next", "discovery mode odd strange"),
     Feature("Candidates", "candidates", "Judge each finding: its evidence, and what else it could be", "review finding result confirm dismiss not real false wrong uncertain group maths catalogue check simbad gaia"),
-    Feature("Light curves", "lightcurves", "Brightness of a star over time, folded on a period, or with a predicted transit", "graph plot magnitude period phase airmass csv export"),
+    Feature("Light curves", "lightcurves", "Brightness of a star over time, over several nights, folded on a period, or with a predicted transit", "join nights combine merge several nights aavso report graph plot magnitude period phase airmass csv export"),
     Feature("Reports", "reports", "Write what was found as a web page, a PDF or tables", "export pdf html csv save share print"),
     # the sky
+    Feature("What to shoot tonight", "tonight", "Galaxies, nebulae, clusters, planets and changing stars that are well placed tonight, best first", "tonight plan planner target best object moon field framing telescope imaging suggest what to photograph up now messier"),
     Feature("When stars and planets change", "events", "Predicted times of known variable stars and planet transits", "sky events calendar variable eclipse algol exoplanet transit tonight predict aavso"),
     _view("Which planets are up", "planetary", "planets", "Worth a look tonight or in the next 30 days, and why", "what's up tonight visible see planning rise set"),
     _view("Jupiter: moons and Red Spot", "planetary", "jupiter", "Its moons, their shadows and the Red Spot, at any time", "io europa ganymede callisto shadow transit great red spot grs"),

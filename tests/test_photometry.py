@@ -249,6 +249,8 @@ def test_site_from_header_before_settings():
     assert timing.resolve_site([Exposure("b"), e], s).lat_deg == 50.0
     assert timing.resolve_site([Exposure("b", site_lat_deg=0.0, site_lon_deg=0.0)], s).source == "application settings"
     assert timing.resolve_site([], None) is None
+    assert timing.observer_site([e], s).source == "application settings"  # planning is for the user, not for whoever took the exposure
+    assert timing.observer_site([e], None).lat_deg == 50.0 and timing.observer_site([], None) is None
 
 
 # ---- periods ---------------------------------------------------------------------------------------------

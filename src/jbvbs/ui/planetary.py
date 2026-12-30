@@ -180,9 +180,9 @@ def site_of(ctx: AppContext) -> Callable[[], Site | None]:
     store, ds, settings = ctx.store, ctx.dataset_id, ctx.settings
 
     def find() -> Site | None:
-        from ..photometry.timing import resolve_site
+        from ..photometry.timing import observer_site
 
-        found = resolve_site(store.exposures(ds) if ds is not None else [], settings)
+        found = observer_site(store.exposures(ds) if ds is not None else [], settings)
         return (found.lat_deg, found.lon_deg) if found else None
 
     return find

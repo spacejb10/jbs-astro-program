@@ -97,6 +97,13 @@ under Solar, three dots, Credits. None of these organisations has checked or end
 - `gaia_s_cnc.tsv`, `gcvs_rows.tsv`, `vsx_rows.tsv`, `deepsky_*.json`: short excerpts of catalogues, from VizieR (CDS, Strasbourg): Gaia (ESA, DPAC),
   the General Catalogue of Variable Stars, the AAVSO International Variable Star Index and the catalogues named inside.
 
+# The Tonight page
+
+- Galaxies, nebulae and clusters: OpenNGC by Mattia Verga, <https://github.com/mattiaverga/OpenNGC>, under
+  [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The file `src/jbvbs/planning/data/targets.json` is under the same licence.
+- Changed: a selection of 474 objects, made by `tools/pack_targets.py`, with fewer columns, rounded positions and four names added or replaced.
+- Transits and eclipses: the same lists as on the Sky events page.
+
 # The Lunar page
 
 All of it comes with the application (33 MB in `src/jbvbs/lunar/data`, made by `tools/pack_moon.py`); nothing is fetched. The same

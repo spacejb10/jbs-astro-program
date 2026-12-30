@@ -86,6 +86,18 @@ def test_local_time_alone_is_not_used():
     assert e.jd_utc_mid is None and said(e, "Only a local time")
 
 
+def test_right_ascension_in_hours_is_recognised_by_the_sky_solution():
+    """The values of a public WASP-12 exposure from AstroImageJ, and of a star that NASA's TESS files give in degrees."""
+    where = {"CTYPE1": "RA---TAN-SIP", "CTYPE2": "DEC--TAN-SIP", "CRVAL1": 97.67974, "CRVAL2": 29.67644, "CRPIX1": 2048.0,
+             "CRPIX2": 2048.0, "CD1_1": -1e-4, "CD2_2": 1e-4}  # fmt: skip
+    h = {"NAXIS": 2, "NAXIS1": 4096, "NAXIS2": 4096, "RA_OBJ": 6.523715, "DEC_OBJ": 29.660812}
+    e = parse_header({**h, **where}, "a.fits")
+    assert e.ra_deg == pytest.approx(97.855725) and said(e, "in hours")
+    assert parse_header(h, "a.fits").ra_deg == pytest.approx(6.523715)  # nothing to decide by: left as written
+    e = parse_header({**h, **where, "CRVAL1": 6.6}, "a.fits")
+    assert e.ra_deg == pytest.approx(6.523715) and not said(e, "in hours")
+
+
 def test_unset_clock_and_garbage_values():
     assert parse(DATE_OBS="1970-01-01T00:00:10").jd_utc_mid is None
     e = parse(

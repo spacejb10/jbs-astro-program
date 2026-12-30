@@ -221,7 +221,7 @@ class MainWindow(QMainWindow):
         self.nav.setFixedWidth(theme.NAV_WIDE if wide else theme.NAV_NARROW)
         # every page has to fit into the smallest window as well
         lay = self.nav.layout()
-        lay.setContentsMargins(theme.S2, theme.S4 if wide else theme.S2, theme.S2, theme.S3 if wide else theme.S1)
+        lay.setContentsMargins(theme.S2, theme.S4 if wide else theme.S1, theme.S2, theme.S3 if wide else 0)
         lay.setSpacing(2 if wide else 0)
         self._brand_row.setContentsMargins(theme.S2 if wide else 0, 0, 0, theme.S2 if wide else 0)
         self._mark.setVisible(wide)

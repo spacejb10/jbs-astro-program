@@ -214,6 +214,18 @@ The application reads the plate solution in the header. If there is none, "Find 
 program that must be installed first. The files are only read. The result is stored in the database, marked as calculated, with an estimated error
 of 5 raw pixels. In a first small trial it stayed within that error of the ASIAIR's own solution.
 
+## Joined nights
+
+The same star is found in other datasets by its position, and only sets with the same filter and colour are used. Each set gives brightness relative to its own median, so the comparison stars that both sets share are used to bring them to one level. At least three are needed, and the level must be known to 3 %; otherwise the nights are shown each on its own level and the text says so. Tried on one public night cut in two: a step of 1.0168 came back as 1.0165. Two really different nights have not been tried.
+
+## Reports to the AAVSO
+
+The magnitude is the star's instrumental magnitude minus that of the comparison star, plus the comparison star's magnitude from the AAVSO chart, which the user types in. It is not transformed to a standard colour system (TRANS is NO). Flagged measurements are left out. The airmass is left out too, because it would tell where the observer lives. No file has been uploaded to the AAVSO yet.
+
+## The Tonight page
+
+Objects must stand above 30 degrees for at least one dark hour. They are sorted by points for the hours, the height, the moonlight (how full, how far away, and how much that kind of object suffers), the fit into the user's field, and how well known they are. The points are a rule of thumb chosen by us, not a measurement. Transits are listed only when all of them falls into the dark hours, eclipses when the faintest moment does. The weather is not known.
+
 ## Known limits
 
 - **Variable stars:** a slow real change that follows airmass or sensor position closely is rated low, because it cannot be told apart.

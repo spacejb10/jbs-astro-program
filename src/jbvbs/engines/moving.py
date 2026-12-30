@@ -391,6 +391,23 @@ def is_sensor_fixed(c: Checks) -> bool:
     return c.sensor_path_px < 2.0 and c.path_px > 3 * max(c.sensor_path_px, 0.5)
 
 
+def sensor_extent(sensor: np.ndarray) -> float:
+    """How far apart the detections lie on the sensor, px. From four on, the farthest one is left out: a defect
+    that is joined with a single unrelated detection is still a defect."""
+    if len(sensor) >= 4:
+        away = np.hypot(*(sensor - np.median(sensor, axis=0)).T)
+        sensor = np.delete(sensor, int(np.argmax(away)), axis=0)
+    return float(np.hypot(*np.ptp(sensor, axis=0)))
+
+
+def is_smudge(c: Checks) -> bool:
+    """Much wider than a star, and seen hardly more often than chance allows or missing from most frames that should
+    show it: glow, clouds or a group of warm pixels. A comet is wide as well, but stays visible.
+    """
+    missing = c.expected >= 4 and c.found_expected < 0.4 * c.expected
+    return (c.n < c.need + 2 or missing) and c.width_ratio > 2.5 * max(c.width_expected, 1.0)
+
+
 def grade(c: Checks) -> tuple[str, list[str]]:
     """High: more detections than chance requires and no failed check. Each failed check is named."""
     reasons = [f"Seen in {c.n} frames on one straight path at constant speed; {c.need} were needed to rule out chance."]
@@ -432,7 +449,7 @@ def split_sessions(jd: np.ndarray, gap_hours: float) -> list[np.ndarray]:
 
 class MovingObjectEngine(Engine):
     key = "moving_object"
-    version = "1.1"
+    version = "1.2"
     title = "Moving objects"
     summary = "Finds faint objects that move in a straight line at constant speed, such as asteroids and comets."
     description = (
@@ -625,15 +642,22 @@ class MovingObjectEngine(Engine):
         for text in remarks:
             out.notes.append(f"{name}: motion was searched up to {fast * factor:.3g} {unit}; {text}.")
         made: list[tuple[Track, Checks]] = []
-        fixed = 0
+        fixed = smudges = 0
         for k in tracks:
             c = self._checks(k, left, members, t, known, need, float(ctx.params["min_snr"]))
             if is_sensor_fixed(c):
                 fixed += 1
+            elif is_smudge(c):
+                smudges += 1
             else:
                 made.append((k, c))
         if fixed:
             out.notes.append(f"{name}: {fixed} track(s) rejected because they stay at one place on the sensor while the field drifts.")
+        if smudges:
+            out.notes.append(
+                f"{name}: {smudges} track(s) rejected because their detections are more than 2.5 times as wide as the stars and "
+                "they are missing from most frames or hardly more than the fewest needed. A comet would be seen more often."
+            )
         made.sort(key=lambda kc: (-len(kc[0].members), kc[0].motion.rms))
         cap = int(ctx.params["max_candidates"])
         if len(made) > cap:
@@ -700,7 +724,7 @@ class MovingObjectEngine(Engine):
             chance_fit=float(chi2.sf(m.chi2, 2 * len(d) - 4)),
             path_px=m.speed * float(np.ptp(t[f])),
             fwhm=left.fwhm,
-            sensor_path_px=float(np.hypot(*np.ptp(sensor, axis=0))),
+            sensor_path_px=sensor_extent(sensor),
             expected=expected,
             found_expected=found,
             flux_spread=1.4826 * float(np.median(np.abs(flux - level))) / level if level > 0 else float("inf"),

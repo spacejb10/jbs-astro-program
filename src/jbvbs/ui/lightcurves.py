@@ -26,10 +26,10 @@ from .curve_panel import CurvePanel, Pairs, position_in
 from .curve_plot import MAX_CURVES, MAX_OVERLAID, PHASE, TIME, TRANSIT, CurvePlot, Options
 from .page import Page
 from .registry import PageEntry
-from .widgets import ElidedLabel, NoteList, button, column, label, row, tool
+from .widgets import ElidedLabel, NoteList, button, column, inform, label, row, tool
 
 BINS = ((0, "None"), (5, "Over 5 min"), (10, "Over 10 min"), (30, "Over 30 min"), (60, "Over 1 h"))
-NARROW = 900  # page width under which the controls and the two sides give way to the graph
+NARROW = 1100  # page width under which the controls and the two sides give way to the graph
 LIST_WIDTH = 256
 
 
@@ -63,6 +63,7 @@ class LightCurvesPage(Page):
         self.source: cl.Source | None = None
         self.shown: list[Entry] = []  # the stars in the graph, in the order they were chosen
         self._cache: dict[tuple[Any, ...], LightCurve] = {}
+        self._joined: dict[tuple[Any, ...], Any] = {}  # nights.Joined, or the reason why there is nothing to join
         self._loading = False
         self._drawn: list[tuple[Any, ...]] = []
         self._pending: dict[str, Any] | None = None
@@ -70,7 +71,7 @@ class LightCurvesPage(Page):
         self._want_view: str | None = None
         self._point: tuple[int, int] | None = None
         self._narrow = False
-        self._set_task, self._curve_task = Latest(self), Latest(self)
+        self._set_task, self._curve_task, self._night_task = Latest(self), Latest(self), Latest(self)
         self._build_choices()
         self.stars = StarList()
         self.stars.selection_changed.connect(self._selection_changed)
@@ -165,9 +166,12 @@ class LightCurvesPage(Page):
         self.heading = ElidedLabel(mode=Qt.TextElideMode.ElideRight)
         self.heading.setProperty("role", "strong")
         self.heading.setFixedHeight(self.plot.legend.ROW)
-        head = row(self.heading, self.plot.legend, spacing=theme.S4)
+        self.nights = button("Join nights", self._nights_toggled, "quiet", "events",
+                             "Add every other night of this star, from all your datasets, to the graph")  # fmt: skip
+        self.nights.setCheckable(True)
+        head = row(self.heading, self.nights, self.plot.legend, spacing=theme.S4)
         head.setStretch(0, 1)
-        head.setStretch(1, 1)
+        head.setStretch(2, 1)
         self.notice = NoteList()
         self.readout = label(role="faint", wrap=True)
         self.saved = exports.SavedNote()
@@ -214,8 +218,9 @@ class LightCurvesPage(Page):
     # ---- data ----------------------------------------------------------------------------------
     def on_dataset_changed(self, dataset_id: int | None) -> None:
         self.source, self.phot, self.shown, self._cache, self.data = None, None, [], {}, Loaded()
-        self._drawn, self._want = [], []
+        self._drawn, self._want, self._joined = [], [], {}
         self._set_task.cancel()
+        self._night_task.cancel()
         self._curve_task.cancel()
         self.saved.hide()
         kept = _kept.get(self.ctx)
@@ -249,7 +254,7 @@ class LightCurvesPage(Page):
         self.latest.run(load, self._loaded, lambda exc: self.show_empty("The light curves could not be read", str(exc), ("Try again", self.refresh)))
 
     def _loaded(self, data: Loaded) -> None:
-        self.data, self._loading, self._cache = data, False, {}
+        self.data, self._loading, self._cache, self._joined = data, False, {}, {}
         if not data.exposures or not (data.sets or data.stored):
             self._pending = None
         if not data.exposures:
@@ -353,10 +358,47 @@ class LightCurvesPage(Page):
 
     def _pairs(self) -> Pairs:
         found = ((e, e.curve or self._cache.get(e.key)) for e in self.shown)
-        return [(e, lc) for e, lc in found if lc is not None]
+        pairs = [(e, lc) for e, lc in found if lc is not None]
+        joined = self._night_result(pairs)
+        return pairs if joined is None or isinstance(joined, str) else [(pairs[0][0], joined.curve)]
+
+    # ---- other nights --------------------------------------------------------------------------
+    def _night_result(self, pairs: Pairs | None = None) -> Any:
+        """What was found for the star in the graph: a joined curve, a reason, or None when it was not asked for."""
+        one = self.shown[0].key if len(self.shown) == 1 and (pairs is None or len(pairs) == 1) else None
+        return self._joined.get(one) if one is not None and self.nights.isChecked() else None
+
+    def _nights_toggled(self) -> None:
+        self._drawn, self._point = [], None  # the points are numbered differently now
+        self._night_task.cancel()
+        self._curves_ready()
+
+    def _look_for_nights(self, entry: Entry, lc: LightCurve) -> None:
+        ds, store, cfg = self.ctx.dataset_id, self.ctx.store, self.ctx.settings
+        self._prepare("Looking for other nights of this star")
+
+        def load(wanted: Any) -> Any:
+            from ..photometry.nights import look_for_nights
+
+            return look_for_nights(store, ds or 0, lc, cfg, wanted)
+
+        def done(result: Any) -> None:
+            self._joined[entry.key] = result
+            self._curves_ready()
+
+        self._night_task.run(load, done, lambda exc: done(f"The other nights could not be read: {exc}"))
+
+    def _exposure(self, exposure_id: int) -> Exposure | None:
+        joined = self._night_result()
+        other = {} if joined is None or isinstance(joined, str) else joined.exposures
+        return self.data.exposures.get(exposure_id) or other.get(exposure_id)
 
     def _curves_ready(self) -> None:
         pairs = self._pairs()
+        self._night_task.cancel()
+        if self.nights.isChecked() and len(pairs) == 1 and pairs[0][0].key not in self._joined:
+            self._look_for_nights(*pairs[0])
+            return
         one = pairs[0] if len(pairs) == 1 else None
         alone = "Only for a single star" if len(pairs) > 1 else ""
         has_period = bool(one and cv.best_period(one[1]))
@@ -417,9 +459,14 @@ class LightCurvesPage(Page):
             scale = ", each on its own scale" if len(pairs) > MAX_OVERLAID else ""
             self.heading.setText(f"{len(pairs)} stars{scale}" if pairs else "No star chosen")
         texts, kind = [], "info"
+        joined = self._night_result()
+        if self.nights.isChecked() and len(pairs) > 1:
+            texts.append("Nights are joined for one star at a time.")
+        elif joined is not None and o.view != PHASE:
+            texts += [joined] if isinstance(joined, str) else joined.text
         if o.view == PHASE and len(pairs) == 1 and (p := cv.best_period(pairs[0][1])):
             period = fmt.measurement(Measurement("", p["period_d"], "d", p.get("period_err_d")))
-            texts = [f"Folded with a period of {period} (modelled), {'reliable' if p.get('reliable') else 'not reliable'}."]
+            texts += [f"Folded with a period of {period} (modelled), {'reliable' if p.get('reliable') else 'not reliable'}."]
             kind = "info" if p.get("reliable") else "warn"
         if o.unit == cv.MAG:
             lost = sum(1 for _, lc in pairs for f in lc.rel_flux if f is not None and f <= 0)
@@ -449,13 +496,18 @@ class LightCurvesPage(Page):
             self.details.show_point(None, 0, None)
             return
         lc = pairs[at[0]][1]
-        self.details.show_point(lc, at[1], self.data.exposures.get(lc.exposure_ids[at[1]]))
+        self.details.show_point(lc, at[1], self._exposure(lc.exposure_ids[at[1]]))
 
     def _open_point(self) -> None:
         pairs = self._pairs()
         if self._point is None or self._point[0] >= len(pairs):
             return
         entry, lc = pairs[self._point[0]]
+        e = self._exposure(lc.exposure_ids[self._point[1]])
+        if e is not None and e.dataset_id not in (None, self.ctx.dataset_id):
+            home = next((d.name for d in self.ctx.store.datasets() if d.id == e.dataset_id), "another dataset")
+            self.notice.set_texts([f"This exposure belongs to {home}. Open that dataset to look at it."])
+            return
         x, y = position_in(lc, self._point[1])
         kwargs: dict[str, Any] = {"exposure_id": lc.exposure_ids[self._point[1]]}
         if x is not None and y is not None:
@@ -523,7 +575,35 @@ class LightCurvesPage(Page):
             "Zoom, joining lines, mean values and the extra graphs are not exported",
             None,
             *((title, lambda k=key: self._export(k)) for key, title in exports.CURVE_FORMATS),
+            None,
+            ("Report to the AAVSO", self._export_aavso),
         ])  # fmt: skip
+
+    def _export_aavso(self) -> None:
+        pairs = self._pairs()
+        if len(pairs) < 2:
+            inform(self.window(), "Choose a comparison star too",
+                   "An AAVSO report gives the brightness of your star next to one whose magnitude is known. In the list of stars, choose All "
+                   "measured stars, click your star, then hold Ctrl and click a comparison star from the AAVSO chart. A third one can serve as a check.")  # fmt: skip
+            return
+        from ..reporting import aavso
+        from .aavso_form import AavsoForm
+
+        form = AavsoForm(self.window(), [(e.title if e.title == e.name else f"{e.title}, {e.name}", lc) for e, lc in pairs])
+        if form.exec() != AavsoForm.DialogCode.Accepted:
+            return
+        details, stars, ds = form.details(), form.chosen(), self.ctx.dataset_id
+        path = exports.ask_path(self.window(), "Report to the AAVSO", f"AAVSO {details.name.strip()}", ".txt", "AAVSO Extended File Format")
+        if path is None:
+            return
+        self.saved.working(f"Saving {path.name}")
+
+        def work() -> Path:
+            out = aavso.export(*stars, details, path)
+            self.ctx.store.log("light curves exported", f"AAVSO: {out}", dataset_id=ds)
+            return out
+
+        run(self, work, self.saved.saved, self.saved.failed)
 
     def _export(self, fmt_key: str) -> None:
         pairs = self._pairs()
@@ -536,7 +616,7 @@ class LightCurvesPage(Page):
         path = exports.ask_path(self.window(), "Export light curves", name, suffix, title)
         if path is None:
             return
-        files = {i: e.name for i, e in self.data.exposures.items()}
+        files = {i: e.name for lc in curves for i in lc.exposure_ids if (e := self._exposure(i)) is not None}
         o, ds = self.options(), self.ctx.dataset_id
         self.saved.working(f"Saving {path.name}")
 

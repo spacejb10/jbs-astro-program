@@ -58,6 +58,11 @@ def resolve_site(exposures: list[Exposure], settings: Settings | None) -> Site |
     return None
 
 
+def observer_site(exposures: list[Exposure], settings: Settings | None) -> Site | None:
+    """Where the user is, for planning. The place they typed comes first: the open exposures may be somebody else's."""
+    return resolve_site([], settings) or resolve_site(exposures, settings)
+
+
 @contextlib.contextmanager
 def _offline() -> Iterator[None]:
     """Use bundled tables whatever their age, without warnings the user can do nothing about."""

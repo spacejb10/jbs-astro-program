@@ -465,3 +465,22 @@ def test_the_very_name_comes_first(page):
     page.search.setText("betlyr")
     page._filter()
     assert page.model.rows[0].e.name == "bet Lyr"
+
+
+def test_a_name_shows_its_next_event_beyond_the_chosen_days(page, app):  # noqa: F811
+    """HAT-P-32 b was not found because its next transit was a day later than the 24 hours that were chosen."""
+    p = page
+    p.clear_filters()
+    p.when.pick(1)
+    settle(app, lambda: bool(p.rows) and p._made > 0)
+    absent = [e.name for i, e in enumerate(p.sky.lists.entries) if i not in {r.index for r in p.rows}]
+    assert absent  # within one day not every star of the list changes
+    p.search.setText(absent[0].replace(" ", ""))
+    p._filter()
+    shown = {r.e.name: r for r in p.model.rows}
+    assert absent[0] in shown and shown[absent[0]].jd > page_mod.now_jd()
+    assert p.sky.lists.entries[shown[absent[0]].index].name == absent[0]  # the details belong to the same star
+    assert "however far ahead" in p.status.text()
+    p.search.clear()
+    p._filter()
+    assert absent[0] not in {r.e.name for r in p.model.rows}

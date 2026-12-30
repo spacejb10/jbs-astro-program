@@ -1,3 +1,21 @@
+JB's Astro Program 2.1.0
+========================
+30 December 2026.
+- New page, Tonight (Ctrl+T): galaxies, nebulae, clusters, planets, planet transits and eclipsing stars that are well placed tonight, best
+  first, with the reasons. It allows for the Moon, and for your field of view once you have imported exposures that name your telescope and
+  camera. It does not know the weather. Everything is calculated on your computer.
+- Light curves: "Join nights" shows one star over several nights and datasets, brought to one level with the comparison stars they share.
+  So far it has only been tried on one public night cut in two.
+- Light curves, Export: a report for the AAVSO in its own file format. You upload it yourself; the application sends nothing. No report has
+  been uploaded there yet, so check your first one.
+- Sky events: a name you type always shows its next event, even when that is later than the days you chose.
+- Fixed: positions were wrong in files that give the right ascension in hours. Import such exposures again into a new dataset.
+- Fixed: the planning pages used the place named in the open exposures even when you had entered your own, so with somebody else's exposures
+  open they showed that observatory's sky. Your own place now comes first.
+- Fixed: hot pixels and smudges could be reported as moving objects.
+- Installing it over an older version keeps your data.
+
+
 JB's Astro Program 2.0.0
 ========================
 29 December 2026.
