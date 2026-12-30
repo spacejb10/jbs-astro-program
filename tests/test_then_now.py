@@ -234,3 +234,40 @@ def test_no_plate_is_explained(window, app, tmp_path, monkeypatch):  # noqa: F81
     assert "no old picture" in d.message.text.text() and d.view.then.isNull()
     d.done(0)
     d.deleteLater()
+
+
+# ---- saving the blinking -----------------------------------------------------------------------
+def test_the_blinking_is_saved_with_the_dates(window, app, tmp_path, monkeypatch):  # noqa: F811
+    from PIL import Image
+
+    d = dialog(window, app, tmp_path, monkeypatch, lambda *a: survey.read_plate(body()))
+    settle(app, lambda: not d.view.then.isNull(), 30)
+    monkeypatch.setattr(d.opened.picture.exposure, "date_obs", "2024-02-03T21:00:00")
+    assert d.gif_names() == ("Then, 7 Nov 1951", "Now, 3 Feb 2024")
+    monkeypatch.setattr(d.opened.picture.exposure, "date_obs", None)
+    assert d.gif_names()[1] == "Now, date not in the file"
+    d.speed.setValue(20)
+    path = tmp_path / "blink.gif"
+    monkeypatch.setattr(then_now.exports, "ask_path", lambda *a: path)
+    d.save.click()
+    settle(app, lambda: d.save.isEnabled() and path.exists(), 30)
+    with Image.open(path) as gif:
+        assert gif.n_frames == 2 and gif.info["loop"] == 0 and gif.info["duration"] == 500
+        assert max(gif.size) >= then_now.GIF_SIDE[0]
+        assert gif.width / gif.height == pytest.approx(d.view.now.width() / d.view.now.height(), rel=0.01)
+    whole = d.view.in_view()
+    d.view.zoom_by(4)
+    assert d.view.in_view().width() < whole.width() / 2  # only what is seen is saved
+    monkeypatch.setattr(then_now.exports, "ask_path", lambda *a: None)
+    d.save.click()
+    assert d.save.isEnabled()  # given up in the dialog
+    d.done(0)
+    d.deleteLater()
+
+
+def test_names_fit_into_a_narrow_picture(app):  # noqa: F811
+    from PySide6.QtCore import QRectF
+
+    a = then_now.pixmap(np.zeros((400, 60), np.uint8))
+    frames = then_now.blink_frames(a, a, QRectF(a.rect()), ("Then, 7 Nov 1951", "Now, 3 Feb 2024"), then_now.SHORT_CREDIT)
+    assert [f.shape for f in frames] == [(480, 72, 3)] * 2 and frames[0][:40].max() > 150

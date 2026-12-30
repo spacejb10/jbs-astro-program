@@ -1,3 +1,14 @@
+JB's Astro Program 2.2.2
+========================
+30 December 2026.
+- Deep Sky, "Then and now": "Save as GIF" saves the blinking between the old picture and yours as a moving picture, with both dates on it. It
+  shows the part you see, so zoom in first if you like, at the speed set under Blink. A GIF holds only 256 colours per picture, so faint nebulae
+  can look grainier than in the application.
+- New in 2.2.1, a few hours earlier: a graph for each night in the light curves, the search for fainter asteroids on by default, wrong
+  positions in files corrected on the Deep Sky page, XISF files, and the old picture of "Then and now" in colour.
+- Installing it over an older version keeps your data.
+
+
 JB's Astro Program 2.2.1
 ========================
 30 December 2026.

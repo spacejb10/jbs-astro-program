@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -15,8 +16,8 @@ from ..catalogues import deepsky as ds
 from ..catalogues import survey
 from ..catalogues.client import CatalogueError, OfflineMiss
 from ..core.errors import Cancelled, JbvbsError
-from . import kit, theme
-from .background import Latest
+from . import exports, kit, theme
+from .background import Latest, run
 from .choices import Choice, Segments
 from .deep_sky_state import DeepSky
 from .widgets import button, column, label, row, tool
@@ -24,6 +25,8 @@ from .widgets import button, column, label, row, tool
 SLIDE, BLINK = "slide", "blink"
 GREY, COLOUR = "grey", "colour"
 CREDIT = "Old picture: Digitized Sky Survey, STScI. Palomar Observatory Sky Survey, National Geographic Society and Caltech."
+SHORT_CREDIT = "Old picture: Digitized Sky Survey, STScI"
+GIF_SIDE = (480, 1000)  # px, the longer side of a saved GIF, at least and at most
 SENT = (
     "The old picture comes from the archive of the Digitized Sky Survey. For this, the place in the sky at the centre of your image is sent, "
     "rounded to 0.01 degrees, and how wide the field is. Your image is never sent."
@@ -83,6 +86,12 @@ class CompareView(QWidget):
         k = self._scale()
         w, h = self.now.width() * k, self.now.height() * k
         return QRectF(self.width() / 2 - self.middle.x() * w, self.height() / 2 - self.middle.y() * h, w, h)
+
+    def in_view(self) -> QRectF:
+        """The part of the pictures that can be seen, in their pixels."""
+        r, k = self.place(), self._scale()
+        seen = r.intersected(QRectF(self.rect()))
+        return QRectF((seen.x() - r.x()) / k, (seen.y() - r.y()) / k, seen.width() / k, seen.height() / k)
 
     def _keep_inside(self) -> None:
         r = self.place()
@@ -194,6 +203,43 @@ class CompareView(QWidget):
         p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
 
 
+def day_text(d: date | None) -> str:
+    return f"{d.day} {d:%b %Y}" if d else "date not in the file"
+
+
+def blink_frames(now: QPixmap, then: QPixmap, part: QRectF, names: tuple[str, str], credit: str) -> list[np.ndarray]:
+    """The old and the new picture as they are saved: ``part`` of them, with a name in the corner and the source below."""
+    longer = max(part.width(), part.height(), 1.0)
+    k = min(max(longer, GIF_SIDE[0]), GIF_SIDE[1]) / longer
+    w, h = max(1, round(part.width() * k)), max(1, round(part.height() * k))
+    out = []
+    for picture, name in zip((then, now), names, strict=True):
+        image = QImage(w, h, QImage.Format.Format_RGB888)
+        image.fill(QColor("black"))
+        p = QPainter(image)
+        p.setRenderHints(QPainter.RenderHint.SmoothPixmapTransform | QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
+        p.drawPixmap(QRectF(0, 0, w, h), picture, part)
+        for text, size, low in ((name, max(16, h // 22), False), (credit, max(10, h // 55), True)):
+            font = theme.ui_font(size)
+            font.setPixelSize(size)
+            p.setFont(font)
+            while size > 7 and p.fontMetrics().horizontalAdvance(text) + 1.6 * size > w - 12:  # a narrow picture
+                size -= 1
+                font.setPixelSize(size)
+                p.setFont(font)
+            box = QRectF(6, 0, p.fontMetrics().horizontalAdvance(text) + 1.2 * size, 1.7 * size)
+            box.moveTop(h - box.height() - 6 if low else 6)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(0, 0, 0, 170))
+            p.drawRoundedRect(box, 4, 4)
+            p.setPen(QColor("white"))
+            p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+        p.end()
+        rows = np.frombuffer(image.constBits(), np.uint8).reshape(h, image.bytesPerLine())
+        out.append(rows[:, : 3 * w].reshape(h, w, 3).copy())
+    return out
+
+
 def when(text: str | None) -> date | None:
     try:
         return date.fromisoformat((text or "")[:10])
@@ -241,9 +287,12 @@ class ThenNowDialog(QDialog):
         self.waiting.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.about = label(role="dim", wrap=True)
         self.credit = label(CREDIT, "faint", wrap=True)
-        foot = row(self.credit, button("Close", self.accept), spacing=theme.S3)
+        self.save = button("Save as GIF", self._save_gif, icon="export",
+                           tip="A moving picture that blinks between the two, with their dates. It shows the part you see now, at the speed set under Blink")  # fmt: skip
+        self.saved = exports.SavedNote()
+        foot = row(self.credit, self.save, button("Close", self.accept), spacing=theme.S3)
         foot.setStretch(0, 1)
-        lay = column(self.message, self.tools, self.waiting, self.view, self.about, foot,
+        lay = column(self.message, self.tools, self.waiting, self.view, self.about, self.saved, foot,
                      spacing=theme.S2, margins=(theme.S4, theme.S3, theme.S4, theme.S3))  # fmt: skip
         lay.setStretch(3, 1)
         self.setLayout(lay)
@@ -263,7 +312,7 @@ class ThenNowDialog(QDialog):
         super().done(result)
 
     def _ready(self, on: bool) -> None:
-        for w in (self.view, self.tools, self.about, self.credit):
+        for w in (self.view, self.tools, self.about, self.credit, self.save):
             w.setVisible(on)
         self.waiting.setVisible(not on)
         if on:
@@ -387,6 +436,30 @@ class ThenNowDialog(QDialog):
             old = plate_picture(self._pair, self.light.value() / 100, self.colour.key == COLOUR)
             self.view.set_pictures(self._now, pixmap(old), self._names)
             self._describe()
+
+    def gif_names(self) -> tuple[str, str]:
+        return f"Then, {day_text(self._plate.taken)}", f"Now, {day_text(when(self.opened.picture.exposure.date_obs))}"
+
+    def _save_gif(self) -> None:
+        # Taken before asking for a name, so that the file holds what was in view when the button was pressed.
+        frames = blink_frames(self.view.now, self.view.then, self.view.in_view(), self.gif_names(), SHORT_CREDIT)
+        each, name = self._timer.interval(), Path(self.opened.picture.exposure.name).stem
+        path = exports.ask_path(self, "Save as GIF", f"{name} then and now", ".gif", "Moving picture")
+        if path is None:
+            return
+        self.saved.working(f"Saving {path.name}")
+        self.save.setEnabled(False)
+
+        def work() -> Path:
+            from ..reporting.gif import write_gif
+
+            return write_gif(frames, path, each)
+
+        def done(show: Callable[[Any], None], result: Any) -> None:
+            self.save.setEnabled(True)
+            show(result)
+
+        run(self, work, lambda out: done(self.saved.saved, out), lambda exc: done(self.saved.failed, exc))
 
     def _mode_changed(self) -> None:
         self.view.sliding = self.mode.key == SLIDE

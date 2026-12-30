@@ -317,6 +317,8 @@ colours with another telescope, so a change of brightness means nothing.
 same night. There was no green plate: green is the mean of the two. Each plate has its own black and white level, so the colours show differences within the picture and are not
 calibrated. Marks that show in one colour only are often faults of a plate, or something that was there during one of the two exposures. Without a blue plate the picture stays black and white.
 
+"Save as GIF" writes the part in view, at most 1000 pixels long, with the date of the plate and the date in your file. A GIF holds 256 colours per picture.
+
 ## Known limits
 
 - **Variable stars:** a slow real change that follows airmass or sensor position closely is rated low, because it cannot be told apart.
