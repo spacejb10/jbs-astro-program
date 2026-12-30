@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QDate, QLocale, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QDialog, QSizePolicy, QSlider, QWidget
+from PySide6.QtWidgets import QDateEdit, QDialog, QSizePolicy, QSlider, QWidget
 
 from ..catalogues import deepsky as ds
 from ..catalogues import survey
@@ -32,6 +32,9 @@ SENT = (
     "The old picture comes from the archive of the Digitized Sky Survey. For this, the place in the sky at the centre of your image is sent, "
     "rounded to 0.01 degrees, and how wide the field is. Your image is never sent."
 )
+DATES = "thennow.dates"  # typed by the user, by the content of the picture
+FILE_DATE = "No date of observation is stored in it. This is the date of the file, perhaps the day you processed it: change it if it is wrong."
+NO_DATE = "No date was found in the file. Choose it here."
 NO_BLUE = "There is no plate in blue light from the same time for this place, so the old picture stays black and white."
 
 
@@ -205,7 +208,7 @@ class CompareView(QWidget):
 
 
 def day_text(d: date | None) -> str:
-    return f"{d.day} {d:%b %Y}" if d else "date not in the file"
+    return f"{d.day} {d:%b %Y}" if d else "date not known"
 
 
 def labelled(then: np.ndarray, now: np.ndarray, names: tuple[str, str], credit: str) -> list[np.ndarray]:
@@ -245,6 +248,39 @@ def when(text: str | None) -> date | None:
         return None
 
 
+def date_taken(picture: Any) -> tuple[date | None, bool]:
+    """When the picture was taken, and whether that is only the date of the file.
+
+    The date of observation in the file comes first, then the one a camera writes into its photos. Without either, the
+    oldest date the file itself carries: it may well be the day the picture was processed.
+    """
+    e = picture.exposure
+    if d := when(e.date_obs):
+        return d, False
+    if d := _camera_date(picture.path):
+        return d, False
+    made = [d] if (d := when(str(e.header.get("DATE") or ""))) else []
+    try:
+        s = picture.path.stat()
+        made += [datetime.fromtimestamp(t).date() for t in (s.st_mtime, getattr(s, "st_birthtime", s.st_mtime)) if t > 0]
+    except OSError:
+        pass
+    return min((d for d in made if d.year > 1980), default=None), True  # 1980: what a clock without a battery says
+
+
+def _camera_date(path: Path) -> date | None:
+    from PIL import Image
+
+    if path.suffix.lower() not in (".jpg", ".jpeg", ".tif", ".tiff", ".png"):
+        return None
+    try:
+        with Image.open(path) as im:
+            text = im.getexif().get_ifd(0x8769).get(0x9003)  # DateTimeOriginal
+    except Exception:  # whatever is wrong with these entries, the picture itself could be opened
+        return None
+    return when(str(text or "").replace(":", "-", 2))
+
+
 class ThenNowDialog(QDialog):
     def __init__(self, parent: QWidget | None, state: DeepSky, turn_on: Callable[[], None]):
         super().__init__(parent)
@@ -280,20 +316,33 @@ class ThenNowDialog(QDialog):
         self.tools.setLayout(row(
             Segments(self.mode), self.speed_row, label("Old picture", "dim"), Segments(self.colour), label("Brightness", "dim"), self.light, None, tool("zoom-out", "Zoom out", lambda: self.view.zoom_by(0.8)),
             tool("fit", "Show everything", self.view.fit), tool("zoom-in", "Zoom in", lambda: self.view.zoom_by(1.25)), spacing=theme.S2))  # fmt: skip
+        self.taken = QDateEdit()
+        self.taken.setLocale(QLocale(QLocale.Language.English, QLocale.Country.UnitedKingdom))
+        self.taken.setDisplayFormat("d MMM yyyy")
+        self.taken.setCalendarPopup(True)
+        self.taken.setDateRange(QDate(1840, 1, 1), QDate.currentDate())
+        self.taken.setAccessibleName("Date your picture was taken")
+        self.taken.setToolTip("Type the date, or choose it from the calendar. It is written on what you save. Your file is not changed")
+        self.taken_note = label(role="dim", wrap=True)
+        self._first_date()
+        self.taken.dateChanged.connect(self._date_changed)
+        self.dates = QWidget()
+        self.dates.setLayout(row(label("Your picture was taken on", "dim"), self.taken, self.taken_note, spacing=theme.S2))
+        self.dates.layout().setStretch(2, 1)
         self.message = kit.Banner()
         self.waiting = label(role="dim", wrap=True)
         self.waiting.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.about = label(role="dim", wrap=True)
         self.credit = label(CREDIT, "faint", wrap=True)
-        self.save = kit.menu_button("Save", ["The part you see now, with both dates", ("Moving picture that blinks (GIF)", lambda: self._save(GIF)),
-                                             ("Two pictures in full colour (PNG)", lambda: self._save(PNG))], icon="export",
+        self.save = kit.menu_button("Save", ["The part you see now, with both dates", ("Moving picture that blinks (GIF)...", lambda: self._save(GIF)),
+                                             ("Two pictures in full colour (PNG)...", lambda: self._save(PNG))], icon="export",
                                     tip="Save the two as a GIF that blinks at the speed set under Blink, or as single pictures")  # fmt: skip
         self.saved = exports.SavedNote()
         foot = row(self.credit, self.save, button("Close", self.accept), spacing=theme.S3)
         foot.setStretch(0, 1)
-        lay = column(self.message, self.tools, self.waiting, self.view, self.about, self.saved, foot,
+        lay = column(self.message, self.tools, self.dates, self.waiting, self.view, self.about, self.saved, foot,
                      spacing=theme.S2, margins=(theme.S4, theme.S3, theme.S4, theme.S3))  # fmt: skip
-        lay.setStretch(3, 1)
+        lay.setStretch(4, 1)
         self.setLayout(lay)
         self._timer = QTimer(self, interval=1000)
         self._timer.timeout.connect(self.view.flip)
@@ -311,7 +360,7 @@ class ThenNowDialog(QDialog):
         super().done(result)
 
     def _ready(self, on: bool) -> None:
-        for w in (self.view, self.tools, self.about, self.credit, self.save):
+        for w in (self.view, self.tools, self.dates, self.about, self.credit, self.save):
             w.setVisible(on)
         self.waiting.setVisible(not on)
         if on:
@@ -388,17 +437,37 @@ class ThenNowDialog(QDialog):
         first = self._pair is None
         self._pair, self._plate, self._problem = pair, plate, problem
         self._explain()
-        mine = when(self.opened.picture.exposure.date_obs)
-        self._names = (f"{plate.taken.year}", f"Yours, {mine.year}" if mine else "Yours")
+        self._name_them()
         self._now = pixmap(pair.now)
         self._redraw()
         self._ready(True)
         if first:
             self._start_at()
 
+    def _first_date(self) -> None:
+        """The date typed earlier for this picture, else what the file says."""
+        kept = kit.recall(DATES)
+        typed = when(kept.get(self.opened.picture.exposure.content_id)) if isinstance(kept, dict) else None
+        self._mine, guess = (typed, False) if typed else date_taken(self.opened.picture)
+        self.taken_note.setText(NO_DATE if self._mine is None else FILE_DATE if guess else "")
+        if d := self._mine:
+            self.taken.setDate(QDate(d.year, d.month, d.day))
+
+    def _date_changed(self, d: QDate) -> None:
+        self._mine = date(d.year(), d.month(), d.day())
+        self.taken_note.setText("")
+        kept = kit.recall(DATES)
+        kit.remember(DATES, (kept if isinstance(kept, dict) else {}) | {self.opened.picture.exposure.content_id: self._mine.isoformat()})
+        if self._pair is not None:
+            self._name_them()
+            self._redraw()
+
+    def _name_them(self) -> None:
+        self._names = (f"{self._plate.taken.year}", f"Yours, {self._mine.year}" if self._mine else "Yours")
+
     def _describe(self) -> None:
         pair, plate = self._pair, self._plate
-        mine = when(self.opened.picture.exposure.date_obs)
+        mine = self._mine
         text = f"The old picture is a photographic plate from {plate.taken.day} {plate.taken:%B %Y}"
         text += f", {mine.year - plate.taken.year} years before yours. " if mine and mine.year > plate.taken.year else ". "
         text += ("The two are laid over each other by their stars, " f"{pair.stars} of them, which agree to about {pair.miss:.1f}″. " if pair.stars else
@@ -437,14 +506,15 @@ class ThenNowDialog(QDialog):
             self._describe()
 
     def gif_names(self) -> tuple[str, str]:
-        return f"Then, {day_text(self._plate.taken)}", f"Now, {day_text(when(self.opened.picture.exposure.date_obs))}"
+        return f"Then, {day_text(self._plate.taken)}", f"Now, {day_text(self._mine)}"
 
     def _save(self, kind: str) -> None:
         # Taken before asking for a name, so that the file holds what was in view when the choice was made.
         seen, names, each = self.view.in_view(), self.gif_names(), self._timer.interval()
         pair, picture, light, colour = self._pair, self.opened.picture, self.light.value() / 100, self.colour.key == COLOUR
         name = f"{Path(picture.exposure.name).stem} then and now"
-        path = exports.ask_path(self, "Save as GIF" if kind == GIF else "Save as two pictures", name, f".{kind}", "Moving picture" if kind == GIF else "Pictures")
+        path = exports.ask_path(self, "Save as GIF" if kind == GIF else "Save as two pictures", name, f".{kind}", "Moving picture" if kind == GIF else "Pictures",
+                                "thennow.folder", exports.pictures_dir())  # fmt: skip
         if path is None:
             return
         both = [path.with_name(f"{path.stem} - {which}.png") for which in ("then", "now")]

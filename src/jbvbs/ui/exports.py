@@ -9,7 +9,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QStandardPaths, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFileDialog, QMenu, QPushButton, QWidget
 
@@ -18,7 +18,7 @@ from ..core.errors import JbvbsError
 from ..core.models import Candidate, LightCurve
 from ..ingest.raw import RAW_NAMES
 from ..reporting.text import safe_filename
-from . import theme
+from . import kit, theme
 from .widgets import ElidedLabel, button, confirm, row, set_prop
 
 _FITS_NAMES = (".xisf", ".fit", ".fits", ".fts", ".fit.gz", ".fits.gz", ".fits.fz", ".fit.fz")
@@ -47,10 +47,21 @@ def folder_is_fine(parent: QWidget | None, folder: Path) -> bool:
     )
 
 
-def ask_path(parent: QWidget | None, title: str, name: str, suffix: str, kind: str) -> Path | None:
-    """A complete path the user has agreed to, or None. The system dialog asks before replacing a file."""
+def pictures_dir() -> Path:
+    """The Pictures folder of Windows."""
+    found = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.PicturesLocation)
+    return Path(found) if found and Path(found).is_dir() else paths.exports_dir()
+
+
+def ask_path(parent: QWidget | None, title: str, name: str, suffix: str, kind: str, memory: str = "", first: Path | None = None) -> Path | None:
+    """A complete path the user has agreed to, or None. The system dialog asks before replacing a file.
+
+    With ``memory`` the folder is remembered under that name, also after a restart; it begins with the folder ``first``.
+    """
     global _last_folder
-    folder = _last_folder if _last_folder and _last_folder.is_dir() else paths.exports_dir()
+    kept = kit.recall(memory) if memory else None
+    before = (Path(kept) if isinstance(kept, str) and kept else first) if memory else _last_folder
+    folder = before if before and before.is_dir() else paths.exports_dir()
     start = folder / f"{safe_filename(name)}{suffix}"
     chosen, _ = QFileDialog.getSaveFileName(parent, title, str(start), f"{kind} (*{suffix})")
     if not chosen:
@@ -62,7 +73,10 @@ def ask_path(parent: QWidget | None, title: str, name: str, suffix: str, kind: s
             return None
     if not folder_is_fine(parent, path.parent):
         return None
-    _last_folder = path.parent
+    if memory:
+        kit.remember(memory, str(path.parent))
+    else:
+        _last_folder = path.parent
     return path
 
 

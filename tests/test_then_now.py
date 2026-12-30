@@ -6,6 +6,7 @@ from datetime import date
 import numpy as np
 import pytest
 from astropy.io import fits
+from PySide6.QtCore import QDate
 from test_deep_sky import CARDS, opened, picture_file
 from test_ui import app, modules, settle, window  # noqa: F401
 
@@ -242,10 +243,8 @@ def test_the_blinking_is_saved_with_the_dates(window, app, tmp_path, monkeypatch
 
     d = dialog(window, app, tmp_path, monkeypatch, lambda *a: survey.read_plate(body()))
     settle(app, lambda: not d.view.then.isNull(), 30)
-    monkeypatch.setattr(d.opened.picture.exposure, "date_obs", "2024-02-03T21:00:00")
-    assert d.gif_names() == ("Then, 7 Nov 1951", "Now, 3 Feb 2024")
-    monkeypatch.setattr(d.opened.picture.exposure, "date_obs", None)
-    assert d.gif_names()[1] == "Now, date not in the file"
+    d.taken.setDate(QDate(2024, 2, 3))
+    assert d.gif_names() == ("Then, 7 Nov 1951", "Now, 3 Feb 2024") and d.view.names[1] == "Yours, 2024"
     d.speed.setValue(20)
     path = tmp_path / "blink.gif"
     monkeypatch.setattr(then_now.exports, "ask_path", lambda *a: path)
@@ -313,3 +312,53 @@ def test_a_grey_picture_keeps_every_grey(tmp_path):
     with Image.open(write_gif([colour, grey], tmp_path / "b.gif", 500)) as gif:
         gif.seek(1)
         assert (np.asarray(gif.convert("RGB")) == grey).all()
+
+
+def test_the_date_of_a_picture(tmp_path):
+    import os
+    from types import SimpleNamespace
+
+    from PIL import Image
+
+    def of(path, date_obs=None, **header):
+        return then_now.date_taken(SimpleNamespace(path=path, exposure=SimpleNamespace(date_obs=date_obs, header=header)))
+
+    plain = tmp_path / "a.fit"
+    plain.write_bytes(b"0")
+    os.utime(plain, (1_600_000_000, 1_600_000_000))  # 13 September 2020
+    assert of(plain, "2019-05-06T21:00:00") == (date(2019, 5, 6), False)
+    assert of(plain) == (date(2020, 9, 13), True)  # only the file's own date
+    assert of(plain, DATE="2020-01-02T10:00:00") == (date(2020, 1, 2), True)
+    exif = Image.Exif()
+    exif.get_ifd(0x8769)[0x9003] = "2018:07:08 23:10:00"
+    photo = tmp_path / "b.jpg"
+    Image.new("L", (8, 8)).save(photo, exif=exif)
+    assert of(photo) == (date(2018, 7, 8), False)
+    assert of(tmp_path / "gone.fit") == (None, True)
+
+
+def test_a_typed_date_is_remembered(window, app, tmp_path, monkeypatch):  # noqa: F811
+    d = dialog(window, app, tmp_path, monkeypatch, lambda *a: survey.read_plate(body()))
+    d.taken.setDate(QDate(2021, 3, 4))
+    assert d.taken_note.text() == ""
+    again = then_now.ThenNowDialog(d, d.state, lambda: None)
+    assert again._mine == date(2021, 3, 4) and again.taken.date() == QDate(2021, 3, 4)
+    for x in (again, d):
+        x.done(0)
+        x.deleteLater()
+
+
+def test_the_folder_is_the_users_choice_and_remembered(window, tmp_path, monkeypatch):  # noqa: F811
+    from jbvbs.ui import exports
+
+    asked, mine = [], tmp_path / "mine"
+    mine.mkdir()
+
+    def system_dialog(_parent, _title, start, _kinds):
+        asked.append(start)
+        return str(mine / "x.gif"), ""
+
+    monkeypatch.setattr(exports.QFileDialog, "getSaveFileName", system_dialog)
+    for _ in range(2):
+        assert exports.ask_path(None, "t", "x", ".gif", "k", "test.folder", tmp_path) == mine / "x.gif"
+    assert [then_now.Path(a).parent for a in asked] == [tmp_path, mine]

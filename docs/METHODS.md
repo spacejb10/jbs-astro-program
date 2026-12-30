@@ -317,8 +317,10 @@ colours with another telescope, so a change of brightness means nothing.
 same night. There was no green plate: green is the mean of the two. Each plate has its own black and white level, so the colours show differences within the picture and are not
 calibrated. Marks that show in one colour only are often faults of a plate, or something that was there during one of the two exposures. Without a blue plate the picture stays black and white.
 
-"Save" writes the part in view with the date of the plate and the date in your file, drawn from the pixels of the file and not from those of the screen: as a GIF, at most
+"Save" writes the part in view with the date of the plate and the date of your picture, drawn from the pixels of the file and not from those of the screen: as a GIF, at most
 1600 pixels long and with 256 colours per picture, or as two PNG pictures, at most 3000 pixels long and with all colours. The plate itself has about 1 to 1.7 arcseconds per pixel.
+The date of your picture is the date of observation in the file, or the one the camera wrote into a photo. Without either it is the oldest date of the file itself, which may be
+the day of processing; the window says so. A date you type replaces all of them, and is kept for that picture. No file is changed.
 
 ## Known limits
 

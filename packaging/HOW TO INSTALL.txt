@@ -7,7 +7,7 @@ There are two ways. Both run the same application and use the same data.
 
 1. With the installer (recommended)
 -----------------------------------
-Double-click "JBAP Setup 2.2.3.exe". You can choose the folder, a desktop shortcut and a Start Menu
+Double-click "JBAP Setup 2.2.4.exe". You can choose the folder, a desktop shortcut and a Start Menu
 shortcut. It installs for you alone, so Windows does not ask for an administrator password.
 
 To remove it: Windows Settings, Apps, Installed apps, "JB's Astro Program", Uninstall. Your investigations are kept.

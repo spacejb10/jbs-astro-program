@@ -1,3 +1,15 @@
+JB's Astro Program 2.2.4
+========================
+30 December 2026.
+- Deep Sky, "Then and now": you can type the date your picture was taken, or choose it from a calendar. It is written on the GIF and the
+  pictures you save. Without a date of observation in the file, the date from the camera or that of the file itself is filled in. The date of a
+  file may be the day you processed it, so check it.
+- Saving there starts in your Pictures folder, and the folder you choose is remembered.
+- New in 2.2.3 and 2.2.1, the same day: a much sharper GIF, single PNG pictures, a graph for each night in the light curves, the search for
+  fainter asteroids on by default, wrong positions in files corrected on the Deep Sky page, and XISF files.
+- Installing it over an older version keeps your data.
+
+
 JB's Astro Program 2.2.3
 ========================
 30 December 2026.
