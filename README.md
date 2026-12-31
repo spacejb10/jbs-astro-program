@@ -5,6 +5,15 @@ pictures, and helps you plan what to look at: planets, the Moon, the Sun and the
 
 ![The Home screen](docs/screenshots/home.png)
 
+## An asteroid, caught moving
+
+![A faint dot, circled, moves slowly between the stars](docs/screenshots/asteroid.gif)
+
+**This is most likely the asteroid Jessedouglas, found by JBAP in 45 exposures from a DSLR.** It is too faint to be found in any single one of them, so
+the application added them up along many possible motions. Then it compared the place with the known asteroids, and Jessedouglas fits. It is roughly
+6 to 13 km across, estimated from its brightness, and was 238 million km from the Earth. JBAP saved this moving picture too: each frame is
+the average of 4 exposures, and the whole clip covers under two hours.
+
 ## Download
 
 Get `JBAP.Setup.2.3.0.exe` from the [latest release](../../releases/latest) and double-click it. You need Windows 11, or Windows 10
