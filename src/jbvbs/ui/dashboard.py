@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QWidget
 
 from ..core.models import CATEGORY_LABELS, Candidate, Category, Exposure, Measurement, Run, Status
 from ..engines.registry import ENGINES
+from ..reporting.content import clearness
 from ..worker.jobs import AnalysisJob
 from . import format as fmt
 from . import icons, run_facts, theme
@@ -63,9 +64,9 @@ _STRENGTH = {"high": 0, "medium": 1, "low": 2}
 def worth_a_look(candidates: Sequence[Candidate], limit: int = 5, per_category: int = 2) -> list[Candidate]:
     """A few candidates that still wait for the user: follow-up before new, unusual before common, strong before weak."""
 
-    def rank(c: Candidate) -> tuple[bool, int, int]:
+    def rank(c: Candidate) -> tuple[bool, int, int, tuple[int, float]]:
         group = 0 if c.category in _SKY else 2 if c.category == Category.COSMIC_RAY else 1
-        return c.status != Status.FOLLOW_UP, group, _STRENGTH.get(c.quality, 3)
+        return c.status != Status.FOLLOW_UP, group, _STRENGTH.get(c.quality, 3), clearness(c)
 
     out: list[Candidate] = []
     taken: Counter = Counter()

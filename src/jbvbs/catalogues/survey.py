@@ -6,6 +6,7 @@ Only the place in the sky and the size of the field are sent. The pictures are k
 from __future__ import annotations
 
 import io
+import math
 import re
 import warnings
 from collections.abc import Callable
@@ -17,7 +18,9 @@ from typing import Any
 import numpy as np
 
 from ..core import paths
+from . import deepsky as ds
 from .client import CatalogueError, Client, Service
+from .services import parse_vizier_tsv
 
 SKY = Service("survey", "Pictures of the sky (DSS, CDS Strasbourg)", ("https://alasky.cds.unistra.fr/hips-image-services/hips2fits",), absent=())
 PLATES = Service("plates", "Digitized Sky Survey (STScI)", ("https://archive.stsci.edu/cgi-bin/dss_search",), absent=())
@@ -84,6 +87,53 @@ def blue_of(client: Client, red: Plate, ra: float, dec: float, arcmin: float) ->
         return None
     blue = _plate(client, red.version.replace("_red", "_blue"), ra, dec, arcmin)
     return blue if blue and abs((blue.taken - red.taken).days) <= SAME_TIME else None
+
+
+# ---- stars that move ---------------------------------------------------------------------------
+GAIA_EPOCH = 2016.0
+SLOWEST = 0.03  # arcsec a year; slower ones have not left their place on the plate since 1950
+FAINTEST = 19.0  # Gaia G: the plates do not show fainter ones
+
+
+@dataclass(frozen=True, slots=True)
+class Mover:
+    """A star of Gaia, its place in 2016 and its motion in milliarcseconds a year."""
+
+    ident: str
+    ra: float
+    dec: float
+    pm_ra: float
+    pm_dec: float
+    mag: float
+
+    @property
+    def speed(self) -> float:
+        """Arcseconds a year."""
+        return math.hypot(self.pm_ra, self.pm_dec) / 1000
+
+
+def movers(client: Client, field: tuple[float, float, float], ra: float, dec: float, arcmin: float) -> list[Mover]:
+    """The stars that move, from the list the Deep Sky page has asked for already (``field``: its centre and radius in degrees).
+
+    That list ends at a number of stars. Where it is cut, the fast ones around the compared part are asked for as well.
+    """
+    ask = ds.star_question(*field)
+    rows = client.fetch(ds.STARS.service, ask, parse_vizier_tsv).payload
+    if len(rows) >= ds.STARS.limit:
+        fast = ds.star_question(ra, dec, arcmin * math.sqrt(0.5) / 60) | {"PM": f">{1000 * SLOWEST:g}", "Gmag": f"<{FAINTEST:g}"}
+        try:
+            rows = rows + client.fetch(ds.STARS.service, fast, parse_vizier_tsv).payload
+        except CatalogueError:
+            pass  # the brighter ones are better than none
+    out = {}
+    for r in rows:
+        try:
+            m = Mover(str(r["Source"]), *(float(r[k]) for k in ("RA_ICRS", "DE_ICRS", "pmRA", "pmDE", "Gmag")))
+        except (KeyError, TypeError, ValueError):
+            continue  # without a known motion
+        if m.speed >= SLOWEST and m.mag <= FAINTEST:
+            out[m.ident] = m
+    return list(out.values())
 
 
 def _plate(client: Client, version: str, ra: float, dec: float, arcmin: float) -> Plate | None:

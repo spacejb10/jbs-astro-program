@@ -52,7 +52,7 @@ SECTIONS: tuple[Section, ...] = (
     Section("Planetary", "Moon transits, the Red Spot and what's up tonight", "planet", "planetary",
             _views("planetary", ("What's up", "planets"), ("Jupiter and its moons", "jupiter"), ("Saturn's rings", "saturn"), ("Best time of each planet", "coming"))),
     Section("Solar", "The Sun today, sunspots, flares, eclipses and ISS transits", "sun", "solar",
-            _views("solar", ("The Sun now", "now"), ("Flares and aurora", "activity"), ("Eclipses", "eclipses"), ("ISS transits", "station"))),
+            _views("solar", ("The Sun now", "now"), ("Sunspots in my photo", "mine"), ("Flares and aurora", "activity"), ("Eclipses", "eclipses"))),
     Section("Lunar", "Best craters tonight, eclipses and dark hours", "moon", "lunar",
             _views("lunar", ("The Moon tonight", "tonight"), ("Map of the Moon", "moon"), ("Eclipses and more", "coming"), ("Dark hours", "dark"))),
     Section("Radio", "Explore public data or load your own", "radio", "radio",

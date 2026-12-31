@@ -185,3 +185,22 @@ def test_a_finding_must_be_clearer_than_what_can_not_be_real():
 def test_paths_that_touch():
     a, b = np.array([0.0, 0, 1, 0]), np.array([20.0, 0, 0, 0])
     assert fm._cross(a, b, 2.0, 60) and not fm._cross(a, b + (0, 10, 0, 0), 2.0, 60)
+
+
+def test_piece_by_piece_gives_the_same_sums(tmp_path):
+    """With little memory the maps lie in a file and are added up in strips."""
+    m = maps(at=(45, 40))
+    whole, count = fm.scan(m, m.t, 0.1, 1.0, lambda: None, lambda f: None)
+    z = fm.shelf(tmp_path / "maps", N, m.z[0].shape)
+    for a, b in zip(z, m.z, strict=True):
+        a[:] = b
+    for strip in (1, 90, 70):  # too few rows for the reach, more than there are, and in between
+        n = fm.Maps(z, m.unit, m.weight, T, 1, 2.0, strip)
+        rows, tried = fm.scan(n, n.t, 0.1, 1.0, lambda: None, lambda f: None)
+        assert tried == count and len(rows) and sorted(map(tuple, rows)) == sorted(map(tuple, whole))
+
+
+def test_how_much_is_added_up_at_a_time():
+    assert fm.strip_rows((1000, 1000), 45, 8e9) == 0
+    assert fm.strip_rows((1000, 1000), 100, 1e9) == 0
+    assert fm.strip_rows((3000, 1000), 100, 1e9) == 2000

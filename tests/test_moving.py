@@ -105,6 +105,10 @@ def test_sensor_fixed():
     assert mov.is_sensor_fixed(checks(sensor_path_px=0.5))
     assert not mov.is_sensor_fixed(checks())
     assert not mov.is_sensor_fixed(checks(sensor_path_px=0.5, path_px=1.0))
+    # numbers of a false track in the public HAT-P-32 exposures: blurred, so not at quite the same place every time
+    assert mov.is_sensor_fixed(checks(sensor_path_px=2.4, path_px=83.7))
+    assert not mov.is_sensor_fixed(checks(sensor_path_px=2.4, path_px=20.0))
+    assert not mov.is_sensor_fixed(checks(sensor_path_px=6.0, path_px=300.0))
 
 
 def test_smudges_are_told_from_comets():

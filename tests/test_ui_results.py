@@ -120,7 +120,7 @@ def test_two_records_are_compared_and_missing_values_say_so(window, app):
     assert "Test count" not in dict(comparison_rows([a, b], shared=True))  # nothing to compare it with
 
 
-def test_the_page_opens_with_the_largest_hit_on_top(window, app):
+def test_the_page_opens_with_the_surest_hits_the_largest_on_top(window, app):
     ds = filled(window, app, 2)
     store = window.ctx.store
     hits = [bare(category="cosmic_ray", dedupe_key=f"test {n}", title=f"test record {n}", quality=q,
@@ -128,7 +128,7 @@ def test_the_page_opens_with_the_largest_hit_on_top(window, app):
     store.save_candidates(ds, store.start_run(ds, "cosmic_ray", "0", {}), "cosmic_ray", hits)
     window.ctx.data_changed.emit()
     page = open_page(window, app, "candidates")
-    assert [c.title for c in page.model.rows] == ["test record 15", "test record 9", "test record 3"]
+    assert [c.title for c in page.model.rows] == ["test record 9", "test record 3", "test record 15"]
 
 
 def test_candidate_filters():

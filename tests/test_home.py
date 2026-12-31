@@ -208,3 +208,32 @@ def test_what_a_worker_loads_ahead_does_not_use_qt():
 
     code = f"import sys, importlib; [importlib.import_module(n) for n in {LIBRARIES!r}]; print([m for m in sys.modules if 'PySide' in m])"
     assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, check=True).stdout.strip() == "[]"
+
+
+def test_the_clouds(window, app):  # noqa: F811
+    """One switch in Settings brings them; clicks go through them, and they go away again."""
+    from jbvbs.ui import clouds
+
+    window.navigate("settings", view="application")
+    page = window.pages["settings"]
+    assert not page.cloudy.isChecked() and clouds.over(window) is None
+    page.cloudy.setChecked(True)
+    sky = clouds.over(window)
+    assert len(sky.clouds) == clouds.MANY
+    app.processEvents()
+    for c, _ in sky.clouds:
+        assert window.childAt(c.geometry().center()) is not c  # what lies below is clicked
+    for panel in sky.panels:
+        assert panel.isVisible() and window.rect().contains(panel.geometry())
+        assert window.childAt(panel.geometry().center()) is not panel
+    assert all("minstfarlig" in panel.title for panel in (sky.guiding, sky.tilt))  # never to be taken for real
+    assert sky.crash.clip.isValid() and sky.crash.clip.frameCount() == 54 and not sky.crash.geometry().intersects(sky.guiding.geometry())
+    before = [c.x() for c, _ in sky.clouds]
+    window.isActiveWindow = lambda: True
+    sky.drift()
+    assert [c.x() for c, _ in sky.clouds] != before
+    assert sky.crash.clip.state() == sky.crash.clip.MovieState.Running
+    panels = sky.panels
+    page.cloudy.setChecked(False)
+    assert not any(p.isVisible() for p in panels)
+    assert clouds.over(window) is None

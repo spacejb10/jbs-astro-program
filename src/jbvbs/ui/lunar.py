@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from ..lunar import best, dark, eclipses, moon, places, relief
 from ..lunar import coming as cm
+from ..lunar.drawing import Light
 from ..planetary import tonight
 from . import kit, theme
 from .background import Latest
@@ -28,7 +29,7 @@ from .choices import Choice, ChoiceMenu
 from .context import AppContext
 from .dark_calendar import DarkCalendar
 from .fit_row import FitRow
-from .moon_globe import Light
+from .moon_mine import MyMoon
 from .moon_view import VIEWS, MoonView
 from .page import Page
 from .planetary import PictureScroll, PlaceForm, TimeBar, clock, day, padded, site_of, sky
@@ -53,8 +54,8 @@ from .widgets import (
     tool,
 )
 
-TONIGHT, MOON, COMING, DARK = "tonight", "moon", "coming", "dark"
-CHIPS = [(TONIGHT, "Tonight"), (MOON, "The Moon"), (COMING, "Coming up"), (DARK, "Dark hours")]
+TONIGHT, MOON, MINE, COMING, DARK = "tonight", "moon", "mine", "coming", "dark"
+CHIPS = [(TONIGHT, "Tonight"), (MOON, "The Moon"), (MINE, "My photo"), (COMING, "Coming up"), (DARK, "Dark hours")]
 SPANS = [(1, "Tonight"), (7, "7 days"), (30, "30 days"), (365, "A year")]
 NORTH, HORIZON = "north", "horizon"
 UPS = [(NORTH, "Moon's north or south up"), (HORIZON, "As it stands in my sky")]
@@ -193,7 +194,7 @@ class LunarPage(Page):
         self.time.moved.connect(self._draw)
         self.stack = QStackedWidget()
         self.stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
-        self.pages = {TONIGHT: self._build_tonight(), MOON: self._build_moon(), COMING: self._build_coming(), DARK: self._build_dark()}
+        self.pages = {TONIGHT: self._build_tonight(), MOON: self._build_moon(), MINE: MyMoon(ctx), COMING: self._build_coming(), DARK: self._build_dark()}
         for w in self.pages.values():
             self.stack.addWidget(w)
         self.place = PlaceForm(ctx, "When the Moon is up, and what it hides, depends on where you are.")
@@ -390,7 +391,7 @@ class LunarPage(Page):
 
     def _show_view(self, key: str) -> None:
         kit.remember("lunar.page", key)
-        needs = self.site is None
+        needs = self.site is None and key != MINE  # a photo tells by itself how the Moon stood
         self.stack.setCurrentWidget(self.place_page if needs and self._known else self.pages[key])
         on_moon, on_list = key == MOON and not needs, key == COMING and not needs
         self.time.setVisible(on_moon)
@@ -711,7 +712,8 @@ class LunarPage(Page):
 
     def _say(self) -> None:
         zone = "UTC" if self.system.key == UTC_TIME else "local time of this computer"
-        self.status.setText(f"Calculated on this computer, not measured. Times in {zone}. Map: NASA. Names: IAU.")
+        self.status.setText("Matched and measured on this computer. Map and heights: NASA. Names: IAU." if self.chips.key == MINE
+                            else f"Calculated on this computer, not measured. Times in {zone}. Map: NASA. Names: IAU.")  # fmt: skip
         self.status.setToolTip(plain_tip(self.status.text()))
 
     def _credits(self) -> None:

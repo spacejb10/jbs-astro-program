@@ -57,7 +57,7 @@ class Products:
         return {e.id: SimpleNamespace(transform=self.transforms.get(e.name, np.eye(3)), scale=1, reg_rms_px=0.1) for e in g.exposures}
 
 
-def run(store, monkeypatch, answers, transforms=None, n=6):
+def run(store, monkeypatch, answers, transforms=None, n=6, quick=False):
     monkeypatch.setattr(ps, "find_astap", lambda s: None)
     ds = store.create_dataset("Carried")
     store.add_exposures(ds, [
@@ -70,7 +70,7 @@ def run(store, monkeypatch, answers, transforms=None, n=6):
         found = answers(e.name)
         return (found, "") if found else (None, "no match")
 
-    out = skies.solve_dataset(store, ds, Settings(), Products(transforms or {}), lambda *a: None, lambda: False, own)
+    out = skies.solve_dataset(store, ds, Settings(), Products(transforms or {}), lambda *a: None, lambda: False, own, quick=quick)
     return out, asked, {e.name: e for e in store.exposures(ds)}
 
 
@@ -106,3 +106,8 @@ def test_nothing_is_carried_when_nothing_is_solved(store, monkeypatch):
 def test_few_exposures_are_simply_solved(store, monkeypatch):
     out, asked, _ = run(store, monkeypatch, lambda name: solution(), n=3)
     assert len(asked) == 3 and out["carried"] == 0
+
+
+def test_a_quick_search_gives_up_after_two(store, monkeypatch):
+    out, asked, after = run(store, monkeypatch, lambda name: None, quick=True)
+    assert len(asked) == 2 and out["solved"] == 0 and len(out["failed"]) == 2

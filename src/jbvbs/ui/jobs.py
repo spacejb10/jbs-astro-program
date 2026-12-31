@@ -280,8 +280,15 @@ def outcome_text(info: JobInfo) -> str:
             return import_summary(info)
         if isinstance(info.job, PlateSolveJob):
             return solve_summary(info)
-        looked_up = info.payload.get("identified") or {}
+        from .format import count
+
+        looked_up, sky = info.payload.get("identified") or {}, info.payload.get("sky") or {}
+        parts = ["Finished."]
+        if sky.get("solved"):
+            parts.append(f"Sky positions worked out for {count(sky['solved'], 'exposure')}.")
+        if sky.get("missing"):
+            parts.append(f"{count(sky['missing'], 'exposure')} still without a sky position. {sky.get('why', '')}".strip())
         if looked_up.get("errors"):
-            return "Finished. Some catalogues could not be asked: " + " ".join(map(str, looked_up["errors"]))
-        return "Finished."
+            parts.append("Some catalogues could not be asked: " + " ".join(map(str, looked_up["errors"])))
+        return " ".join(parts)
     return info.message

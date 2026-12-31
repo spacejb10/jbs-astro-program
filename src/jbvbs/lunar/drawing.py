@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..lunar.relief import PER_DEGREE, RADIUS_M, SLOPE, WEST, Patch, Relief
+from .relief import PER_DEGREE, RADIUS_M, SLOPE, WEST, Patch, Relief
 
 NIGHT = 0.0022  # of full light on the night side, so that the round shape can just be made out
 CONTRAST = 2.6  # the map holds screen values (2.2); a little more brings out the seas as the eye knows them

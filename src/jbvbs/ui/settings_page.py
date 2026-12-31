@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 from .. import APP_NAME, __version__
 from ..core import forget, hardware, paths
 from ..core.settings import Settings
-from . import background, dataset_manager, greeting, palettes, theme
+from . import background, clouds, dataset_manager, greeting, palettes, theme
 from . import format as fmt
 from .context import AppContext
 from .dataset_manager import DatasetManager
@@ -66,26 +66,29 @@ ONLINE_SHORT = (
 ONLINE_TEXT = (
     "Off: the application makes no network connections, except to look for a new version if you allow that under Application, and "
     "for the cloud forecast if you allow that below.",
-    "On: when you ask to check a candidate, and after an analysis for new variable stars and transits if you allow that below, "
+    "On: when you ask to check a candidate, and after an analysis for new variable stars, transits and moving objects if you allow that below, "
     "its sky coordinates (right ascension and declination) and the search radius are sent to public astronomy services: the "
     "Gaia archive (ESA), SIMBAD and VizieR (CDS, Strasbourg, or its mirrors at Harvard in the USA and IDIA in South Africa when "
     "Strasbourg does not answer) and, for moving objects, flashes and unexplained findings and with the observation times, "
-    "SkyBoT (IMCCE, Paris), which gets the coordinates rounded to 0.1 degrees.",
+    "SkyBoT (IMCCE, Paris), which gets the coordinates rounded to 0.1 degrees. If a known asteroid fits, its name or number is sent to the "
+    "Small-Body Database of NASA/JPL (USA) to get its size.",
     "For a satellite trail, the known orbits of all satellites on that day are fetched from SatChecker (International Astronomical Union). "
     "Only the date is sent, to the nearest noon or midnight. The trail is compared with them on this computer.",
-    "When you ask for the sky position of a picture that shows only a small part of the sky, the place the telescope was told to point at, "
+    "When you ask for the sky position of a picture that shows only a small part of the sky, or a search for moving objects needs it and "
+    "you allow lookups after an analysis below, the place the telescope was told to point at, "
     "rounded to 0.1 degrees, is sent to VizieR to get the faint stars there. The picture is compared with them on this computer.",
     "The NASA Exoplanet Archive is only asked for its complete lists of planets, which are searched on this computer, and for "
     "the published details of a star by its name. The Sky events page fetches complete lists too, of planets from there and of "
     "variable stars from VizieR, only when you ask for it. What you look for in them stays on this computer. Only if you agree there, the positions of the stars you click are sent to "
     "VizieR and to MAST (Space Telescope Science Institute, USA), to get their measurements by the space telescopes Gaia and TESS.",
     "The Solar page fetches general files while it is open: pictures of the Sun from NASA, solar activity from NOAA (USA), and the orbit of the "
-    "space station from CelesTrak. They are the same for everybody. What they mean for your place is worked out on this computer, and your place is not sent.",
+    "space station from CelesTrak. They are the same for everybody. What they mean for your place is worked out on this computer, and your place is not sent. "
+    "For a photo of the Sun that you open there, lists of sunspot groups are fetched from solarcyclescience.com by the year and from NOAA by the day it was taken. The photo is never sent.",
     "The Radio page fetches what you open there: recordings of the Sun from the e-CALLISTO network (FHNW, Switzerland), the list of pulsars from ATNF (CSIRO, Australia), "
     "pulse shapes from Jodrell Bank (UK) by the pulsar's name, and the map and hydrogen of the sky from CDS (Strasbourg) by the spot you click. The examples come from Zenodo (CERN, Switzerland) and e-CALLISTO. Your place and your own recordings are never sent.",
     "The Planets page fetches one general list, the place of Jupiter's Red Spot, from projectpluto.com when you ask for it there.",
     "The Deep Sky page sends the centre of the picture you open there, rounded to a hundredth of a degree, and the radius of its field to "
-    "VizieR and SIMBAD, and the place of a star or empty spot you click in it to VizieR. For Then and now, the same centre and the width go to the Digitized Sky Survey (Space "
+    "VizieR, SIMBAD and the Sloan Digital Sky Survey (SDSS, USA), and the place of a star or empty spot you click in it to VizieR. For Then and now, the same centre and the width go to VizieR, for the stars that moved, and to the Digitized Sky Survey (Space "
     "Telescope Science Institute, USA). When you pick a target there, the place of that object goes to CDS for a picture of the sky. Your picture itself is never sent.",
     "Like any website, these services also see your internet address. Images, file names, your site location and your results "
     "are never sent. The only exception is the cloud forecast, which has its own switch and gets the rounded place.",
@@ -463,7 +466,7 @@ class SettingsPage(Page):
         self.auto, auto = self._switch(
             "auto",
             "Look up new findings after every analysis",
-            "For possible variable stars and transits. Otherwise only when you ask.",
+            "For possible variable stars, transits and moving objects. Otherwise only when you ask.",
             lambda on: self._apply(auto_identify=on),
         )
         self.weather, weather = self._switch(
@@ -571,6 +574,7 @@ class SettingsPage(Page):
         self.update_state = label(role="dim", wrap=True)
         found = row(self.look, self.update_state, spacing=theme.S3)
         found.setStretch(1, 1)
+        self.cloudy, cloud_row = self._switch(clouds.KEY, "minstfarlig mode", "Only for fun. Your pictures and results stay as they are.", self._set_cloudy)
         return self._form(
             label(APP_NAME, "heading"),
             facts,
@@ -593,6 +597,8 @@ class SettingsPage(Page):
                 ),
             ),
             row(button("Restore defaults", self._restore_defaults), None),
+            hline(),
+            cloud_row,
         )
 
     # ---- layout --------------------------------------------------------------------------------
@@ -632,9 +638,14 @@ class SettingsPage(Page):
         self._find_astap()
         self.folder.setText(str(paths.home()))
 
+    def _set_cloudy(self, on: bool) -> None:
+        remember(clouds.KEY, on)
+        clouds.set_cloudy(self.window(), on)
+
     def _load(self) -> None:
         cfg = self.ctx.settings
         self._loading = True
+        self.cloudy.setChecked(bool(recall(clouds.KEY, False)))
         self.theme_cards[palettes.get(cfg.theme).key].setChecked(True)
         self.color.setChecked(cfg.color_close_ups)
         if not self.name.hasFocus():

@@ -25,6 +25,8 @@ from .context import AppContext
 from .curve_plot import CurvePlot, Options
 from .cutouts import CutoutStrip, centre_and_half, line_of, pick
 from .figure_strip import measurement_tip
+from .moving_clip import MovingClip, can_move
+from .names import about_asteroid
 from .rows import RowColumn, RowsModel
 from .widgets import (
     NoteList,
@@ -210,6 +212,7 @@ class DetailView(Scroll):
         self.exposures: dict[int, Exposure] = {}
         self.catalogue_messages: dict[int, list[str]] = {}
         self._pixels: dict[str, Any] = {}  # see CutoutStrip.kept
+        self._clips: dict[int, Any] = {}  # see MovingClip
         self._built: Any = None
         self._lay = QVBoxLayout(self.inner)
         self._lay.setContentsMargins(theme.S5, theme.S4, theme.S5, theme.S5)
@@ -267,6 +270,8 @@ class DetailView(Scroll):
         facts = QWidget()
         line = f"Seen in {seen_in(c)}, {time_span(c)}." if c.sightings else "Not tied to an exposure."
         lines: list[Any] = [label(line, "dim", wrap=True, selectable=True)]
+        if about := about_asteroid(c):
+            lines.insert(0, label(about, wrap=True, selectable=True))
         if (stack := stack_picture(c)) is not None:
             shown = QLabel()
             shown.setPixmap(stack)
@@ -288,6 +293,8 @@ class DetailView(Scroll):
                 parts += [facts, strip] if d.curve is not None else [strip, facts]
         else:
             parts.append(facts)
+        if c.category == Category.MOVING_OBJECT and placed and can_move(c):
+            parts.append(MovingClip(self.ctx, c, self.exposures, self._clips))
         box.setLayout(column(*parts, spacing=theme.S3))
         return box
 

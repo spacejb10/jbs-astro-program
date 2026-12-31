@@ -24,6 +24,9 @@ DURATION_RATIO = 1.3  # neighbouring box lengths differ by 30 %: a box off by ha
 EPOCH_STEPS = 10  # box start times move by a tenth of the length
 MIN_DURATION_H = 0.33  # shorter than nearly all known transits of ordinary stars
 MIN_WINDOW_H = 1.0  # baseline used on each side: one box length, but at least this
+ONE_SHARE = 0.8  # less of the depth than this left without the deepest exposure: that one exposure makes the dip
+FLICKER = 2.0  # scatter inside the dip compared with outside. A planet does not make a star flicker, passing cloud does
+FLICKER_POINTS = 8  # exposures inside and outside needed before the two scatters can be compared
 MAX_GAP_CADENCES = 5.0  # a pause longer than this many typical spacings is a gap in coverage
 MIN_BINS = 5  # time bins needed before their scatter means anything
 SHALLOWEST_INGRESS = 0.02  # ingress as a share of the total duration: practically a box
@@ -514,6 +517,48 @@ def depth_with_term(
     return float(coef[3]) if rank == 4 else None
 
 
+def without_deepest(t: np.ndarray, y: np.ndarray, err: np.ndarray, mid: float, duration: float) -> float | None:
+    """Share of the box depth that is left when the exposure that adds most to it is taken out. None if not testable."""
+    x = t - mid
+    box = np.abs(x) <= duration / 2
+    if box.sum() < 3 or (~box).sum() < 3:
+        return None
+    a = np.column_stack([np.ones(x.size), x / duration, -box.astype(float)]) / err[:, None]
+
+    def depth(keep: np.ndarray) -> float:
+        return float(np.linalg.lstsq(a[keep], (y / err)[keep], rcond=None)[0][2])
+
+    every = np.ones(x.size, bool)
+    whole = depth(every)
+    if not whole > 0:
+        return None
+    left = []
+    for i in np.flatnonzero(box):
+        keep = every.copy()
+        keep[i] = False
+        left.append(depth(keep))
+    return min(left) / whole
+
+
+def flicker(t: np.ndarray, residual: np.ndarray, mid: float, duration: float) -> float | None:
+    """Scatter about the fitted dip during it, divided by the scatter outside it. None with too few exposures."""
+    box = np.abs(t - mid) <= duration / 2
+    if min(box.sum(), (~box).sum()) < FLICKER_POINTS:
+        return None
+    inside, outside = (float(np.median(np.abs(r - np.median(r)))) for r in (residual[box], residual[~box]))
+    return inside / outside if outside > 0 else None
+
+
+def flicker_limit(n_in: int, n_out: int) -> float:
+    """From which ratio of scatters on it is hardly chance: 2.5 sigma, and at least FLICKER.
+
+    A median deviation of n normal values is uncertain by about 1.17 / sqrt(n) of itself.
+    """
+    if min(n_in, n_out) < 1:
+        return math.inf
+    return max(FLICKER, math.exp(2.5 * 1.17 * math.sqrt(1 / n_in + 1 / n_out)))
+
+
 # ---- vetting -----------------------------------------------------------------------------------------------------
 @dataclass(slots=True)
 class Checks:
@@ -546,6 +591,9 @@ class Checks:
     odd_even_sigma: float | None = None
     secondary_sigma: float | None = None
     crowded: bool = False
+    without_deepest: float | None = None  # share of the depth left without the deepest exposure
+    flicker: float | None = None  # scatter during the dip compared with outside it
+    flicker_limit: float = FLICKER
 
 
 @dataclass(slots=True)
@@ -571,6 +619,20 @@ def judge(c: Checks) -> Verdict:
             why=f"only {min(c.n_before, c.n_after)} exposures show the normal brightness {side} the dip, so it may be a slow trend",
         )  # fmt: skip
         other.append("A slow drift of the star or of the measurement, cut off by the start or end of observing.")
+
+    once = c.events < 2  # a dip that comes back is not the work of one bad exposure or one cloud
+    if c.without_deepest is not None and c.without_deepest < ONE_SHARE:
+        found.add(
+            Cause.COVERAGE, "a single exposure makes a large part of the dip", severe=once,
+            why=f"without its deepest exposure only {max(c.without_deepest, 0.0):.0%} of the dip is left",
+        )  # fmt: skip
+        other.append("One bad exposure: a passing cloud, a trail or a tracking error.")
+    if c.flicker is not None and c.flicker >= c.flicker_limit:
+        found.add(
+            Cause.CLOUD, "the brightness is much less steady during the dip than outside it", severe=once,
+            why=f"the brightness jumps about {c.flicker:.1f} times as much during the dip as outside it, which a planet does not cause",
+        )  # fmt: skip
+        other.append("Cloud passing in front of the star, thicker in some exposures than in others.")
 
     # A 3-sigma dip happens by chance in 0.135 % of tests. 5 % of all stars together is a shared cause.
     chance = 0.00135 * c.others_tested

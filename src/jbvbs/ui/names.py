@@ -44,14 +44,48 @@ def satellite_name(candidate: Candidate) -> str:
     return str(fits[0].get("name") or "") if fits else ""
 
 
+def asteroid_name(candidate: Candidate) -> str:
+    """The known asteroid or comet that the catalogue check found at the place of a moving object, if it was the only one."""
+    if candidate.category != Category.MOVING_OBJECT:
+        return ""
+    lead = "Separation from "
+    found = {m.name.removeprefix(lead) for m in candidate.measurements if m.name.startswith(lead) and m.note.startswith("SkyBoT")}
+    return found.pop() if len(found) == 1 else ""
+
+
+def about_asteroid(candidate: Candidate) -> str:
+    """How large the matching asteroid is and how far away it was, in a sentence. Empty if nothing is known."""
+    name = asteroid_name(candidate)
+    if not name:
+        return ""
+    value = {m.name: m.value for m in candidate.measurements if isinstance(m.value, (int, float))}
+
+    def long(km: float) -> str:
+        if km < 1:
+            return f"{float(f'{km * 1000:.2g}'):.0f} m"
+        return f"{km:.1f} km" if km < 10 else f"{km:,.0f} km"
+
+    parts, note = [], ""
+    size, low, high = (value.get(f"{w} of {name}") for w in ("Diameter", "Smallest likely diameter", "Largest likely diameter"))
+    if size is not None:
+        parts.append(f"it is about {long(size)} across")
+    elif low is not None and high is not None:
+        parts.append(f"it is roughly {long(low)} to {long(high)} across")
+        note = " Its size has not been measured; this is an estimate from its brightness."
+    if (au := value.get(f"Distance of {name} from the Earth")) is not None:
+        far = f"{au * 149.598:,.0f}" if au * 149.598 >= 10 else f"{au * 149.598:.1f}"
+        parts.append(f"{'it ' if not parts else ''}was {far} million km from the Earth when you photographed it ({au:.2g} times as far as the Sun)")
+    return f"If this is {name}, {' and '.join(parts)}.{note}" if parts else ""
+
+
 def display_title(candidate: Candidate) -> str:
     """ "NSV 2175 (possible match)" when the stored catalogue identity names the star, otherwise the stored title.
 
     The name is the stored ``extra["identity"]["star"]``, which the identity rules only fill from entries without a
     doubt. A star known by its Gaia number alone keeps the stored title: 19 digits help nobody to recognise it.
     """
-    if satellite := satellite_name(candidate):
-        return f"{satellite} (possible match)"
+    if known := satellite_name(candidate) or asteroid_name(candidate):
+        return f"{known} (possible match)"
     i = idn.identity(candidate) or {}
     star, words = str(i.get("star") or "").strip(), _CLASS_WORDS.get(str(i.get("class")))
     if not star or not words or star.startswith("Gaia DR"):

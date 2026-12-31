@@ -118,7 +118,7 @@ class Search:
 
 class TransitEngine(Engine):
     key = "transit"
-    version = "1.2"
+    version = "1.3"
     title = "Exoplanet transits"
     summary = "Looks for small temporary dips in starlight like those made by a planet crossing its star."
     description = (
@@ -590,9 +590,16 @@ class TransitEngine(Engine):
             odd_even_sigma=periodic.odd_even_sigma if periodic else None,
             secondary_sigma=periodic.secondary_sigma if periodic else None,
             crowded=crowded,
+            without_deepest=tm.without_deepest(s.t[window], s.y[k, window], err[window], mid, duration),
+            flicker=tm.flicker(s.t[window], s.y[k, window] - fit.model(s.t[window]), mid, duration) if fit else None,
+            flicker_limit=tm.flicker_limit(int((np.abs(s.t[near] - mid) <= duration / 2).sum()), int((np.abs(s.t[near] - mid) > duration / 2).sum())),
         )
         verdict = tm.judge(checks)
         evidence = self._evidence(s, checks, single, periodic, fit)
+        if checks.without_deepest is not None:
+            evidence.append(Evidence(f"Without its deepest exposure, {checks.without_deepest:.0%} of the dip is left."))
+        if checks.flicker is not None:
+            evidence.append(Evidence(f"The scatter during the dip is {checks.flicker:.1f} times the scatter outside it."))
         for c in var.nuisance_correlations(phot, star, near, xs, ys):
             chance = f"chance {c.p:.1e}" if np.isfinite(c.p) else "significance not measurable"
             evidence.append(Evidence(f"Around the dip, rank correlation with {c.name}: {c.rho:+.2f} ({chance}, {c.n} points)."))

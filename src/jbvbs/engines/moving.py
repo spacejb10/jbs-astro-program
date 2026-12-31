@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import math
+import os
+import shutil
 import zlib
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -14,6 +18,7 @@ import psutil
 from scipy.spatial import cKDTree
 from scipy.stats import chi2, poisson
 
+from ..core import paths
 from ..core.errors import InsufficientData, JbvbsError
 from ..core.models import (
     Candidate,
@@ -388,9 +393,17 @@ class Checks:
     has_master: bool
 
 
+def stays_on_sensor(sensor_px: float, path_px: float) -> bool:
+    """A defect stays put on the sensor and only appears to move because the field drifts.
+
+    A blurred defect, or a few hot pixels side by side, is not measured at quite the same place every time, so up to a tenth
+    of the apparent path is allowed, but no more than 5 px. An asteroid is lost only if it moves exactly as the field drifts.
+    """
+    return sensor_px < min(max(2.0, 0.1 * path_px), 5.0) and path_px > 3 * max(sensor_px, 0.5)
+
+
 def is_sensor_fixed(c: Checks) -> bool:
-    """A defect stays put on the sensor and only appears to move because the field drifts."""
-    return c.sensor_path_px < 2.0 and c.path_px > 3 * max(c.sensor_path_px, 0.5)
+    return stays_on_sensor(c.sensor_path_px, c.path_px)
 
 
 def sensor_extent(sensor: np.ndarray) -> float:
@@ -451,7 +464,7 @@ def split_sessions(jd: np.ndarray, gap_hours: float) -> list[np.ndarray]:
 
 class MovingObjectEngine(Engine):
     key = "moving_object"
-    version = "1.4"
+    version = "1.5"
     title = "Moving objects"
     summary = "Finds faint objects that move in a straight line at constant speed, such as asteroids and comets."
     description = (
@@ -464,6 +477,9 @@ class MovingObjectEngine(Engine):
     )
     min_exposures = 4
     params = (
+        Param("identify", "Find sky positions and check for known asteroids by itself", True,
+              "Before the search, exposures without a sky position get one from their stars. After it, every moving object is compared with "
+              "the known asteroids. The second part needs online lookups, and the lookup after every analysis, to be on in Settings."),
         Param("min_snr", "Faintest detection (signal-to-noise)", 7.0,
               "Fainter detections find fainter objects but add false ones, and then more detections per track are needed.",
               5.0, 50.0),
@@ -488,7 +504,7 @@ class MovingObjectEngine(Engine):
     def run(self, ctx: AnalysisContext) -> EngineResult:
         out = EngineResult(
             limitations=[
-                "Not yet tested on real exposures of known asteroids.",
+                "Tried on few real nights with known asteroids so far.",
                 "Only straight motion at constant speed within one night is searched. Close near-Earth objects curve "
                 "noticeably within hours.",
                 "An object so slow that it stays within about its own width for half of the session ends up in the combined "
@@ -726,14 +742,17 @@ class MovingObjectEngine(Engine):
                 "Switch it on in the advanced settings of Moving objects."
             )
             return
+        shelf = paths.cache_dir() / "faint"
         try:
-            self._deep(ctx, group, left, master, sky, jd, members, name, out, listed, progress)
+            self._deep(ctx, group, left, master, sky, jd, members, name, out, listed, progress, shelf)
         except MemoryError:
             ctx.warn(f"{name}: there was not enough free memory to search for fainter objects. Close other programs and run it again.")
+        finally:
+            _clear(shelf)
 
     def _deep(
         self, ctx: AnalysisContext, group: FrameGroup, left: Leftovers, master: Master | None, sky: SkyMap, jd: np.ndarray,
-        members: np.ndarray, name: str, out: EngineResult, listed: list[Candidate], progress: Callable[[float, str], None],
+        members: np.ndarray, name: str, out: EngineResult, listed: list[Candidate], progress: Callable[[float, str], None], shelf: Path,
     ) -> None:  # fmt: skip
         if master is None:
             out.notes.append(f"{name}: fainter objects could not be searched for without a combined image.")
@@ -757,14 +776,25 @@ class MovingObjectEngine(Engine):
         level = float(np.median(rms))
         noise = np.maximum(np.where(np.isfinite(master.std), master.std, level), 0.8 * level).astype(np.float32)
         blocked = faint.blocked_by_stars(master.mean, level / math.sqrt(master.n_frames), master.count, master.n_frames)
-        step = faint.grid_step(master.mean.shape, left.fwhm, len(members), psutil.virtual_memory().available)
+        free = psutil.virtual_memory().available
+        step = faint.grid_step(master.mean.shape, left.fwhm, len(members), math.inf)
+        small = (-(-master.mean.shape[0] // step), -(-master.mean.shape[1] // step))
+        strip = faint.strip_rows(small, len(members), free)
+        maps: list[np.ndarray] = []
+        if strip:
+            maps = self._room_on_disk(shelf, len(members), small)
+            if not maps:
+                strip, step = 0, faint.grid_step(master.mean.shape, left.fwhm, len(members), free)
         most = faint.unit_for(level / rms)
-        maps = []
         for n, (i, p, f) in enumerate(zip(members, products, factors, strict=True)):
             progress(0.35 * n / len(members), f"Preparing exposures for the fainter search ({n + 1} of {len(members)})")
             image = ctx.products.aligned(left.exposures[i], p, f, master.mean.shape)
-            maps.append(faint.whole(faint.snr_map(image, master.mean, noise, blocked, left.fwhm)[::step, ::step], level / rms[n], most))
-        m = faint.Maps(maps, most, level / rms, t, step, left.fwhm / step)
+            z = faint.whole(faint.snr_map(image, master.mean, noise, blocked, left.fwhm)[::step, ::step], level / rms[n], most)
+            if strip:
+                maps[n][:] = z
+            else:
+                maps.append(z)
+        m = faint.Maps(maps, most, level / rms, t, step, left.fwhm / step, strip)
         found = faint.search(m, slow, fast, ctx.check_cancelled, lambda f, text: progress(0.35 + 0.65 * f, text))
         unit, factor = ("arcsec/min", sky.arcsec_per_px) if sky.arcsec_per_px else ("raw px/h", left.products[0].scale * 60.0)
         factor = float(factor or 1.0)
@@ -773,7 +803,7 @@ class MovingObjectEngine(Engine):
         new, again, fixed = [], 0, 0
         for v in found.movers:
             places = np.array([self._on_sensor(p, v, q) for p, q in zip(products, t, strict=True)])
-            if sensor_extent(places) < 2.0 and v.speed * arc > 3 * max(sensor_extent(places), 0.5):
+            if stays_on_sensor(sensor_extent(places), v.speed * arc):
                 fixed += 1
             elif any(self._same_object(c, v, middle, left.fwhm) for c in listed):
                 again += 1
@@ -795,6 +825,17 @@ class MovingObjectEngine(Engine):
         text += f", {fixed} rejected as fixed to the sensor" if fixed else ""
         out.notes.append(text + ".")
         out.summary.append(Measurement(f"{name}: fainter objects found by adding up", len(new), note="Too faint to see in single exposures."))
+
+    @staticmethod
+    def _room_on_disk(shelf: Path, n: int, shape: tuple[int, int]) -> list[np.ndarray]:
+        """A file for the maps, for a computer with little free memory. Empty if the disk is nearly full as well."""
+        try:
+            shelf.mkdir(parents=True, exist_ok=True)
+            if shutil.disk_usage(shelf).free < 2 * n * shape[0] * shape[1] + 1_000_000_000:
+                return []
+            return faint.shelf(shelf / f"maps-{os.getpid()}.tmp", n, shape)
+        except OSError:
+            return []
 
     @staticmethod
     def _on_sensor(p: Any, v: faint.Mover, t: float) -> tuple[float, float]:
@@ -1092,6 +1133,13 @@ class MovingObjectEngine(Engine):
         if sky.arcsec_per_px:
             out.append(Evidence(f"The speed is {rate_reading(m.speed * sky.arcsec_per_px)}.", Provenance.INTERPRETATION))
         return out
+
+
+def _clear(shelf: Path) -> None:
+    """Remove the maps, also those of a run that was cut off. A file still in use stays until the next time."""
+    for f in shelf.glob("maps-*.tmp"):
+        with suppress(OSError):
+            f.unlink()
 
 
 def hash_text(*parts: str) -> int:

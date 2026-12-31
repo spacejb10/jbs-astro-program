@@ -63,6 +63,9 @@ def answers_for(path, field="m1", leave_out=()):
     for s in (*ds.FIRST, *ds.SECOND):
         if s.key not in leave_out:
             store.cache_put(s.service.key, json.dumps(ds._params(s, *place), sort_keys=True, separators=(",", ":")), kept.get(s.key, []))
+    for s, query in zip((ds.SDSS, ds.SDSS_COLOURS), ds.sdss_questions(*place), strict=True):
+        if s.key not in leave_out:
+            store.cache_put(s.key, json.dumps({"cmd": query, "format": "json"}, sort_keys=True, separators=(",", ":")), [])
     return store
 
 
@@ -170,9 +173,9 @@ def test_one_silent_service_does_not_stop_the_rest_and_answers_work_offline():
         return ds.Survey(client, 83.86, 22.05, 0.36).ask(lambda *_: None, lambda f: parts.append(len(f.things))), parts
 
     first, parts = ask(True)
-    assert list(first.problems) == ["SIMBAD"] and first.galaxies_known and len(parts) == 2
+    assert list(first.problems) == ["SDSS DR16", "SDSS DR16 (colours)", "SIMBAD"] and first.galaxies_known and len(parts) == 2
     sent = json.dumps(asked)
-    assert "83.86 +22.05" in sent and all(set(p) <= {"-source", "-c", "-c.rd", "-out", "-out.max", "-sort", "Gmag", "REQUEST", "LANG", "FORMAT", "QUERY"} for p in asked)
+    assert "83.86 +22.05" in sent and all(set(p) <= {"-source", "-c", "-c.rd", "-out", "-out.max", "-sort", "Gmag", "REQUEST", "LANG", "FORMAT", "QUERY", "cmd", "format"} for p in asked)
     asked.clear()
     again, _ = ask(False)
     assert not asked and [t.name for t in again.things] == [t.name for t in first.things]
@@ -183,7 +186,7 @@ def test_nothing_is_asked_while_lookups_are_off():
         raise AssertionError("asked the internet")
 
     f = ds.Survey(Client(Answers(), Settings(online_enabled=False), transport=refuse), 10, 10, 0.3).ask(lambda *_: None, lambda _f: None)
-    assert not f.galaxies_known and not f.things and len(f.problems) == 17
+    assert not f.galaxies_known and not f.things and len(f.problems) == 19
 
 
 # ---- opening -----------------------------------------------------------------------------------

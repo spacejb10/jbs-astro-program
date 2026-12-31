@@ -7,7 +7,7 @@ pictures, and helps you plan what to look at: planets, the Moon, the Sun and the
 
 ## Download
 
-Get `JBAP.Setup.2.2.5.exe` from the [latest release](../../releases/latest) and double-click it. You need Windows 11, or Windows 10
+Get `JBAP.Setup.2.3.0.exe` from the [latest release](../../releases/latest) and double-click it. You need Windows 11, or Windows 10
 version 1809 or newer, 64-bit, and about 340 MB. Nothing else: no Python and no administrator password.
 
 Windows may show a blue "Windows protected your PC" window, because the program has no paid signature. If you downloaded it from this
@@ -17,13 +17,13 @@ page, choose **More info**, then **Run anyway**. The release lists a SHA-256 che
 
 | | |
 |---|---|
-| **Your images** | Import FITS exposures or raw photos from a DSLR, look at them at full size, flick through them to spot clouds, trails and poor tracking (Blink), and leave bad ones out. Open a stacked picture and see which galaxies, nebulae, clusters and stars are in it, and how far away. Compare a picture with a photo of the same place from the 1950s (Then and now) |
-| **Find what changed** | Variable stars, exoplanet transits, satellites, moving objects, flashes, cosmic rays and faults in the images, each with its evidence and its ordinary explanations. Join several nights of one star, and write a report for the AAVSO. Reports as a web page, PDF or tables |
+| **Your images** | Import FITS exposures or raw photos from a DSLR, look at them at full size, flick through them to spot clouds, trails and poor tracking (Blink), and leave bad ones out. Open a stacked picture and see which galaxies, nebulae, clusters and stars are in it, and how far away. Compare a picture with a photo of the same place from the 1950s, and see which stars moved (Then and now) |
+| **Find what changed** | Variable stars, exoplanet transits, satellites, moving objects (save a found asteroid as a moving GIF), flashes, cosmic rays and faults in the images, each with its evidence and its ordinary explanations. Join several nights of one star, and write a report for the AAVSO. Reports as a web page, PDF or tables |
 | **Tonight** | What is worth pointing your telescope at tonight, best first and why: galaxies, nebulae, clusters, planets and stars that change. With a forecast of the clouds if you want one. Or pick a target yourself by height, type and filter, and see it in the frame of your own camera |
 | **Sky events** | When known variable stars and planet transits are predicted |
 | **Planetary** | Which planets are worth a look, Jupiter's moons, shadows and Red Spot, Saturn's rings, every planet as a globe |
-| **Lunar** | Tonight's Moon and its best craters, a large map with real shadows, eclipses, and nights without moonlight |
-| **Solar** | The latest pictures of the Sun, sunspots, flares, aurora chance, eclipses and space station transits |
+| **Lunar** | Tonight's Moon and its best craters, a large map with real shadows, eclipses, and nights without moonlight. Open your own Moon photo to name its craters and measure heights from the shadows |
+| **Solar** | The latest pictures of the Sun, sunspots, flares, aurora chance, eclipses and space station transits. Open your own Sun photo to name its sunspots |
 | **Radio** | Meteor showers, solar bursts, a hydrogen map, pulsars, and tools for your own recordings. You need no radio to begin |
 
 Press **Ctrl+K** anywhere and type what you want in plain words, such as "craters" or "aurora".

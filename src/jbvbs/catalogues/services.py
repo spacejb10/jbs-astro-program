@@ -37,8 +37,9 @@ EXOPLANETS = Service(
     "exoplanets", "NASA Exoplanet Archive", ("https://exoplanetarchive.ipac.caltech.edu/TAP/sync",)
 )
 SKYBOT = Service(
-    "skybot", "SkyBoT (IMCCE)", ("https://ssp.imcce.fr/webservices/skybot/api/conesearch.php",)
+    "skybot", "SkyBoT (IMCCE)", ("https://ssp.imcce.fr/webservices/skybot/api/conesearch.php",), attempts=4
 )
+SBDB = Service("sbdb", "NASA/JPL Small-Body Database", ("https://ssd-api.jpl.nasa.gov/sbdb.api",))
 
 # Positions are rounded to 0.0001 deg (0.4 arcsec) before they are sent; separations are computed here from the
 # unrounded position. The cones are larger than the matching radius to measure how crowded the area is.
@@ -216,6 +217,16 @@ def parse_tap_json(text: str) -> list[dict[str, Any]]:
     return [dict(zip(names, row, strict=True)) for row in doc["data"]]
 
 
+def parse_skyserver(text: str) -> list[dict[str, Any]]:
+    """The JSON of the SDSS SkyServer: a list of tables, the first of which is the answer."""
+    if text.lstrip().startswith("<"):
+        raise ValueError("a page came back instead of data")
+    doc = json.loads(text)
+    if not isinstance(doc, list) or not doc or not isinstance(doc[0].get("Rows"), list):
+        raise ValueError("no table in the answer")
+    return doc[0]["Rows"]
+
+
 def simbad(client: Client, ra: float, dec: float) -> Cone:
     """Positions are ICRS at epoch J2000."""
     where = f"CIRCLE('ICRS', {_rounded(ra)}, {dec:.4f}, {SIMBAD_RADIUS / 3600:.5f})"
@@ -319,8 +330,8 @@ def parse_skybot(text: str) -> list[dict[str, Any]]:
     if not text.strip():
         return []
     doc = json.loads(text)
-    if not isinstance(doc, list):
-        raise ValueError("not a list of objects")
+    if not isinstance(doc, list):  # seen now and then; the same question was answered properly a moment later
+        raise Busy("the service gave no list of objects")
     rows = []
     for r in doc:
         ra, dec = sexagesimal_degrees(r["RA (hms)"], True), sexagesimal_degrees(r["DEC (dms)"], False)
@@ -341,6 +352,30 @@ def parse_skybot(text: str) -> list[dict[str, Any]]:
             }
         )
     return rows
+
+
+def parse_sbdb(text: str) -> dict[str, float]:
+    """Measured diameter in km with its error, and the absolute magnitude H, as far as they are known."""
+    doc = json.loads(text)
+    if not isinstance(doc, dict):
+        raise ValueError("not a description of an object")
+    out: dict[str, float] = {}
+    for p in doc.get("phys_par") or []:
+        if p.get("name") in ("H", "diameter") and (value := _num(p.get("value"))) is not None:
+            out[p["name"]] = value
+            if p["name"] == "diameter" and (error := _num(p.get("sigma"))) is not None:
+                out["diameter_error"] = error
+    return out
+
+
+def small_body(client: Client, name: str) -> Answer:
+    """What NASA knows about the size of an asteroid. Only its number or name is sent."""
+    return client.fetch(SBDB, {"sstr": name, "phys-par": "1"}, parse_sbdb)
+
+
+def size_from_brightness(h: float) -> tuple[float, float]:
+    """Smallest and largest likely diameter in km of an asteroid of absolute magnitude H: its surface reflects 25 % to 5 % of the light."""
+    return 1329 / math.sqrt(0.25) * 10 ** (-h / 5), 1329 / math.sqrt(0.05) * 10 ** (-h / 5)
 
 
 def skybot(client: Client, ra: float, dec: float, jd_utc: float) -> Cone:

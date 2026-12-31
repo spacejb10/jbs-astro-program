@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 from PySide6.QtCore import QDate, QLocale, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QDateEdit, QDialog, QSizePolicy, QSlider, QWidget
+from PySide6.QtWidgets import QCheckBox, QDateEdit, QDialog, QSizePolicy, QSlider, QWidget
 
 from ..catalogues import deepsky as ds
 from ..catalogues import survey
@@ -20,6 +20,7 @@ from . import exports, kit, theme
 from .background import Latest, run
 from .choices import Choice, Segments
 from .deep_sky_state import DeepSky
+from .palettes import PLANETS
 from .widgets import button, column, confirm, label, row, tool
 
 SLIDE, BLINK = "slide", "blink"
@@ -32,9 +33,12 @@ SENT = (
     "The old picture comes from the archive of the Digitized Sky Survey. For this, the place in the sky at the centre of your image is sent, "
     "rounded to 0.01 degrees, and how wide the field is. Your image is never sent."
 )
+MARKING = "thennow.moved"
 DATES = "thennow.dates"  # typed by the user, by the content of the picture
 FILE_DATE = "No date of observation is stored in it. This is the date of the file, perhaps the day you processed it: change it if it is wrong."
 NO_DATE = "No date was found in the file. Choose it here."
+MARK = QColor(PLANETS["MOVED"])
+MOST_MARKS = 60
 NO_BLUE = "There is no plate in blue light from the same time for this place, so the old picture stays black and white."
 
 
@@ -43,6 +47,40 @@ def pixmap(a: np.ndarray) -> QPixmap:
     h, w = a.shape[:2]
     kind = QImage.Format.Format_Grayscale8 if a.ndim == 2 else QImage.Format.Format_RGB888
     return QPixmap.fromImage(QImage(a.data, w, h, a.strides[0], kind))  # fromImage copies
+
+
+def step_text(arcsec: float) -> str:
+    return f"{arcsec:.0f}″" if arcsec >= 10 else f"{arcsec:.1f}″"  # the middle of a star on a plate is not known better
+
+
+def draw_moved(p: QPainter, steps: list[tuple[QPointF, QPointF, str]], size: float) -> None:
+    """A dotted ring where each star was, a full one where it is now. One ring around both if they are close together."""
+    font = p.font()
+    font.setPixelSize(max(9, round(1.4 * size)))
+    p.setFont(font)
+    for old, now, text in steps[:MOST_MARKS]:
+        d = now - old
+        long = float(np.hypot(d.x(), d.y()))
+        for colour, width in ((QColor(0, 0, 0, 150), 0.38 * size), (MARK, 0.17 * size)):  # dark below, to be seen on bright nebulae
+            pen = QPen(colour, width)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(pen)
+            if long < 2.4 * size:
+                p.drawEllipse((old + now) / 2, size + long / 2, size + long / 2)
+                continue
+            u = d / long
+            p.drawEllipse(now, size, size)
+            tip, side = now - u * size, QPointF(-u.y(), u.x())
+            p.drawLine(old + u * size, tip)
+            for s in (1, -1):
+                p.drawLine(tip, tip - u * 0.7 * size + side * (0.45 * size * s))
+            pen.setStyle(Qt.PenStyle.DotLine)
+            p.setPen(pen)
+            p.drawEllipse(old, size, size)
+        at = QPointF(max(old.x(), now.x()) + 1.5 * size, now.y() + 0.5 * size) if long >= 2.4 * size else (old + now) / 2 + QPointF(1.4 * size + long / 2, 0.5 * size)
+        for shift, colour in ((1, QColor("black")), (0, MARK)):
+            p.setPen(colour)
+            p.drawText(at + QPointF(shift, shift), text)
 
 
 class CompareView(QWidget):
@@ -59,6 +97,7 @@ class CompareView(QWidget):
         self.line = 0.5  # share of the width; the old picture is at its left
         self.zoom = 1.0  # 1: the whole picture
         self.middle = QPointF(0.5, 0.5)
+        self.moved: list[tuple[QPointF, QPointF, str]] = []  # where stars were and are, in pixels of the pictures, and how far that is
         self._drag: tuple[str, QPointF, QPointF] | None = None
         self.setMinimumSize(320, 220)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -184,6 +223,11 @@ class CompareView(QWidget):
                 p.setClipRect(QRectF(left, 0, right - left, self.height()))
                 p.drawPixmap(r, picture, whole)
         p.setClipping(False)
+        if self.moved:
+            k = self._scale()
+            p.save()
+            draw_moved(p, [(r.topLeft() + a * k, r.topLeft() + b * k, text) for a, b, text in self.moved], 9 + min(self.zoom, 12.0))
+            p.restore()
         if self.sliding:
             p.setPen(QPen(QColor(0, 0, 0, 140), 4))
             p.drawLine(QPointF(cut, 0), QPointF(cut, self.height()))
@@ -211,8 +255,11 @@ def day_text(d: date | None) -> str:
     return f"{d.day} {d:%b %Y}" if d else "date not known"
 
 
-def labelled(then: np.ndarray, now: np.ndarray, names: tuple[str, str], credit: str) -> list[np.ndarray]:
-    """The old and the new picture as they are saved, with a name in the corner and the source below. For any thread."""
+def labelled(then: np.ndarray, now: np.ndarray, names: tuple[str, str], credit: str, moved: list[tuple[QPointF, QPointF, str]] | None = None) -> list[np.ndarray]:
+    """The old and the new picture as they are saved, with a name in the corner and the source below. For any thread.
+
+    ``moved``: stars to mark, in pixels of the two.
+    """
     h, w = now.shape[:2]
     out = []
     for picture, name in zip((then, now), names, strict=True):
@@ -220,6 +267,9 @@ def labelled(then: np.ndarray, now: np.ndarray, names: tuple[str, str], credit: 
         image = QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy()
         p = QPainter(image)
         p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
+        if moved:
+            p.setFont(theme.ui_font(12))
+            draw_moved(p, moved, max(7.0, max(w, h) / 100))
         for text, size, low in ((name, max(16, h // 22), False), (credit, max(10, h // 55), True)):
             font = theme.ui_font(size)
             font.setPixelSize(size)
@@ -292,7 +342,11 @@ class ThenNowDialog(QDialog):
         self._pair: Any = None
         self._asked_blue = False  # whether a blue plate was looked for, found or not
         self._problem: str | None = None  # why there is no colour
-        self._latest = Latest(self)
+        self._latest, self._finding = Latest(self), Latest(self)
+        self._movers: list[survey.Mover] | None = None  # stars of the field that move; None: not known
+        self._no_movers = ""  # why
+        self._found: list[Any] = []  # those seen to have moved
+        self._shown = -1  # the one looked at
         self.view = CompareView()
         self.mode = Choice("How to compare", ((SLIDE, "Slide"), (BLINK, "Blink")), "thennow.mode")
         self.mode.changed.connect(self._mode_changed)
@@ -329,6 +383,15 @@ class ThenNowDialog(QDialog):
         self.dates = QWidget()
         self.dates.setLayout(row(label("Your picture was taken on", "dim"), self.taken, self.taken_note, spacing=theme.S2))
         self.dates.layout().setStretch(2, 1)
+        self.marking = QCheckBox("Mark stars that moved")
+        self.marking.setToolTip("A dotted ring where the star was, a full ring where it is now")
+        self.marking.setChecked(kit.recall(MARKING) is not False)
+        self.marking.toggled.connect(self._marking_changed)
+        self.next_star = button("Show the next one", self._next_star, "quiet", tip="Zooms in on each star that moved, the largest step first")
+        self.moved_note = label(role="dim", wrap=True)
+        self.stars = QWidget()
+        self.stars.setLayout(row(self.marking, self.next_star, self.moved_note, spacing=theme.S2))
+        self.stars.layout().setStretch(2, 1)
         self.message = kit.Banner()
         self.waiting = label(role="dim", wrap=True)
         self.waiting.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -340,9 +403,9 @@ class ThenNowDialog(QDialog):
         self.saved = exports.SavedNote()
         foot = row(self.credit, self.save, button("Close", self.accept), spacing=theme.S3)
         foot.setStretch(0, 1)
-        lay = column(self.message, self.tools, self.dates, self.waiting, self.view, self.about, self.saved, foot,
+        lay = column(self.message, self.tools, self.dates, self.stars, self.waiting, self.view, self.about, self.saved, foot,
                      spacing=theme.S2, margins=(theme.S4, theme.S3, theme.S4, theme.S3))  # fmt: skip
-        lay.setStretch(4, 1)
+        lay.setStretch(5, 1)
         self.setLayout(lay)
         self._timer = QTimer(self, interval=1000)
         self._timer.timeout.connect(self.view.flip)
@@ -357,10 +420,11 @@ class ThenNowDialog(QDialog):
     def done(self, result: int) -> None:
         self._timer.stop()
         self._latest.run(lambda _wanted: None, lambda _none: None)  # a transfer that still runs is given up
+        self._finding.cancel()
         super().done(result)
 
     def _ready(self, on: bool) -> None:
-        for w in (self.view, self.tools, self.dates, self.about, self.credit, self.save):
+        for w in (self.view, self.tools, self.dates, self.stars, self.about, self.credit, self.save):
             w.setVisible(on)
         self.waiting.setVisible(not on)
         if on:
@@ -443,6 +507,7 @@ class ThenNowDialog(QDialog):
         self._ready(True)
         if first:
             self._start_at()
+        self._find_moved()
 
     def _first_date(self) -> None:
         """The date typed earlier for this picture, else what the file says."""
@@ -461,6 +526,90 @@ class ThenNowDialog(QDialog):
         if self._pair is not None:
             self._name_them()
             self._redraw()
+            self._find_moved()
+
+    # ---- stars that moved ----------------------------------------------------------------------
+    def _find_moved(self) -> None:
+        self._found, self._shown = [], -1
+        self._show_moved()
+        pair, plate, p, lights, mine = self._pair, self._plate, self.opened.picture, self.opened.lights, self._mine
+        if mine is None:
+            self.moved_note.setText("Choose the date of your picture to find the stars that moved.")
+            return
+        if not pair.stars:
+            self.moved_note.setText("The two could not be lined up by their stars, so a star that moved cannot be told from one that did not.")
+            return
+        self.moved_note.setText("Looking for stars that moved")
+        state, known = self.state, self._movers
+
+        def work(wanted: Callable[[], bool]) -> tuple[list[survey.Mover], list[Any]]:
+            from ..imaging import moved
+
+            def check() -> None:
+                if not wanted():
+                    raise Cancelled
+
+            movers, part = known, pair.part
+            if movers is None:
+                ra, dec = p.to_sky((part.x0 + part.x1) / 2, (part.y0 + part.y1) / 2)
+                side = min(survey.WIDEST, max(part.x1 - part.x0, part.y1 - part.y0) * p.scale / 60)
+                movers = survey.movers(state.client(check), p.field(), ra, dec, side)
+            _, wcs, fix = pair.plates[0]
+            found = moved.find(p, lights, pair.seen, wcs, fix, pair.miss, movers, plate.taken, mine)
+            return movers, [m for m in found if part.x0 <= m.now[0] < part.x1 and part.y0 <= m.now[1] < part.y1]
+
+        self._finding.run(work, self._have_moved, self._no_moved)
+
+    def _have_moved(self, got: tuple[list[survey.Mover], list[Any]]) -> None:
+        self._movers, self._found = got
+        n = len(self._found)
+        if n:
+            text = f"{n} {'star' if n == 1 else 'stars'} moved, {'' if n == 1 else 'the fastest '}by {step_text(self._found[0].arcsec)}. Found in both pictures, and it fits what Gaia measured."
+        else:
+            from ..imaging.moved import shortest
+
+            text = f"No star was seen to move. Steps under {shortest(self._pair.miss):.0f}″ are lost in the blur of the old picture."
+        self.moved_note.setText(text)
+        self._show_moved()
+
+    def _no_moved(self, exc: Exception) -> None:
+        if isinstance(exc, OfflineMiss):
+            text = "To find the stars that moved, a list of stars is needed once. Online lookups are off."
+        else:
+            text = "Stars that moved could not be looked for. " + (str(exc) if isinstance(exc, JbvbsError) else "The log file has the details.")
+        self.moved_note.setText(text)
+
+    def _marking_changed(self, on: bool) -> None:
+        kit.remember(MARKING, on)
+        self._show_moved()
+
+    def moved_marks(self) -> list[tuple[QPointF, QPointF, str]]:
+        """In pixels of the pair on the screen."""
+        if not self._found or not self.marking.isChecked():
+            return []
+        part, k = self._pair.part, self._pair.arcsec / self.opened.picture.scale
+
+        def at(xy: tuple[float, float]) -> QPointF:
+            return QPointF((xy[0] - part.x0 + 0.5) / k, (xy[1] - part.y0 + 0.5) / k)
+
+        return [(at(m.old), at(m.now), step_text(m.arcsec)) for m in self._found]
+
+    def _show_moved(self) -> None:
+        self.next_star.setVisible(bool(self._found))
+        self.view.moved = self.moved_marks()
+        self.view.update()
+
+    def _next_star(self) -> None:
+        if not self._found:
+            return
+        self._shown = (self._shown + 1) % len(self._found)
+        self.marking.setChecked(True)
+        m, (old, now, _) = self._found[self._shown], self.view.moved[self._shown]
+        w, h = self.view.now.width(), self.view.now.height()
+        middle = (old + now) / 2
+        self.view.look_at(middle.x() / w, middle.y() / h, max(4 * m.arcsec, 150) / self._pair.arcsec / w)
+        self.moved_note.setText(f"Star {self._shown + 1} of {len(self._found)}, magnitude {m.star.mag:.1f}: moved {step_text(m.arcsec)} since {self._plate.taken.year}, "
+                                f"measured in the two pictures. Gaia's speed gives {step_text(m.expected)}.")  # fmt: skip
 
     def _name_them(self) -> None:
         self._names = (f"{self._plate.taken.year}", f"Yours, {self._mine.year}" if self._mine else "Yours")
@@ -512,6 +661,7 @@ class ThenNowDialog(QDialog):
         # Taken before asking for a name, so that the file holds what was in view when the choice was made.
         seen, names, each = self.view.in_view(), self.gif_names(), self._timer.interval()
         pair, picture, light, colour = self._pair, self.opened.picture, self.light.value() / 100, self.colour.key == COLOUR
+        marks = self.moved_marks()
         name = f"{Path(picture.exposure.name).stem} then and now"
         path = exports.ask_path(self, "Save as GIF" if kind == GIF else "Save as two pictures", name, f".{kind}", "Moving picture" if kind == GIF else "Pictures",
                                 "thennow.folder", exports.pictures_dir())  # fmt: skip
@@ -528,7 +678,9 @@ class ThenNowDialog(QDialog):
             from ..reporting.gif import write_gif, write_pictures
 
             sharp = thennow.detail(picture, pair, (seen.left(), seen.top(), seen.right(), seen.bottom()), SIDES[kind])
-            frames = labelled(thennow.plate_picture(sharp, light, colour), sharp.now, names, SHORT_CREDIT)
+            kx, ky = sharp.now.shape[1] / seen.width(), sharp.now.shape[0] / seen.height()
+            drawn = [(QPointF((a.x() - seen.x()) * kx, (a.y() - seen.y()) * ky), QPointF((b.x() - seen.x()) * kx, (b.y() - seen.y()) * ky), t) for a, b, t in marks]
+            frames = labelled(thennow.plate_picture(sharp, light, colour), sharp.now, names, SHORT_CREDIT, drawn)
             if kind == GIF:
                 return write_gif(frames, path, each)
             write_pictures(frames, both)

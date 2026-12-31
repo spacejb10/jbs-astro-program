@@ -8,6 +8,7 @@ import shutil
 import time
 import traceback
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from ..core import paths, privacy, settings
@@ -189,6 +190,12 @@ def _catalogue(job: CatalogueJob, rep: Reporter, cfg: settings.Settings) -> dict
 
 
 def _plate_solve(job: PlateSolveJob, rep: Reporter, cfg: settings.Settings) -> dict[str, Any]:
+    return _solve(job.dataset_id, rep, cfg, rep.progress)
+
+
+def _solve(
+    dataset_id: int, rep: Reporter, cfg: settings.Settings, progress: Callable[[float, str], None], session_id: int | None = None, quick: bool = False
+) -> dict[str, Any]:
     from ..catalogues import skies, solver
     from ..catalogues.client import Client
     from ..core.store import Store
@@ -205,7 +212,7 @@ def _plate_solve(job: PlateSolveJob, rep: Reporter, cfg: settings.Settings) -> d
     products = ProductStore(cfg, paths.cache_dir(), store, rep.cancelled)
     try:
         return skies.solve_dataset(
-            store, job.dataset_id, cfg, products, rep.progress, rep.cancelled, lambda e, at: solver.solve(e, at, client, check, memory)
+            store, dataset_id, cfg, products, progress, rep.cancelled, lambda e, at: solver.solve(e, at, client, check, memory), session_id, quick
         )
     finally:
         products.close()
@@ -214,11 +221,48 @@ def _plate_solve(job: PlateSolveJob, rep: Reporter, cfg: settings.Settings) -> d
 IDENTIFIED = (Category.VARIABLE_STAR, Category.TRANSIT)
 
 
-def _identify(store: Any, dataset_id: int, run_ids: list[int | None], rep: Reporter, cfg: settings.Settings) -> dict[str, Any]:
-    """Look the new variable stars and transits up. A catalogue problem never spoils an analysis that succeeded."""
+def _names_asteroids(job: AnalysisJob, cfg: settings.Settings) -> bool:
+    """Whether the search for moving objects is part of this job and may find positions and names by itself."""
+    from ..engines.registry import get_engine
+
+    key = "moving_object"
+    return key in job.engines and get_engine(key).resolve_params({**cfg.engine_params.get(key, {}), **job.params.get(key, {})})["identify"]
+
+
+def _find_sky(job: AnalysisJob, exposures: list, rep: Reporter, cfg: settings.Settings) -> dict[str, Any]:
+    """Sky positions for exposures without one, before the modules run. Failing to find them never stops the analysis."""
+    from ..ingest.platesolve import plate_solution
+
+    lost = sum(plate_solution(e) is None for e in exposures)
+    if not lost:
+        return {}
+    say = "Finding sky positions"
+    cfg = replace(cfg, online_enabled=cfg.online_enabled and cfg.auto_identify)  # small fields fetch stars: only if that may happen unasked
+    rep.progress(0.0, say)
+    why = ""
+    try:
+        out = _solve(job.dataset_id, rep, cfg, lambda f, m: rep.progress(0.0, f"{say}: {f:.0%}"), job.session_id, quick=True)
+        why = str(out["failed"][0][1]) if out["failed"] else ""
+        return {"solved": out["solved"], "missing": max(0, lost - out["solved"]), "why": why}
+    except Cancelled:
+        raise
+    except JbvbsError as exc:
+        why = str(exc)
+    except Exception as exc:
+        log.exception("finding sky positions failed")
+        why = f"{type(exc).__name__}: {exc}"
+    return {"solved": 0, "missing": lost, "why": why}
+
+
+def _identify(
+    store: Any, dataset_id: int, run_ids: list[int | None], rep: Reporter, cfg: settings.Settings, asteroids: bool = False
+) -> dict[str, Any]:
+    """Look the new variable stars, transits and, with ``asteroids``, moving objects up. A catalogue problem never spoils an analysis
+    that succeeded."""
     from ..catalogues.crossmatch import crossmatch_candidates
 
-    found = {c.id: c for r in run_ids if r is not None for c in store.candidates(dataset_id, run_id=r) if c.category in IDENTIFIED}
+    kinds = (*IDENTIFIED, Category.MOVING_OBJECT) if asteroids else IDENTIFIED
+    found = {c.id: c for r in run_ids if r is not None for c in store.candidates(dataset_id, run_id=r) if c.category in kinds}
     if not (cfg.online_enabled and cfg.auto_identify):
         # Nothing is sent. Those identified before are compared again, because their measurements have changed.
         found = {i: c for i, c in found.items() if c.extra.get("identity")}
@@ -247,6 +291,10 @@ def _analyse(job: AnalysisJob, rep: Reporter, cfg: settings.Settings) -> dict[st
     exposures = store.exposures(job.dataset_id, job.session_id, include_excluded=False, lights_only=True)
     if not exposures:
         raise JbvbsError("This dataset has no usable light frames. Import exposures first.")
+    asteroids = _names_asteroids(job, cfg)
+    sky = _find_sky(job, exposures, rep, cfg) if asteroids else {}
+    if sky.get("solved"):
+        exposures = store.exposures(job.dataset_id, job.session_id, include_excluded=False, lights_only=True)
 
     parent: int | None = None
     error: str | None = None
@@ -288,8 +336,8 @@ def _analyse(job: AnalysisJob, rep: Reporter, cfg: settings.Settings) -> dict[st
                 notes=[f"{k}: {str(s).replace('_', ' ')}" for k, s in results.items()],
                 error=error,
             )
-    identified = _identify(store, job.dataset_id, run_ids, rep, cfg)
-    return {"run_id": parent, "modules": {k: str(v) for k, v in results.items()}, "identified": identified}
+    identified = _identify(store, job.dataset_id, run_ids, rep, cfg, asteroids)
+    return {"run_id": parent, "modules": {k: str(v) for k, v in results.items()}, "identified": identified, "sky": sky}
 
 
 def _run_engine(

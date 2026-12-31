@@ -53,6 +53,7 @@ class Pair:
     part: Window | None = None  # what the pictures show, in pixels of the user's picture
     look: tuple[str, display.Levels] | None = None  # how the user's picture was brightened
     plates: list[tuple[np.ndarray, Any, np.ndarray]] = field(default_factory=list)  # as scanned, their position, and the correction by the stars
+    seen: visible.Lights | None = None  # what was detected on the first plate
 
 
 def window(shape: tuple[int, int], arcsec: float, widest: float) -> tuple[Window, float]:
@@ -107,12 +108,13 @@ def lay_over(p: Any, lights: visible.Lights, part: Window, plate: np.ndarray, wc
     how = ("auto", None, None) if p.white is None else ("linear", 0.0, p.white)
     shown = display.stretch_to_u8(raw, p.bayer, MAX_SIDE, *how)
     now = shown.data
-    plates = []
+    plates, seen = [], []
 
     def redrawn(plate: np.ndarray, wcs: Any) -> tuple[np.ndarray, int, float, tuple[float, float]]:
         theirs = visible.detect(plate.copy())
         fix, stars, miss = _by_stars(p, lights, part, theirs, wcs)
         plates.append((plate, wcs, fix))
+        seen.append(theirs)
         at = (part.x0 + shown.offset, part.y0 + shown.offset)
         return _onto(p, now.shape[:2], at, (shown.scale, shown.scale), plate, wcs, fix), stars, miss, levels(plate, theirs)
 
@@ -120,7 +122,7 @@ def lay_over(p: Any, lights: visible.Lights, part: Window, plate: np.ndarray, wc
     if np.isfinite(old).mean() < 0.2:
         raise NothingShared
     pair = Pair(np.ascontiguousarray(now), old, p.scale * shown.scale, stars, miss, raw.shape == p.raw.shape, level, part=part,
-                look=(how[0], display.levels_of(shown.linear, *how[1:])), plates=plates)  # fmt: skip
+                look=(how[0], display.levels_of(shown.linear, *how[1:])), plates=plates, seen=seen[0])  # fmt: skip
     if blue is not None:
         pair.blue, _, _, pair.blue_levels = redrawn(*blue)
     return pair

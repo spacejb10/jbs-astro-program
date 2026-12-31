@@ -182,6 +182,20 @@ def test_similar_findings_share_one_line_and_the_strongest_stays_on_top(window, 
     assert page.model.rowCount() == 2
 
 
+def test_the_surest_come_first_whatever_kind_they_are():
+    from test_ui_results import bare
+
+    from jbvbs.core.models import Measurement
+    from jbvbs.reporting.content import surest_first
+
+    def moving(quality, snr, *more):
+        return bare(category="moving_object", quality=quality, measurements=[Measurement("Signal-to-noise of the sum", snr), *more])
+
+    weak, dip, trail = bare(category="transit", quality="low"), bare(category="transit", quality="medium"), bare(category="satellite", quality="high")
+    faint, clear, named = moving("medium", 7.5), moving("medium", 12.0), moving("medium", 7.4, Measurement("Separation from Ceres", 2.0))
+    assert surest_first([weak, faint, dip, clear, trail, named]) == [trail, dip, named, clear, faint, weak]
+
+
 def test_a_link_to_a_grouped_finding_opens_its_group(window, app):
     _ds, ids, page = many(window, app, 12)
     page.activate(candidate_id=ids[2])

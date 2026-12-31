@@ -163,6 +163,7 @@ def dialog(window, app, tmp_path, monkeypatch, answer):  # noqa: F811
     page = opened(window, app, picture_file(tmp_path))
     window.ctx.settings.online_enabled = True
     monkeypatch.setattr(survey, "oldest", answer)
+    monkeypatch.setattr(survey, "movers", lambda *a: [])
     d = then_now.ThenNowDialog(page, page.state, lambda: None)
     d.show()
     return d

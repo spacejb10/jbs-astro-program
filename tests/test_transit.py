@@ -140,11 +140,38 @@ def clean(**changes):
         ({"bumps_as_strong": 4, "dips_as_strong": 5}, Quality.LOW),
         ({"bumps_as_strong": 1}, Quality.MEDIUM),
         ({"crowded": True}, Quality.LOW),
+        ({"without_deepest": 0.76}, Quality.LOW),  # one exposure makes a quarter of the dip
+        ({"without_deepest": 0.99, "flicker": 1.2}, Quality.MEDIUM),
+        ({"flicker": 2.7}, Quality.LOW),
+        ({"flicker": 2.7, "flicker_limit": 3.0}, Quality.MEDIUM),
+        ({"flicker": 2.7, "events": 3}, Quality.HIGH),  # comes back, so it is not one cloud
         ({"blended": True, "gap_at_edge": True, "near_border": True}, Quality.LOW),  # three weaknesses, seen once
     ],
 )
 def test_rating_table(changes, quality):
     assert tm.judge(clean(**changes)).quality == quality
+
+
+def test_one_low_exposure_is_not_a_dip():
+    t, err = np.arange(20.0), np.ones(20)
+    box = (t >= 7) & (t <= 12)
+    even = tm.without_deepest(t, 1 - 0.01 * box, err, 9.5, 5.0)
+    assert even == pytest.approx(1.0)  # every exposure inside says the same
+    y = np.ones(20)
+    y[9] = 0.9
+    one = tm.without_deepest(t, y, err, 9.5, 5.0)
+    assert one == pytest.approx(0.0, abs=1e-9)
+    assert tm.without_deepest(t, 1 + 0.01 * box, err, 9.5, 5.0) is None  # a brightening
+
+
+def test_flicker_compares_inside_with_outside():
+    t = np.arange(30.0)
+    box = np.abs(t - 14.5) <= 5
+    sign = np.where(t % 2 == 0, 1.0, -1.0)
+    assert tm.flicker(t, sign * np.where(box, 3.0, 1.0), 14.5, 10.0) == pytest.approx(3.0)
+    assert tm.flicker(t, sign, 14.5, 4.0) is None  # too few exposures inside
+    assert tm.flicker_limit(200, 200) == tm.FLICKER
+    assert tm.flicker_limit(15, 22) == pytest.approx(math.exp(2.925 * math.sqrt(1 / 15 + 1 / 22)))  # few exposures: more is needed
 
 
 def test_judge_names_binaries():

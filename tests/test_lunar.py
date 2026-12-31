@@ -10,9 +10,9 @@ import pytest
 
 from jbvbs.core.settings import Settings
 from jbvbs.lunar import best, coming, dark, eclipses, hidden, moon, places, relief
+from jbvbs.lunar import drawing as mg
 from jbvbs.planetary import theory as th
 from jbvbs.planetary import tonight
-from jbvbs.ui import moon_globe as mg
 
 DATA = Path(__file__).parent / "data"
 PUBLISHED = json.loads((DATA / "lunar_published.json").read_text(encoding="utf-8"))
@@ -287,6 +287,8 @@ def test_it_asks_for_a_place(page):
     for key in ("tonight", "moon", "coming", "dark"):
         go(page, key)
         assert page.stack.currentWidget() is page.place_page
+    go(page, "mine")  # a photo needs no place
+    assert page.stack.currentWidget() is page.pages["mine"]
 
 
 @pytest.mark.parametrize("site", [LONDON, SYDNEY, TROMSO])

@@ -18,7 +18,7 @@ from . import distance as dist
 from .client import Answer, CatalogueError, Client, OfflineMiss, Service
 from .distance import Distance
 from .matching import separation_arcsec
-from .services import SIMBAD, _cds, _num, parse_tap_json, parse_vizier_tsv
+from .services import SIMBAD, _cds, _num, parse_skyserver, parse_tap_json, parse_vizier_tsv
 
 GALAXY, QUASAR, NEBULA, CLUSTER, STAR, OTHER = "galaxy", "quasar", "nebula", "cluster", "star", "other"
 DARK_NEBULA = "Dark nebula"
@@ -73,6 +73,12 @@ FIRST = (LEDA, GLADE, FLOWS, TWOMASS, NGC)  # enough for the galaxies
 SECOND = (REMNANTS, PLANETARIES, GLOBULARS, OPEN_CLUSTERS, SHARPLESS, REFLECTION, BARNARD, DARK, BRIGHT, BRIGHT_STARS, STARS)
 GALAXY_SOURCES = (LEDA, GLADE)
 SIMBAD_FIELD = Service("deepsky.simbad", SIMBAD.name, SIMBAD.urls)
+SKYSERVER = ("https://skyserver.sdss.org/dr16/SkyServerWS/SearchTools/SqlSearch",)  # VizieR's copy needs minutes for one field
+SDSS = Service("deepsky.sdss", "SDSS DR16", SKYSERVER)
+SDSS_COLOURS = Service("deepsky.sdsscolours", "SDSS DR16 (colours)", SKYSERVER)
+SDSS_REACH = 6.0  # arcsec between the places in two catalogues
+COLOURS_FROM = 0.1  # redshift: nearer ones that SDSS estimates from colours are often wrong by more than half, see docs/METHODS.md
+TOO_NEAR = "It is so near that its own motion hides the effect of distance on its light."
 
 
 @dataclass(slots=True)
@@ -159,6 +165,29 @@ def _params(s: Source, ra: float, dec: float, radius: float) -> dict[str, str]:
     return p | dict(s.extra)
 
 
+def star_question(ra: float, dec: float, radius: float) -> dict[str, str]:
+    """What Gaia is asked about a field. The same words find the saved answer again."""
+    return _params(STARS, *rounded_field(ra, dec, radius))
+
+
+def sdss_questions(ra: float, dec: float, radius: float) -> tuple[str, str]:
+    """For the measured redshifts, nearest galaxies first, and for those estimated from colours, brightest first."""
+    low, high = max(-90.0, dec - radius), min(90.0, dec + radius)
+    wide = 180.0 if max(abs(low), abs(high)) > 89 else radius / math.cos(math.radians(max(abs(low), abs(high))))
+    a, b = (ra - wide) % 360, (ra + wide) % 360
+
+    def box(t: str) -> str:
+        across = "" if wide >= 180 else f"{t}.ra BETWEEN {a:.3f} AND {b:.3f} AND " if a < b else f"({t}.ra >= {a:.3f} OR {t}.ra <= {b:.3f}) AND "
+        return f"{across}{t}.dec BETWEEN {low:.3f} AND {high:.3f}"
+
+    faintest = 19.0 if radius <= 1 else 17.5
+    return (
+        f"SELECT TOP {LIMIT} s.ra, s.dec, s.z, s.zErr FROM SpecObj AS s WHERE {box('s')} AND s.class = 'GALAXY' AND s.zWarning = 0 ORDER BY s.z",
+        f"SELECT TOP {LIMIT} p.ra, p.dec, z.z, z.zErr FROM PhotoPrimary AS p JOIN Photoz AS z ON z.objID = p.objID WHERE {box('p')} "
+        f"AND p.type = 3 AND p.r < {faintest:g} AND z.photoErrorClass = 1 ORDER BY p.r",
+    )
+
+
 class Survey:
     """Asks the catalogues about one field, one after another, and puts the answers together."""
 
@@ -170,7 +199,7 @@ class Survey:
 
     def ask(self, step: Callable[[str, int, int], None], part: Callable[[Found], None]) -> Found:
         """``part`` is told about the galaxies as soon as they are known, then about everything."""
-        total = len(FIRST) + len(SECOND) + 1
+        total = len(FIRST) + len(SECOND) + 2
         for i, s in enumerate((*FIRST, *SECOND)):
             step(s.name, i, total)
             self._one(s)
@@ -179,6 +208,9 @@ class Survey:
         if self.rows.get(REMNANTS.key):  # their distances are listed by name, not by place
             self._note(REMNANT_DISTANCES, lambda: self.client.fetch(
                 REMNANT_DISTANCES.service, {"-source": REMNANT_DISTANCES.table, "-out": REMNANT_DISTANCES.columns, "-out.max": "1000"}, parse_vizier_tsv))  # fmt: skip
+        step(SDSS.name, total - 2, total)
+        for service, query in zip((SDSS, SDSS_COLOURS), sdss_questions(*self.field), strict=True):
+            self._sdss(service, query)
         part(self.merged())
         step(SIMBAD.name, total - 1, total)
         self._simbad()
@@ -206,6 +238,14 @@ class Survey:
         self.found.stale |= a.stale
         if len(a.payload) >= limit:
             self.found.cut.append(name)
+
+    def _sdss(self, service: Service, query: str) -> None:
+        try:
+            self._keep(service.key, service.name, self.client.fetch(service, {"cmd": query, "format": "json"}, parse_skyserver), LIMIT)
+        except OfflineMiss:
+            self.found.problems[service.name] = "not looked up yet, and online lookups are off"
+        except CatalogueError as exc:
+            self.found.problems[service.name] = str(exc)
 
     def _simbad(self) -> None:
         ra, dec, radius = self.field
@@ -363,7 +403,7 @@ def _galaxies(rows: dict[str, Rows]) -> list[Thing]:
             if d is None and z is not None:
                 t.no_distance = (
                     "Its redshift was only estimated from its colours, which is too uncertain at this distance." if guess
-                    else "It is so near that its own motion hides the effect of distance on its light."
+                    else TOO_NEAR
                 )  # fmt: skip
             t.distance = dist.better(t.distance, d)
         t.credit(GLADE.name)
@@ -614,6 +654,34 @@ def _simbad(rows: Rows, galaxies: list[Thing], others: list[Thing]) -> None:
         g.credit(SIMBAD.name)
 
 
+def _sdss(rows: dict[str, Rows], galaxies: list[Thing]) -> None:
+    """A measured redshift for galaxies without one, and an estimate from colours for those without any distance. No galaxy is added."""
+    index = Index([t for t in galaxies if t.kind == GALAXY])
+    for service, colours in ((SDSS, False), (SDSS_COLOURS, True)):
+        nearest: dict[int, tuple[float, Thing, dict[str, Any]]] = {}
+        for r in rows.get(service.key, ()):
+            at = _place(r, "ra", "dec")
+            for gap, t in index.near(*at, SDSS_REACH)[:1] if at else ():
+                if id(t) not in nearest or gap < nearest[id(t)][0]:
+                    nearest[id(t)] = (gap, t, r)
+        for _, t, r in nearest.values():
+            z, e = _num(r.get("z")), _num(r.get("zErr"))
+            if z is None or e is None or e < 0 or (t.distance is not None and (colours or t.distance.kind != dist.COLOURS)):
+                continue
+            if colours:
+                if z < COLOURS_FROM or t.no_distance == TOO_NEAR or (t.z is not None and abs(z - t.z) > 2 * e):
+                    continue  # too rough there, or another catalogue says something else
+            else:
+                z = dist.seen_from_rest(z, t.ra, t.dec)
+            t.distance = dist.from_redshift(z, e, colours, SDSS.name)
+            if t.distance is None:
+                if colours:
+                    continue
+                t.no_distance = TOO_NEAR
+            t.z = z
+            t.credit(SDSS.name)
+
+
 def _simbad_name(name: str) -> str:
     n = _text(name).removeprefix("NAME ")
     return re.sub(r"^M\s+(\d)", r"M \1", n)
@@ -686,6 +754,7 @@ def merge(rows: dict[str, Rows]) -> list[Thing]:
     others = [*_nebulae(rows), *_clusters(rows)]
     _ngc(rows.get(NGC.key, []), galaxies, others)
     _simbad(rows.get("simbad", []), galaxies, others)
+    _sdss(rows, galaxies)
     once: list[Thing] = []
     for t in others:  # a name that was added late can show that two entries are one
         _join(once, t)

@@ -23,7 +23,7 @@ class Settings:
     # Network
     online_enabled: bool = False  # catalogue lookups are strictly opt-in
     catalogue_cache_days: int = 30
-    auto_identify: bool = True  # look new variable stars and transits up after an analysis, when lookups are allowed
+    auto_identify: bool = True  # look new variable stars, transits and moving objects up after an analysis, when lookups are allowed
     weather_enabled: bool = False  # the cloud forecast on the Tonight page; it sends the rounded place, so it is asked for by itself
     update_checks: bool = False  # look for a new version at every start; separate from the lookups above
     update_asked: bool = False

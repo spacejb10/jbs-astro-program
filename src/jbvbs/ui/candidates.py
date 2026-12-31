@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 
 from ..core.models import Candidate, Category, Exposure, Measurement, Run, Sighting, Status
 from ..reporting import identity as idn
-from ..reporting.content import INTEREST, by_interest
+from ..reporting.content import INTEREST, surest_first
 from ..worker.jobs import CatalogueJob
 from . import exports, kit, names, theme
 from . import format as fmt
@@ -348,7 +348,7 @@ class CandidatesPage(Page):
             newest = {r.engine: r.id for r in reversed(done)}
             trails = next((r for r in done if r.engine == "satellite"), None)
             return Loaded(
-                by_interest(store.candidates(ds)), {e.id: e for e in exposures if e.id is not None}, bool(done), newest,
+                surest_first(store.candidates(ds)), {e.id: e for e in exposures if e.id is not None}, bool(done), newest,
                 uncertain_lines(trails) if trails else [],
                 next((w for w in trails.warnings if "unlikely number" in w), "") if trails else "",
             )  # fmt: skip

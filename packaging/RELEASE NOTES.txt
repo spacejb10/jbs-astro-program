@@ -1,3 +1,24 @@
+JB's Astro Program 2.3.0
+========================
+31 December 2026.
+- Lunar, "My photo": open your own photo of the Moon. The app finds which part it shows, names the craters, and measures how high their rims
+  are from the shadows. Thin crescents and phone photos at the eyepiece have not been tried.
+- Solar, "My photo": open your own photo of the Sun. The app finds the sunspots and names them. Type the date, or let it be worked out from
+  where the spots are. Never point anything at the Sun without a proper solar filter on the front.
+- Asteroids: "Show it moving" plays a found asteroid with the stars held still, and saves it as a GIF with its name and speed. The name is
+  a possible match from a catalogue, not a proof.
+- Asteroids: the analysis now finds missing sky positions and checks for known asteroids by itself, so there is no need to click "Check
+  catalogues" for each one. The check needs online lookups to be allowed in Settings. Both can be switched off in the options of Moving objects.
+- Asteroids: a match with a known asteroid now says how big it is and how far away it was. Most sizes are estimates from the brightness.
+- Asteroids: the search for faint ones is as thorough on a computer with little free memory, and hot pixels are rejected more strictly.
+- Then and now: stars that have moved since the old photo are marked.
+- Deep Sky: better distances for many galaxies, from the Sloan survey (SDSS DR16).
+- Exoplanet transits: dips made by a single exposure or by passing cloud are now rated low.
+- Candidates: the surest findings come first, whatever kind they are.
+- For fun: minstfarlig mode, the last switch in Settings, Application. It never touches your pictures or results.
+- Installing it over an older version keeps your data.
+
+
 JB's Astro Program 2.2.5
 ========================
 31 December 2026.

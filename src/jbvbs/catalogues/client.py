@@ -66,6 +66,7 @@ class Service:
     absent: tuple[int, ...] | None = None  # set for a service that sends files: the statuses that mean "no such file"
     part: str = ""  # only these bytes of the file, as in the Range header, for example "bytes=0-99,200-299"
     pause: float | None = None  # seconds between two requests, MIN_INTERVAL_S if not set; shorter only for small pieces of files made to be read so
+    attempts: int | None = None  # for a service that is often busy for a moment only: asked this often, and again for the next question
 
 
 @dataclass(slots=True)
@@ -169,12 +170,13 @@ class Client:
                 problems.append(f"{host}: {self._down[host]}")
                 continue
             problem, refused, host_is_fine = "", False, False
-            for attempt in range(MAX_ATTEMPTS):
+            tries = service.attempts or MAX_ATTEMPTS
+            for attempt in range(tries):
                 try:
                     reply = self._get(url, host, params, service)
                 except TransportError as exc:
                     problem = str(exc)
-                    if attempt + 1 < MAX_ATTEMPTS:
+                    if attempt + 1 < tries:
                         self._pause(RETRY_WAIT_S)
                     continue
                 if service.absent is not None and reply.status in (200, *((206,) if service.part else ()), *service.absent):
@@ -187,8 +189,8 @@ class Client:
                     try:
                         return parse(reply.text if reply.status == 200 else "")
                     except Busy as exc:
-                        problem = str(exc)
-                        if attempt + 1 < MAX_ATTEMPTS:
+                        problem, host_is_fine = str(exc), service.attempts is not None
+                        if attempt + 1 < tries:
                             self._pause(RETRY_WAIT_S)
                         continue
                     except (ValueError, KeyError, TypeError, IndexError) as exc:
@@ -203,12 +205,12 @@ class Client:
                 if reply.status == 429:
                     wait = reply.retry_after if reply.retry_after is not None else MAX_WAIT_S
                     problem = "the service asked for fewer requests"
-                    if wait > MAX_WAIT_S or attempt + 1 == MAX_ATTEMPTS:
+                    if wait > MAX_WAIT_S or attempt + 1 == tries:
                         refused = True
                         break
                     self._pause(wait)
                 elif reply.status >= 500:
-                    if attempt + 1 < MAX_ATTEMPTS:
+                    if attempt + 1 < tries:
                         self._pause(RETRY_WAIT_S)
                 else:
                     host_is_fine = reply.status in (400, 422)  # it disliked this question, not every question

@@ -39,7 +39,7 @@ from ..core import paths
 from ..core.models import Status
 from ..core.settings import Settings
 from ..core.store import Store
-from . import background, icons, kit, registry, theme
+from . import background, clouds, icons, kit, registry, theme
 from .activity import ActivityBar
 from .context import AppContext
 from .finder import Finder
@@ -466,4 +466,5 @@ class MainWindow(QMainWindow):
         else:
             self.resize(min(1500, int(area.width() * 0.85)), min(950, int(area.height() * 0.88)))
             self.show()
+        clouds.as_left(self)
         self.stack.setFocus()  # otherwise Qt focuses the first page button

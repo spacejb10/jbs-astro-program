@@ -26,10 +26,11 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QToolButton, QWidget
 
 from ..lunar import best, places, relief
+from ..lunar import drawing as moon_globe
+from ..lunar.drawing import Light, View
 from ..lunar.places import APOLLO, CRATER, MOUNTAIN, SATELLITE, SEAS, Place
-from . import icons, moon_globe, theme
+from . import icons, theme
 from .background import Latest, run
-from .moon_globe import Light, View
 from .palettes import PLANETS
 from .planet_view import BINOCULARS, BOTTOM, LEFT, MIRRORED, RIGHT, SETTLES, TOP, UPSIDE_DOWN, SkyView
 from .widgets import row, tool
@@ -85,6 +86,7 @@ class MoonView(SkyView):
         self.level = False  # turned as it stands over the horizon
         self.x = self.y = 0.0
         self.zoom = 1.0
+        self.closest = CLOSEST
         self.chosen: Place | None = None
         self.wanted: Sequence[Place] | None = None  # only these names, or None for whatever there is room for
         self.show_names = self.show_landings = True
@@ -135,7 +137,7 @@ class MoonView(SkyView):
         if place is not None and close and self.light is not None:
             self.x, self.y, _ = moon_globe.on_disc(place.lat, place.lon, self.light)
             size = max(place.size, 25.0) / 1737.4
-            self.zoom = min(max(0.28 * min(self.width(), self.height()) / size, self.fit_radius() * 1.6), CLOSEST) / self.fit_radius()
+            self.zoom = min(max(0.28 * min(self.width(), self.height()) / size, self.fit_radius() * 1.6), self.closest) / self.fit_radius()
             self._moved()
         self.update()
 
@@ -143,7 +145,7 @@ class MoonView(SkyView):
         """Goes to a place so that this many kilometres fill about half of the picture."""
         if self.light is not None:
             self.x, self.y, _ = moon_globe.on_disc(lat, lon, self.light)
-            self.zoom = min(max(0.5 * min(self.width(), self.height()) * 1737.4 / km, self.fit_radius()), CLOSEST) / self.fit_radius()
+            self.zoom = min(max(0.5 * min(self.width(), self.height()) * 1737.4 / km, self.fit_radius()), self.closest) / self.fit_radius()
             self._moved()
 
     def whole(self) -> None:
@@ -155,7 +157,7 @@ class MoonView(SkyView):
         """Zooms so that what lies under ``at`` stays there."""
         c = at or self.middle()
         before = self.view().to_disc(c.x(), c.y(), self.width(), self.height())
-        self.zoom = min(max(self.zoom * k, 1.0), CLOSEST / self.fit_radius())
+        self.zoom = min(max(self.zoom * k, 1.0), self.closest / self.fit_radius())
         after = self.view().to_disc(c.x(), c.y(), self.width(), self.height())
         self.x += before[0] - after[0]
         self.y += before[1] - after[1]
@@ -470,7 +472,7 @@ class MoonView(SkyView):
         super().resizeEvent(event)
         self.buttons.adjustSize()
         self.buttons.move(self.width() - self.buttons.width() - 8, self.height() - self.buttons.height() - 8)
-        self.zoom = min(self.zoom, CLOSEST / self.fit_radius())
+        self.zoom = min(self.zoom, self.closest / self.fit_radius())
         self._moved()
 
     def wheelEvent(self, event: Any) -> None:

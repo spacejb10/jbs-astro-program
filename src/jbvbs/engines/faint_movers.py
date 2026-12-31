@@ -15,6 +15,7 @@ import base64
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 from scipy.ndimage import binary_dilation, gaussian_filter, map_coordinates
@@ -45,6 +46,7 @@ class Maps:
     t: np.ndarray  # minutes from the middle of the session
     step: int  # analysis pixels per grid pixel
     width: float  # of a star, in grid pixels
+    strip: int = 0  # rows added up at a time, 0 for all: with little memory the maps lie in a file and are read piece by piece
 
     @property
     def total(self) -> float:
@@ -125,6 +127,19 @@ def snr_map(image: np.ndarray, mean: np.ndarray, noise: np.ndarray, blocked: np.
     return np.clip(out, -CLIP, CLIP, out=out)
 
 
+def strip_rows(shape: tuple[int, int], n: int, free: float) -> int:
+    """Rows of ``n`` maps of this shape that fit into the free memory together, or 0 if all of them do."""
+    room = max(1e8, min(MEMORY, 0.4 * free))
+    rows = int(room / (shape[1] * 2 * n))
+    return 0 if rows >= shape[0] else max(1, rows)
+
+
+def shelf(path: Path, n: int, shape: tuple[int, int]) -> list[np.ndarray]:
+    """Room for ``n`` maps in a file."""
+    whole = np.memmap(path, np.int16, "w+", shape=(n, *shape))
+    return list(whole)
+
+
 def blocked_by_stars(mean: np.ndarray, noise: float, count: np.ndarray, n: int) -> np.ndarray:
     """Where the fixed sky is so bright that what remains of it would imitate something."""
     return binary_dilation(mean > 12 * noise, iterations=2) | ~np.isfinite(mean) | (count < 0.5 * n)
@@ -169,7 +184,27 @@ def scan(
     m: Maps, t: np.ndarray, slow: float, fast: float, check: Callable[[], None], progress: Callable[[float], None]
 ) -> tuple[np.ndarray, int]:
     """Rows of (sum in sigma, x, y, vx, vy) in grid pixels, and how many motions were tried."""
-    n = len(m.z)
+    h = m.z[0].shape[0]
+    # A path leaves its row by this much at most. The strips overlap by it, and each only answers for its own rows.
+    reach = math.ceil(1.1 * fast * float(np.abs(t).max())) + 3
+    if not m.strip or m.strip >= h:
+        return _scan(m.z, m, t, slow, fast, check, progress)
+    core = max(m.strip - 2 * reach, reach, 32)
+    begins = list(range(0, h, core))
+    parts, count = [], 0
+    for k, a in enumerate(begins):
+        low, high = max(0, a - reach), min(h, a + core + reach)
+        rows, count = _scan([np.array(z[low:high]) for z in m.z], m, t, slow, fast, check, lambda f, k=k: progress((k + f) / len(begins)))
+        rows[:, 2] += low
+        parts.append(rows[(rows[:, 2] >= a) & (rows[:, 2] < a + core)])
+    merged = np.concatenate(parts)
+    return merged[np.argsort(-merged[:, 0], kind="stable")], count
+
+
+def _scan(
+    z: list[np.ndarray], m: Maps, t: np.ndarray, slow: float, fast: float, check: Callable[[], None], progress: Callable[[float], None]
+) -> tuple[np.ndarray, int]:
+    n = len(z)
     order = np.argsort(t)
     size = max(2, round(math.sqrt(n)))
     groups = [g for g in np.array_split(order, math.ceil(n / size)) if len(g)]
@@ -180,7 +215,7 @@ def scan(
     rough = max(1, min(12, int(0.8 * arc / max(longest, 1e-9))))
     cells = motions(slow, fast, fine, rough)
     limit = np.int16(min(32767, LOOK_AT * m.total / m.unit))
-    h, w = m.z[0].shape
+    h, w = z[0].shape
     done = [0]
 
     def one(cell: tuple[float, float, np.ndarray]) -> np.ndarray:
@@ -190,7 +225,7 @@ def scan(
         for g, at in zip(groups, middles, strict=True):
             s = np.zeros((h, w), np.int16)
             for i in g:
-                _add(s, m.z[i], round(cx * (t[i] - at)), round(cy * (t[i] - at)))
+                _add(s, z[i], round(cx * (t[i] - at)), round(cy * (t[i] - at)))
             sums.append(s)
         found = []
         out = np.empty((h, w), np.int16)

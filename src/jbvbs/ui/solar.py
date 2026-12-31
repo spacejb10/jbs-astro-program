@@ -40,6 +40,7 @@ from .registry import PageEntry
 from .rows import RowColumn, RowsModel
 from .sky_events import LOCAL, UTC_TIME, moment, when_text
 from .sky_lists import now_jd
+from .sun_mine import MySun
 from .widgets import (
     Columns,
     KeyValues,
@@ -54,8 +55,9 @@ from .widgets import (
     row,
 )
 
+MINE = "mine"  # the user's own photo
 NOW, SPOTS, ACTIVITY, TODAY, ECLIPSES, STATION = "now", "spots", "activity", "today", "eclipses", "station"
-CHIPS = [(NOW, "Sun now"), (SPOTS, "Sunspots"), (ACTIVITY, "Activity"), (TODAY, "Today"), (ECLIPSES, "Eclipses"), (STATION, "ISS transits")]
+CHIPS = [(NOW, "Sun now"), (SPOTS, "Sunspots"), (MINE, "My photo"), (ACTIVITY, "Activity"), (TODAY, "Today"), (ECLIPSES, "Eclipses"), (STATION, "ISS transits")]
 SAFETY = ("Never look at the Sun, or point a telescope, binoculars or a camera at it, without a proper solar filter on the front. "
           "One glimpse can blind you.")  # fmt: skip
 YEARS = 20
@@ -200,7 +202,7 @@ class SolarPage(Page):
         self.time.moved.connect(self._draw)
         self.stack = QStackedWidget()
         self.stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
-        self.pages = {NOW: self._build_now(), SPOTS: self._build_spots(), ACTIVITY: self._build_activity(), TODAY: self._build_today(),
+        self.pages = {NOW: self._build_now(), SPOTS: self._build_spots(), MINE: MySun(ctx), ACTIVITY: self._build_activity(), TODAY: self._build_today(),
                       ECLIPSES: self._build_eclipses(), STATION: self._build_station()}  # fmt: skip
         for w in self.pages.values():
             self.stack.addWidget(w)
@@ -437,7 +439,7 @@ class SolarPage(Page):
 
     # ---- data from the internet ------------------------------------------------------------------
     def _keys(self) -> tuple[str, ...]:
-        return {NOW: (self.kind.key, "regions"), SPOTS: ("regions",), ACTIVITY: online.ACTIVITY, TODAY: ("regions",), ECLIPSES: (), STATION: (STATION,)}[self.chips.key]
+        return {NOW: (self.kind.key, "regions"), SPOTS: ("regions",), MINE: (), ACTIVITY: online.ACTIVITY, TODAY: ("regions",), ECLIPSES: (), STATION: (STATION,)}[self.chips.key]
 
     def _load(self) -> None:
         """The saved copies, whatever their age: each is shown with it."""
@@ -563,7 +565,7 @@ class SolarPage(Page):
 
     # ---- filling ---------------------------------------------------------------------------------
     def _fill(self) -> None:
-        {NOW: self._draw, SPOTS: self._fill_spots, ACTIVITY: self._fill_activity, TODAY: self._fill_today, ECLIPSES: self._fill_eclipses, STATION: self._fill_station}[self.chips.key]()
+        {NOW: self._draw, SPOTS: self._fill_spots, MINE: lambda: None, ACTIVITY: self._fill_activity, TODAY: self._fill_today, ECLIPSES: self._fill_eclipses, STATION: self._fill_station}[self.chips.key]()
         self._say()
 
     def _groups(self, jd: float) -> list[GroupRow]:
@@ -852,7 +854,7 @@ class SolarPage(Page):
 
     def _say(self) -> None:
         zone = "UTC" if self.system.key == UTC_TIME else "local time of this computer"
-        source = {NOW: "Picture: courtesy of NASA/SDO and the AIA, EVE and HMI science teams. Groups: NOAA SWPC.", SPOTS: "Data: NOAA SWPC.", ACTIVITY: "Data: NOAA SWPC.",
+        source = {NOW: "Picture: courtesy of NASA/SDO and the AIA, EVE and HMI science teams. Groups: NOAA SWPC.", SPOTS: "Data: NOAA SWPC.", MINE: "Lists of sunspot groups: Greenwich, US Air Force and NOAA, collected by David Hathaway.", ACTIVITY: "Data: NOAA SWPC.",
                   STATION: "Orbit: CelesTrak. Transits calculated on this computer."}.get(self.chips.key, "Calculated on this computer, not measured.")  # fmt: skip
         self.status.setText(f"{source} Times in {zone}.")
         self.status.setToolTip(plain_tip(self.status.text()))
@@ -861,6 +863,7 @@ class SolarPage(Page):
         inform(self, "Credits",
                "Pictures of the Sun: courtesy of NASA/SDO and the AIA, EVE, and HMI science teams. Not copyrighted. https://sdo.gsfc.nasa.gov\n\n"
                "Sunspot groups, X-rays, flares, solar wind, magnetic storms and aurora: NOAA Space Weather Prediction Center. Public domain. https://www.swpc.noaa.gov\n\n"
+               "Daily lists of sunspot groups since 1874, for your own photos: Royal Greenwich Observatory, US Air Force and NOAA, collected and corrected by David Hathaway. https://solarcyclescience.com\n\n"
                "Orbit of the space station: CelesTrak, from data of the US Space Force. https://celestrak.org\n\n"
                "Carrying the orbit forward: sgp4 for Python by Brandon Rhodes, after Vallado and others. MIT licence.\n\n"
                "None of these organisations has checked or endorsed this application.")  # fmt: skip

@@ -155,7 +155,7 @@ Needs at least 15 exposures.
 | Search for repeating dips | on |
 | Shortest period (days) | 0.4 |
 
-## Moving objects (version 1.4)
+## Moving objects (version 1.5)
 
 Every star that belongs to the fixed sky is removed from the list of detections in each exposure, together with sensor defects and the surroundings of saturated stars. The module then looks for detections in different exposures that lie on one straight path at one constant speed, using the exposure times. How many are needed depends on how many unexplained detections there are, so that chance alignments are unlikely. Each track is checked for sensor drift, missing detections, brightness and shape.
 
@@ -165,6 +165,17 @@ cannot do it alone. The exposures are then added along every motion up to the li
 limit follows from their number, and must also be 0.3 sigma above the best result of the same search for dark moving spots. Those cannot be real, so they show how high the leftovers of stars reach in these very exposures. A finding must
 be there throughout the night, look like a point and not be fixed to the sensor. Its marks in the single exposures are calculated places, not detections, and there are no MPC lines for it.
 Tried on two sets of exposures: in one nearly all findings were known asteroids, the other gave none, where an earlier version without the control for dark spots gave only false ones. Take those near the limit as noise until seen again.
+
+With little free memory the sums are made in strips from a temporary file of some hundred MB, which is deleted afterwards. They are the same sums. Only when the disk is
+nearly full as well is the grid made coarser, and the result says so.
+
+**Hot pixels.** A defect stays at one place on the sensor and only seems to move because the field drifts. A track is rejected if it stays within 2 px on the sensor, or within a tenth
+of its apparent path up to 5 px, because a blurred defect is not measured at quite the same place every time. In both cases the path must be more than three times as long.
+An asteroid that moves exactly as the field drifts would be lost with them.
+
+**Show it moving.** The Candidates page plays a found object with the stars held still, and saves it as a GIF. The pictures show measured pixels on one brightness scale, with hot pixels filled in from their neighbours: a pixel four times higher than the brightest one around it, which a star never makes. If the object
+is fainter than 5 sigma in one exposure, neighbouring ones are averaged, and each picture says how many. From four exposures on, a value far above all others at its place is left out
+of the average, as hot pixels and cosmic rays are. The circle is the calculated place on the straight path. The name comes from the catalogue check, only if a single known object fits, and as a possible match.
 
 Needs at least 4 exposures, for fainter objects 10.
 
@@ -307,6 +318,14 @@ The same objects and points as on the Tonight page. An object must stay above th
 remnants count as dual-band or narrowband targets, since most of their light is in a few colours; everything else is broadband. How much moonlight such a filter keeps out is a rule of thumb.
 The size of the picture comes from pixel size, picture size and focal length in the user's exposures, or from a camera in the list and a focal length. Mosaics overlap by 15 %.
 
+## Distances of galaxies from SDSS
+Many galaxies of GLADE+ have only a redshift estimated from colours, or none. The Sloan Digital Sky Survey (data release 16, about a third of the sky) is asked for the field. Its place and that of the
+galaxy must agree within 6 arcseconds. A redshift measured in the galaxy's spectrum, without a warning by SDSS, replaces an estimate and fills gaps. It is freed from the Sun's own motion.
+Distances measured without the redshift, and other measured redshifts, stay. A galaxy so near that its own motion hides the distance loses its estimate and says so: near M 101 these were mostly
+parts of M 101 itself. An SDSS estimate from colours is used only where there is no distance at all, from redshift 0.1 on, and not if it contradicts another estimate.
+Why 0.1: compared with measured redshifts, 71 of 75 such estimates between 0.05 and 0.08 were wrong by more than half in the Coma cluster, and 12 of 101 in two ordinary fields; from 0.12 on it was 4 of 426
+in all fields. Asked without SDSS: nothing changes.
+
 ## Then and now
 
 The old picture is a scanned photographic plate of the Digitized Sky Survey, the oldest there is for the place, mostly from the 1950s. It is redrawn on the user's picture with both sky positions, then
@@ -317,16 +336,55 @@ colours with another telescope, so a change of brightness means nothing.
 same night. There was no green plate: green is the mean of the two. Each plate has its own black and white level, so the colours show differences within the picture and are not
 calibrated. Marks that show in one colour only are often faults of a plate, or something that was there during one of the two exposures. Without a blue plate the picture stays black and white.
 
+**Stars that moved.** Gaia lists which stars of the field move, and how fast. For the date of the plate and the date of your picture this gives two places for each. A star is marked only
+if something was found within 2.5 arcseconds of both (for bright, burnt-in stars within a quarter of their width), the step between the two places found agrees with the expected one, and nothing
+stands still at either place. The step shown is measured between the two pictures; the speed is Gaia's. Steps under 3 arcseconds, or under four times the scatter of the other stars, are left out.
+Tried on three real pairs: plates of 1950 and 1997 around Groombridge 1830 (11 of 17 stars found, that star by 333 arcseconds, 332 expected), plates of 1950 and 1991 around Barnard's star (2 of 4),
+and one amateur picture against a plate of 1951. With the motions turned in 17 wrong directions about 2 of 100 were still "found": so many marks may be chance. The missing ones are mostly
+too faint or blended. In crowded or very wide fields the fast stars are asked for separately; if that fails, faint ones may be missing.
+
 "Save" writes the part in view with the date of the plate and the date of your picture, drawn from the pixels of the file and not from those of the screen: as a GIF, at most
 1600 pixels long and with 256 colours per picture, or as two PNG pictures, at most 3000 pixels long and with all colours. The plate itself has about 1 to 1.7 arcseconds per pixel.
 The date of your picture is the date of observation in the file, or the one the camera wrote into a photo. Without either it is the oldest date of the file itself, which may be
 the day of processing; the window says so. A date you type replaces all of them, and is kept for that picture. No file is changed.
 
+## Sunspots in the user's own photo (Solar, My photo)
+The edge is the circle on which the light falls most steeply, measured in ratios; at least 80 % of it must be found. The darker edge and thin cloud are divided out. A spot is at
+least 5 % and 6 times the grain darker than its surroundings; spots within 7 degrees on the Sun are one group. Sizes are corrected for the slanted view. Blur and cloud make them too small.
+A photo does not say where north is, or whether it is mirrored, so it is turned and mirrored until the groups agree best with the list of that day. Names are given only if the
+agreement is at least 0.35 (of 1) and no other position that is about as good gives other names. With one or two groups this often fails, and no name is given.
+**The date from the spots:** every day of the chosen years is compared in the same way, at four hours. It is a calculated suggestion, never a reading: one day is offered alone only with
+three groups, an agreement of 0.6 and 0.12 more than the next day; otherwise up to four days are listed.
+Tried on nine NASA pictures from 2016 to 2026, turned and partly mirrored, and one amateur frame through cloud, against 11 years of lists: the right day came first every time, but
+only three times clearly enough to be offered alone. **Not tried:** photos before 2016, Greenwich lists, hydrogen-alpha pictures, more than 11 years at once.
+
+## The user's own Moon photo (Lunar, My photo)
+
+The round edge gives a first circle. The picture is turned and mirrored until its ground agrees with NASA's map, and the five likeliest ways are tried. Then many small
+pieces are matched one by one with the map as it would be lit, in three rounds: tilt held, tilt gently free, tilt free. The fit gives place, size, turn, mirroring and
+libration, so no date is needed. A photo is refused when fewer than 25 pieces, or less than 60 % of them, agree. The round edge, or part of it, has to be in the picture.
+
+Where the Sun stood: the zone where it is 5 to 30 degrees high is drawn from NASA's heights for several positions and several amounts of blur, and compared with the photo.
+Without clear shadows the answer is "not known", and no heights are given.
+
+Heights: along three lines through each crater, away from the Sun, the ends of the shadow are taken where the light is half way between shadow and ground.
+With the shadow s (an angle at the Moon's centre) and the Sun's height a at its end, the rim stands R (cos a / cos(a + s) - 1) above that end. Only shadows at least
+10 pixels long, darker than 36 % of the ground beside them, and under a Sun of 2.5 to 12 degrees count. The error holds 1 degree for the Sun, 1.5 pixels for the length,
+8 % and the spread of the lines; results with more than 40 % are left out. NASA's height between the same two places is shown beside it.
+
+Tried on 2026-12-31: of seven NASA photos from the Space Station with nothing but the Moon in them six were recognised, and each was best matched by the day on which it was
+taken, or was in good agreement with it. One, overexposed, was refused, and so were the photos in which the Earth fills most of the picture, and pictures of the Sun. These
+photos are too small for heights. Weaker shadows, or a higher Sun, give heights up to twice too large, and are left out for that reason. Not tried: thin crescents, and photos
+through a phone at the eyepiece.
+
+A time in the file is checked against the tilt (within 2 degrees) and the Sun (within 5 degrees). If it does not fit, the nearest time that does within 15 days is named.
+
 ## Known limits
 
 - **Variable stars:** a slow real change that follows airmass or sensor position closely is rated low, because it cannot be told apart.
 - **Transits:** only the strongest dip of each star is reported. The repeating search covers the 30 best stars. A dip seen once is never
-  rated above medium. The shape is a trapezoid without limb darkening, so the planet-to-star size is approximate.
+  rated above medium. It is rated low when one exposure makes more than a fifth of it, or when the star's brightness scatters at least twice as
+  much during the dip as outside it, as with passing cloud (more than twice with few exposures, where chance does more). Both limits were chosen on five dips only, two of them of known planets. The shape is a trapezoid without limb darkening, so the planet-to-star size is approximate.
 - **Satellites:** curved, very short or strongly defocused trails can be missed, and so can trails almost exactly along sensor rows or
   columns. A name is only a possible match, and only for satellites with a public orbit. Weak lines over a nebula or galaxy are not listed when too few frames can decide:
   "Show uncertain ones" on the Candidates page shows them.
@@ -342,6 +400,8 @@ the day of processing; the window says so. A date you type replaces all of them,
   neither in common it may be listed under a new number.
 - **Memory:** combining 26-megapixel mono frames needs about 1 GB of free memory, colour frames about 0.3 GB.
 - **Graphics card:** not used. There is no measured benefit yet.
+- **Size of a known asteroid:** the measured diameter in the NASA/JPL Small-Body Database, or else D = 1329 km / sqrt(p) x 10^(-H/5) from its absolute
+  magnitude H, for reflecting p = 5 % to 25 % of the light. The distance is the one SkyBoT calculates for the time of the exposure.
 - **Catalogues:** Gaia, VSX, SkyBoT and the lists of the NASA Exoplanet Archive were tried against the live services. SIMBAD answered
   single questions during development but was out of order when the finished lookup was tried. No match is never proof that an object is new.
 - **Transit comparison and overlay:** checked with arithmetic only. No real transit has been compared yet.

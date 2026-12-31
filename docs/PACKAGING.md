@@ -107,6 +107,11 @@ real exposures; it now also checks the C library). Installing, updating and unin
 **2.0.0 (29 December 2026, same laptop):** 314 MB, installer 129 MB; self-test passed with a PATH without Python (nine checks, 17 pages, four
 real exposures). Installing, updating and uninstalling were not repeated, and a complete update from inside the application was not tried.
 
+**2.3.0 (31 December 2026, same laptop):** 339 MB, installer 150 MB; self-test passed with a PATH without Python (10 checks, four real exposures).
+Installing, updating and uninstalling were not repeated.
+
+**2.2.5 (31 December 2026, same laptop):** as 2.2.1 below, self-test passed (9 checks).
+
 **2.2.4 (30 December 2026, same laptop):** as 2.2.1 below, self-test passed (9 checks).
 
 **2.2.3 (30 December 2026, same laptop):** as 2.2.1 below, self-test passed (9 checks).

@@ -75,6 +75,11 @@ under Solar, three dots, Credits. None of these organisations has checked or end
 - Not copyrighted; use for non-commercial purposes and public education is encouraged ([data rules](https://sdo.gsfc.nasa.gov/data/rules.php)).
 - Shown unchanged, with the numbers of the sunspot groups drawn over them.
 
+## Daily lists of sunspot groups since 1874
+- Royal Greenwich Observatory (until 1976), US Air Force and NOAA, collected and corrected by David Hathaway, https://solarcyclescience.com/activeregions.html
+- NOAA's daily Solar Region Summary since 1996, kept by NOAA NCEI. Public domain.
+- Fetched when a photo of the Sun is opened under Solar, My photo. Not part of the application.
+
 ## Sunspot groups, X-rays, flares, solar wind, magnetic storms, aurora
 
 - NOAA Space Weather Prediction Center, <https://services.swpc.noaa.gov>. Public domain ([terms](https://www.weather.gov/disclaimer)).
@@ -94,8 +99,16 @@ under Solar, three dots, Credits. None of these organisations has checked or end
 # Test data of the star pages
 
 - `tests/data/tess_*.fits`: shortened light curves of the TESS mission, NASA, from the archive MAST. Public domain.
+- `sun_20240509.jpg`: the Sun on 9 May 2024, courtesy of NASA/SDO and the AIA, EVE, and HMI science teams, made smaller. `sunspot_groups_202405.txt`: David Hathaway's list
+  (solarcyclescience.com). `sunspot_report_20240509.txt`: NOAA.
+- `moon_2024-05-16.jpg` and `moon_2021-06-21.jpg`: the Moon from the International Space Station, NASA photos iss071e081873 and iss065e133389.
+- `stars_that_moved.json`: places of stars measured on two plates of the Digitized Sky Survey (STScI), no pictures, and motions from Gaia DR3 (ESA, DPAC).
 - `gaia_s_cnc.tsv`, `gcvs_rows.tsv`, `vsx_rows.tsv`, `deepsky_*.json`: short excerpts of catalogues, from VizieR (CDS, Strasbourg): Gaia (ESA, DPAC),
   the General Catalogue of Variable Stars, the AAVSO International Variable Star Index and the catalogues named inside.
+
+# SDSS on the Deep Sky page
+Redshifts of galaxies: Sloan Digital Sky Survey, data release 16 (Ahumada et al. 2020), from https://skyserver.sdss.org, fetched when an image is looked up. Funding for the Sloan Digital Sky Survey IV has
+been provided by the Alfred P. Sloan Foundation, the U.S. Department of Energy Office of Science, and the Participating Institutions. www.sdss.org. `tests/data/sdss_m51.json` is a short excerpt.
 
 # Sky pictures on the Deep Sky page
 None of them is part of the app: each is fetched when it is needed and kept on that computer.
@@ -184,3 +197,10 @@ Nothing below is part of the app: each is fetched when the user asks for it, the
 ## Used only in the tests
 - `radio_meteor_250811_070600.wav`: the meteor echo above, unchanged. `radio_hydrogen_dwingeloo.csv`: the first ten spectra of the hydrogen above, with fewer digits.
 - `radio_public.json`, `radio_published.json`: short excerpts of the public lists above and published values to compare with.
+
+# Sizes of known asteroids
+NASA/JPL Small-Body Database (ssd-api.jpl.nasa.gov/sbdb.api), Solar System Dynamics group, Jet Propulsion Laboratory. Asked only when a known asteroid fits.
+
+# minstfarlig mode
+`src/jbvbs/ui/assets/minstfarlig.gif` was made by JB. It shows the game Geometry Dash by RobTop Games, which owns the game and its graphics.
+The licence of this application does not cover those graphics. The application has nothing to do with the game or its maker.

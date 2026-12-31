@@ -9,7 +9,7 @@ import math
 
 import pytest
 
-from jbvbs.catalogues import services
+from jbvbs.catalogues import crossmatch, services
 from jbvbs.catalogues.client import (
     USER_AGENT,
     CatalogueError,
@@ -32,6 +32,7 @@ from jbvbs.catalogues.matching import (
 from jbvbs.core.errors import JbvbsError
 from jbvbs.core.models import Candidate, Category, Evidence, Provenance, Sighting
 from jbvbs.core.settings import Settings
+from jbvbs.ui.names import about_asteroid
 
 VSX_TEXT = (
     "#Table\tB_vsx_vsx:\n"
@@ -123,6 +124,40 @@ def test_skybot_reader():
     (row,) = services.parse_skybot(json.dumps([SKYBOT_ROW]))
     assert row["name"] == "2014 VK28" and row["distance_au"] == pytest.approx(1.60956655534)
     assert separation_arcsec(180.0, 0.5, row["ra"], row["dec"]) == pytest.approx(100.59, abs=0.05)
+
+
+# https://ssd-api.jpl.nasa.gov/sbdb.api?sstr=1&phys-par=1, shortened, and the H of (162760) 2000 WZ108 there
+CERES = {"phys_par": [{"name": "H", "value": "3.34", "sigma": None}, {"name": "diameter", "value": "939.4", "sigma": "0.2"}]}
+SMALL = {"phys_par": [{"name": "H", "value": "16.45", "sigma": None}]}
+
+
+def test_size_reader():
+    assert services.parse_sbdb(json.dumps(CERES)) == {"H": 3.34, "diameter": 939.4, "diameter_error": 0.2}
+    assert services.parse_sbdb('{"message":"specified object was not found"}') == {}
+    low, high = services.size_from_brightness(services.parse_sbdb(json.dumps(SMALL))["H"])
+    assert low == pytest.approx(1.363, abs=0.002) and high == pytest.approx(low * 5**0.5)
+    low, high = services.size_from_brightness(3.34)
+    assert low < 939.4 < high  # Ceres, which reflects 9 %
+
+
+def test_a_match_tells_size_and_distance(store):
+    c, asked = client(store, [Reply(200, '{"flag": -1}'), Reply(200, json.dumps([SKYBOT_ROW])), Reply(200, json.dumps(SMALL))])
+    row = services.parse_skybot(json.dumps([SKYBOT_ROW]))[0]
+    found = crossmatch.match_skybot(c, crossmatch.Target(row["ra"], row["dec"], [2461000.5], 2461000.5, 5.0, None))
+    cand = Candidate(Category.MOVING_OBJECT, "t", "m", "medium", [], [], "k", measurements=found.measurements)
+    assert len(asked) == 3 and found.matched  # the answer without a list was asked for again
+    assert about_asteroid(cand) == (
+        "If this is 2014 VK28, it is roughly 1.4 km to 3.0 km across and was 241 million km from the Earth when you photographed it "
+        "(1.6 times as far as the Sun). Its size has not been measured; this is an estimate from its brightness."
+    )
+
+
+def test_without_a_size_the_match_stays(store):
+    c, _ = client(store, [Reply(200, json.dumps([SKYBOT_ROW])), Reply(404, "")])
+    row = services.parse_skybot(json.dumps([SKYBOT_ROW]))[0]
+    found = crossmatch.match_skybot(c, crossmatch.Target(row["ra"], row["dec"], [2461000.5], 2461000.5, 5.0, None))
+    cand = Candidate(Category.MOVING_OBJECT, "t", "m", "medium", [], [], "k", measurements=found.measurements)
+    assert found.matched and about_asteroid(cand).startswith("If this is 2014 VK28, it was 241 million km")
 
 
 def test_tap_reader():

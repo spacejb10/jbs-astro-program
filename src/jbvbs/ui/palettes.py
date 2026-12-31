@@ -125,7 +125,7 @@ HIGH_CONTRAST = Palette(
 
 # The drawings of the planets: about their natural colours on a dark sky, so the same in every theme.
 PLANETS = {
-    "OLD": "#FFC24A", "INK": "#E9EEF7", "FAINT": "#97A5BB", "SKY": "#05080F", "MOON": "#D9D9D9",
+    "OLD": "#FFC24A", "MOVED": "#FFD24A", "INK": "#E9EEF7", "FAINT": "#97A5BB", "SKY": "#05080F", "MOON": "#D9D9D9",
     "IO": "#F4D14E", "EUROPA": "#9CCBF7", "GANYMEDE": "#F0A070", "CALLISTO": "#C3A6F0",
     "TITAN": "#F0B050", "RHEA": "#9CCBF7", "DIONE": "#9BE0B0", "TETHYS": "#F2A0B8", "ENCELADUS": "#E9EEF7", "MIMAS": "#C3A6F0", "IAPETUS": "#D6C08A",
 }  # fmt: skip

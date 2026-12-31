@@ -69,6 +69,13 @@ def from_redshift(z: float | None, error: float | None = None, colours: bool = F
     return Distance(travel * unit, comoving * unit / (1 + z), share, how, COLOURS if colours else REDSHIFT, z >= FAR)
 
 
+def seen_from_rest(z: float, ra: float, dec: float) -> float:
+    """A redshift as it is measured from the Sun, freed from the Sun's own motion against the cosmic background (Planck 2018: 369.82 km/s)."""
+    a, d, a0, d0 = (math.radians(v) for v in (ra, dec, 167.942, -6.944))
+    towards = math.sin(d) * math.sin(d0) + math.cos(d) * math.cos(d0) * math.cos(a - a0)
+    return (1 + z) * (1 + 369.82 / C * towards) - 1
+
+
 def from_modulus(modulus: float, error: float | None, method: str, z: float | None = None) -> Distance | None:
     """From a published distance modulus: how much fainter things look there than at 10 parsecs."""
     share = None if error is None else error * math.log(10) / 5

@@ -341,6 +341,22 @@ def by_interest(items: Iterable[Candidate]) -> list[Candidate]:
     return sorted(items, key=lambda c: rank.get(c.category, len(rank)))
 
 
+def clearness(c: Candidate) -> tuple[int, float]:
+    """Sorts moving objects of one rating: where a known object fits first, then by signal-to-noise. The same for all others."""
+    if c.category != Category.MOVING_OBJECT:
+        return 0, 0.0
+    known = any(m.name.startswith("Separation from ") for m in c.measurements)
+    total = next((m.value for m in c.measurements if m.name == "Signal-to-noise of the sum"), None)
+    # One seen in single exposures has no such sum, and is clearer than any that needs one.
+    return 0 if known else 1, -float(total) if isinstance(total, (int, float)) else float("-inf")
+
+
+def surest_first(items: Iterable[Candidate]) -> list[Candidate]:
+    """The strongest evidence first, whatever kind it is. Among equals the rare and astronomical kinds come first."""
+    strength = {"high": 0, "medium": 1, "low": 2}
+    return sorted(by_interest(items), key=lambda c: (strength.get(c.quality, 3), INTEREST.index(c.category) if c.category in INTEREST else 99, *clearness(c)))
+
+
 def seen_in(c: Candidate) -> str:
     """Exposures, not positions: a defect map holds many positions in one exposure."""
     if c.extra.get("added_up"):

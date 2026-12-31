@@ -432,7 +432,7 @@ class DeepSkyPage(Page):
             self._banner("none", "warn", "The galaxy catalogues did not answer, so nothing can be said about galaxies in this image. "
                          "That is a problem of those services or of your internet connection.", ("Try again", s.look_up))  # fmt: skip
         elif missing := list(f.problems):
-            galaxy = [n for n in missing if n in [x.name for x in (*ds.GALAXY_SOURCES, ds.FLOWS)]]
+            galaxy = [n for n in missing if n in [x.name for x in (*ds.GALAXY_SOURCES, ds.FLOWS, ds.SDSS, ds.SDSS_COLOURS)]]
             effect = "some galaxies or distances may be missing" if galaxy else "some details, such as distances of nebulae, may be missing"
             names = missing[0] if len(missing) == 1 else f"{', '.join(missing[:-1])} and {missing[-1]}"
             self._banner("some", "info", f"{names} did not answer, so {effect}. The other catalogues did.", ("Try again", s.look_up))
@@ -647,7 +647,7 @@ class DeepSkyPage(Page):
     def _about(self) -> None:
         inform(self, "About Deep Sky", (
             "Names, distances, sizes and brightness come from catalogues, not from your image. Galaxies: HyperLEDA and GLADE+, with measured "
-            "distances from Cosmicflows-4. Nebulae and clusters: NGC, Sharpless, Barnard, Lynds, van den Bergh and other lists in VizieR. Stars: Gaia and Hipparcos. SIMBAD adds to them when it answers.\n\n"
+            "distances from Cosmicflows-4 and redshifts from SDSS DR16, which covers about a third of the sky. Nebulae and clusters: NGC, Sharpless, Barnard, Lynds, van den Bergh and other lists in VizieR. Stars: Gaia and Hipparcos. SIMBAD adds to them when it answers.\n\n"
             "Visible means that something was detected in your image at the galaxy's place that is not a known star. A dotted outline means it is only "
             "in a catalogue.\n\n"
             f"Distances of far galaxies are light travel times. {dist.ASSUMPTIONS}\n\n"

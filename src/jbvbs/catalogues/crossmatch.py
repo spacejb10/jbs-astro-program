@@ -377,7 +377,26 @@ def match_skybot(client: Client, t: Target) -> Finding:
         note = f"SkyBoT, seen from the Earth's centre, {_when(cone.answer)}."
         out.number(f"Separation from {s.name}", round(s.separation, 2), "arcsec", note, services._num(v.get("error_arcsec")))
         out.number(f"Predicted magnitude of {s.name}", services._num(v.get("vmag")), "mag (V)", note)
+        out.number(f"Distance of {s.name} from the Earth", services._num(v.get("distance_au")), "au", note)
+        if len(near) == 1:
+            _size(client, out, s.name, str(v.get("number") or s.name))
     return out
+
+
+def _size(client: Client, out: Finding, name: str, ask: str) -> None:
+    """How large a known asteroid is: measured, or else estimated from its brightness. Without an answer the match stays as it is."""
+    try:
+        answer = services.small_body(client, ask)
+    except CatalogueError:
+        return
+    known, source = answer.payload, f"{services.SBDB.name}, {_when(answer)}"
+    if "diameter" in known:
+        out.number(f"Diameter of {name}", known["diameter"], "km", f"{source}.", known.get("diameter_error"))
+    elif "H" in known:
+        low, high = services.size_from_brightness(known["H"])
+        note = f"Estimated from its absolute magnitude H = {known['H']:g} ({source}), for a surface that reflects 5 % to 25 % of the light."
+        out.number(f"Smallest likely diameter of {name}", float(f"{low:.2g}"), "km", note)
+        out.number(f"Largest likely diameter of {name}", float(f"{high:.2g}"), "km", note)
 
 
 # ---- transits ---------------------------------------------------------------------------------------------------

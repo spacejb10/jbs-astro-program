@@ -477,3 +477,14 @@ def test_credits_name_every_source():
     credits = (Path(__file__).parents[1] / "docs" / "CREDITS.md").read_text(encoding="utf-8")
     for word in ("Courtesy of NASA/SDO and the AIA, EVE, and HMI science teams", "Space Weather Prediction Center", "CelesTrak", "sgp4", "MIT"):
         assert word in credits
+
+
+def test_every_part_of_the_page_opens(page):
+    from jbvbs.ui.solar import CHIPS
+
+    for key, _ in CHIPS:
+        page.activate(view=key)
+        page.settle()
+        assert page.chips.key == key
+    page.activate(view="mine")
+    assert page.stack.currentWidget() is page.pages["mine"] and not page.time.isVisible()

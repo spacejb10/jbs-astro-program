@@ -35,12 +35,15 @@ Progress = Callable[[float, str], None]
 
 
 def solve_dataset(
-    store: Store, dataset_id: int, settings: Settings, products: ProductStore, progress: Progress, cancelled: Callable[[], bool], own: ps.Own
+    store: Store, dataset_id: int, settings: Settings, products: ProductStore, progress: Progress, cancelled: Callable[[], bool], own: ps.Own,
+    session_id: int | None = None, quick: bool = False,
 ) -> dict[str, Any]:
-    """Like ``ingest.platesolve.solve_dataset``, which does the solving. ``carried`` counts those that took it from another exposure."""
+    """Like ``ingest.platesolve.solve_dataset``, which does the solving. ``carried`` counts those that took it from another exposure.
+
+    ``quick``: at most two of each group are solved, so that a field which cannot be solved does not hold an analysis up."""
 
     def lights() -> list[Exposure]:
-        return store.exposures(dataset_id, include_excluded=False, lights_only=True)
+        return store.exposures(dataset_id, session_id, include_excluded=False, lights_only=True)
 
     def solve(only: set[int], low: float, high: float) -> None:
         got = ps.solve_dataset(store, dataset_id, settings, lambda f, m: progress(low + (high - low) * f, m), cancelled, own, only)
@@ -69,7 +72,8 @@ def solve_dataset(
             out["carried"] += 1
     rest = {e.id for e in lights() if e.id is not None and ps.plate_solution(e) is None} - tried
     # One that failed by itself may have got its place from its neighbours since.
-    solve(rest, 0.8 if groups else 0.0, 1.0)
+    if not quick:
+        solve(rest, 0.8 if groups else 0.0, 1.0)
     names = {e.name for e in lights() if ps.plate_solution(e) is None}
     out["failed"] = [f for f in out["failed"] if f[0] in names]
     if not out["failed"]:
