@@ -280,6 +280,8 @@ QListView::item:focus { border-color: $FOCUS; }
 QTableView { gridline-color: transparent; }
 QTableView::item { padding: 0 8px; border: none; border-bottom: 1px solid $LINE; }
 QTableView::item:selected { background: $ACCENT_SOFT; color: $TEXT; }
+QCalendarWidget { min-width: 252px; min-height: 200px; }
+QCalendarWidget QTableView::item { padding: 0; }
 QTableView { border: 1px solid transparent; }
 QTableView:focus { border: 1px solid $FOCUS; }
 QHeaderView { background: transparent; }

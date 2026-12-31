@@ -7,7 +7,7 @@ pictures, and helps you plan what to look at: planets, the Moon, the Sun and the
 
 ## Download
 
-Get `JBAP.Setup.2.2.4.exe` from the [latest release](../../releases/latest) and double-click it. You need Windows 11, or Windows 10
+Get `JBAP.Setup.2.2.5.exe` from the [latest release](../../releases/latest) and double-click it. You need Windows 11, or Windows 10
 version 1809 or newer, 64-bit, and about 340 MB. Nothing else: no Python and no administrator password.
 
 Windows may show a blue "Windows protected your PC" window, because the program has no paid signature. If you downloaded it from this

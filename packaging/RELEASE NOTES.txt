@@ -1,3 +1,11 @@
+JB's Astro Program 2.2.5
+========================
+31 December 2026.
+- Fixed: the calendar in "Then and now" on the Deep Sky page showed dots instead of the days from 10 on, and cut off the last week.
+- New in 2.2.4, the day before: type the date your picture was taken or choose it from that calendar, and the folder you save in is remembered.
+- Installing it over an older version keeps your data.
+
+
 JB's Astro Program 2.2.4
 ========================
 30 December 2026.

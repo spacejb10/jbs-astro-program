@@ -237,6 +237,29 @@ def test_no_plate_is_explained(window, app, tmp_path, monkeypatch):  # noqa: F81
     d.deleteLater()
 
 
+def test_the_calendar_shows_whole_numbers(window, app, tmp_path, monkeypatch):  # noqa: F811
+    """The room at the sides of table cells once turned every day from 10 on into dots."""
+    from PySide6.QtWidgets import QStyle, QStyleOptionViewItem, QTableView
+
+    d = dialog(window, app, tmp_path, monkeypatch, lambda *a: survey.read_plate(body()))
+    sheet = d.taken.calendarWidget()
+    popup = sheet.window()
+    popup.show()
+    app.processEvents()
+    view = sheet.findChild(QTableView)
+    o = QStyleOptionViewItem()
+    view.initViewItemOption(o)
+    o.rect.setRect(0, 0, view.columnWidth(3), view.rowHeight(3))
+    o.text = "28"
+    o.features |= QStyleOptionViewItem.ViewItemFeature.HasDisplay
+    room = view.style().subElementRect(QStyle.SubElement.SE_ItemViewItemText, o, view).width()
+    assert room >= view.columnWidth(3) - 2  # no room lost at the sides, whatever the font
+    assert sum(view.rowHeight(r) for r in range(7)) <= view.viewport().height()  # the last week is not cut off
+    popup.close()
+    d.done(0)
+    d.deleteLater()
+
+
 # ---- saving the blinking -----------------------------------------------------------------------
 def test_the_blinking_is_saved_with_the_dates(window, app, tmp_path, monkeypatch):  # noqa: F811
     from PIL import Image
