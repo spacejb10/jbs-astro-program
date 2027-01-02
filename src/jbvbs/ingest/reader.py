@@ -11,7 +11,7 @@ import logging
 import math
 import os
 import warnings
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -21,9 +21,9 @@ from astropy.io import fits
 from astropy.utils.exceptions import AstropyWarning
 
 from ..core.errors import FitsReadError
-from ..core.models import Exposure
+from ..core.models import CUT_BORDER, Exposure
 from ..imaging.types import Frame
-from .headers import number, parse_header
+from .headers import light_area, number, parse_header
 from .raw import is_raw_name, read_raw_exposure, read_raw_pixels
 from .xisf import is_xisf_name, read_xisf_exposure, read_xisf_pixels
 
@@ -161,7 +161,16 @@ def read_exposure(path: str | Path) -> Exposure:
                 )
                 if key and not structural and not key.startswith("NAXIS") and key not in header:
                     header.append(card, end=True)
+        area = light_area(header)
+        if area is not None:  # from here on the border does not exist: places, sizes and the sky position count from the cut image
+            header[CUT_BORDER] = "{}:{},{}:{}".format(*area)
+            header["NAXIS1"], header["NAXIS2"] = area[2] - area[0], area[3] - area[1]
+            for key, cut in (("CRPIX1", area[0]), ("CRPIX2", area[1])):
+                if isinstance(header.get(key), (int, float)):
+                    header[key] = header[key] - cut
         exposure = parse_header(header, path)
+        if area is not None:
+            exposure.issues.append("The border of the sensor that saw no light was left out, as the header says (TRIMSEC).")
         exposure.hdu_index = index
         exposure.file_size, exposure.mtime_ns = stat.st_size, stat.st_mtime_ns
         exposure.content_id = content_id(path)
@@ -224,6 +233,10 @@ def read_raw(exposure: Exposure) -> np.ndarray:
         del data, hdu.data  # drops the memory map, so the user's file is not kept open
         if shape != stored.shape:
             raise FitsReadError(f"{name} has pixels that do not match its header.")
+        area = light_area(hdu.header)
+        # Files imported before the border was left out keep their size, or nothing measured on them would fit any more.
+        if area is not None and (exposure.width, exposure.height) == (area[2] - area[0], area[3] - area[1]):
+            stored = stored[area[1] : area[3], area[0] : area[2]].copy()
     raw = _scaled(stored, bzero, bscale, None if blank is None else int(blank))
     return raw[0] if raw.ndim == 3 and raw.shape[0] == 1 else raw
 
@@ -339,14 +352,24 @@ def _warn_if_green_is_wrong(raw: np.ndarray, pattern: str, name: str) -> None:
 def read_plane(exposure: Exposure, plane: str | None = None) -> Frame:
     """The analysis plane described in ``imaging/types.py``, cleaned with calibration frames if the exposure has any."""
     plane = plane or default_plane(exposure)
+    return read_planes(exposure, (plane,))[plane]
+
+
+def read_planes(exposure: Exposure, planes: Sequence[str]) -> dict[str, Frame]:
+    """Several colours of one exposure, for which the file is read and calibrated only once."""
     colour = exposure.bayer_pattern is not None or exposure.channels == 3
-    if plane not in (("R", "G", "B") if colour else ("mono",)):
-        raise FitsReadError(f"{exposure.name} has no “{plane}” plane.")
-    raw = read_raw(exposure)
-    if (raw.ndim == 3) != (exposure.channels == 3):
+    for plane in planes:
+        if plane not in (("R", "G", "B") if colour else ("mono",)):
+            raise FitsReadError(f"{exposure.name} has no “{plane}” plane.")
+    stored = read_raw(exposure)
+    if (stored.ndim == 3) != (exposure.channels == 3):
         raise FitsReadError(f"{exposure.name} has changed since it was imported. Import it again.")
-    if raw.ndim == 3:
-        raw = raw["RGB".index(plane)]
+    if stored.ndim == 3:
+        return {p: _plane(exposure, stored["RGB".index(p)], [p])[p] for p in planes}
+    return _plane(exposure, stored, planes)
+
+
+def _plane(exposure: Exposure, raw: np.ndarray, planes: Sequence[str]) -> dict[str, Frame]:
     level = saturation_level(raw, exposure.header)
     hot = raw >= level if math.isfinite(level) else None
     if hot is not None and not hot.any():
@@ -360,12 +383,13 @@ def read_plane(exposure: Exposure, plane: str | None = None) -> Frame:
 
         step = calibration.value_step(raw)
         raw = calibration.apply(raw, exposure)
-    if mosaic:
-        data = bayer_plane(raw, exposure.bayer_pattern, plane)
-        if hot is not None:
-            hot = bayer_any(hot, exposure.bayer_pattern, plane)
-            hot = hot if hot.any() else None
-        scale = 2
-    else:
-        data, scale = np.array(raw, dtype=np.float32, order="C"), 1
-    return Frame(exposure, data, plane, scale, hot, level, step)
+    out = {}
+    for plane in planes:
+        if mosaic:
+            clipped = None if hot is None else bayer_any(hot, exposure.bayer_pattern, plane)
+            if clipped is not None and not clipped.any():
+                clipped = None
+            out[plane] = Frame(exposure, bayer_plane(raw, exposure.bayer_pattern, plane), plane, 2, clipped, level, step)
+        else:
+            out[plane] = Frame(exposure, np.array(raw, dtype=np.float32, order="C"), plane, 1, hot, level, step)
+    return out

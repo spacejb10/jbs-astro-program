@@ -2,10 +2,11 @@
 """The analysis page: modules, their side panel and earlier runs. Rows are bookkeeping only; no module is run."""
 
 from PySide6.QtWidgets import QLabel
-from test_ui import app, filled, modules, settle, window  # noqa: F401  (fixtures)
+from test_ui import app, filled, modules, rows, settle, window  # noqa: F401  (fixtures)
 from test_ui_results import open_page
 
 from jbvbs.ui.analysis import MODULES, RUNS
+from jbvbs.ui.engine_info import EngineInfo
 
 
 def texts(widget):
@@ -62,3 +63,38 @@ def test_a_run_that_is_gone_is_said_to_be_gone(window, app):
     filled(window, app, 2)
     page = open_page(window, app, "analysis", run_id=987)
     assert "no longer stored" in texts(page.results)
+
+
+def test_satellites_are_left_out_unless_ticked(window, app, modules):
+    from jbvbs.engines.registry import ENGINES, REGULAR
+
+    assert list(ENGINES)[-1] == "satellite" and "satellite" not in REGULAR
+    modules.append(EngineInfo("satellite", "Satellite trails", "0", "Test text", "Test text", 1, ()))
+    ds = filled(window, app, 2)
+    page = open_page(window, app, "analysis")
+    row = page.combined.rows["satellite"]
+    assert "satellite" not in page.combined.chosen() and "forensics" in page.combined.chosen()
+    assert not row.slow.isHidden() and "Takes a long time" in texts(row)
+    assert page.combined.rows["forensics"].slow.isHidden()
+    row.include.setChecked(True)
+    assert page.combined.chosen() == ["forensics", "satellite"]
+    store = window.ctx.store
+    for asked, said in ((["forensics"], True), (["forensics", "satellite"], False)):
+        run = store.start_run(ds, "combined", "1.0", {"modules": asked})
+        store.finish_run(store.start_run(ds, "forensics", "0", {}, run), "completed")
+        store.finish_run(run, "completed")
+        page.open_run(run)
+        settle(app)
+        seen = [w.text() for w in page.results.findChildren(QLabel) if w.isVisibleTo(page.results)]
+        assert any("Not searched in this run: satellite trails" in s for s in seen) is said
+
+
+def test_narrowband_subs_get_a_small_note(window, app):
+    filled(window, app, 4, filter=lambda i: "Ha" if i < 2 else "L")
+    page = open_page(window, app, "analysis")
+    assert "Some of these look like narrowband subs." in texts(page.combined.narrowband)
+    ds = window.ctx.store.create_dataset("Test broadband")
+    window.ctx.store.add_exposures(ds, rows(2, filter="R"))
+    window.ctx.set_dataset(ds)
+    settle(app)
+    assert page.combined.narrowband.isHidden()

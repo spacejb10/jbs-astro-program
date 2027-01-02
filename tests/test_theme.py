@@ -91,3 +91,19 @@ def test_icons_draw():
     for name in icons.names():
         assert not icons.pixmap(name, theme.TEXT).isNull()
     assert not icons.app_icon().isNull()
+
+
+@pytest.mark.parametrize("p", palettes.ALL.values(), ids=lambda p: p.key)
+def test_shape(p):
+    theme.use(p.key)
+    assert p.shape in theme.SHAPES and p.UI_FAMILIES
+    assert theme.ui_font().families() == list(p.UI_FAMILIES)
+    assert theme.corner(14) == (14 if p.RADIUS >= 5 else p.RADIUS)  # no round tiles among square buttons
+    if p.shape == "bevel":
+        assert p.EDGE and contrast(p.TEXT, p.EDGE) >= 7
+
+
+def test_the_plain_themes_keep_their_shape():
+    plain = [p for p in palettes.ALL.values() if not p.shape]
+    assert [p.key for p in plain] == ["midnight", "dark", "light", "oled", "contrast"]
+    assert {(p.RADIUS, p.UI_FAMILIES, p.EDGE) for p in plain} == {(5, palettes.DARK.UI_FAMILIES, "")}

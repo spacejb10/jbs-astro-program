@@ -749,6 +749,25 @@ def _stars(rows: dict[str, Rows]) -> list[Thing]:
     return out
 
 
+_KUHN = "From the parallaxes of the young stars in it (Kuhn and others, 2019, with Gaia)."
+_KOUNKEL = "From the radio parallaxes of young stars in it (Kounkel and others, 2017)."
+_LIN = "From the radio parallax of the pulsar in it (Lin and others, 2023)."
+# Well known nebulae for which the catalogues asked have no distance, or only a poor one: parsecs, low and high end, source
+_KNOWN: dict[str, tuple[float, float, float, str]] = {
+    "M 1": (1900, 1720, 2120, _LIN), "M 8": (1336, 1268, 1412, _KUHN), "M 16": (1740, 1620, 1870, _KUHN), "M 17": (1680, 1570, 1810, _KUHN),
+    "M 20": (1264, 1196, 1340, _KUHN), "M 42": (403, 397, 410, _KUHN), "M 43": (403, 397, 410, _KUHN), "M 78": (388, 378, 398, _KOUNKEL),
+    "NGC 1333": (296, 291, 301, _KUHN), "NGC 2237": (1560, 1470, 1670, _KUHN), "NGC 2238": (1560, 1470, 1670, _KUHN), "NGC 2246": (1560, 1470, 1670, _KUHN),
+    "NGC 2264": (738, 717, 761, _KUHN), "NGC 6357": (1770, 1650, 1910, _KUHN), "IC 5146": (783, 758, 809, _KUHN),
+}  # fmt: skip
+_KNOWN |= {ngc: _KNOWN[m] for m, ngc in (("M 1", "NGC 1952"), ("M 8", "NGC 6523"), ("M 16", "NGC 6611"), ("M 17", "NGC 6618"), ("M 20", "NGC 6514"),
+                                         ("M 42", "NGC 1976"), ("M 43", "NGC 1982"), ("M 78", "NGC 2068"))}  # fmt: skip
+
+
+def _known_distance(t: Thing) -> Distance | None:
+    d = next((_KNOWN[n] for n in (t.name, *t.names) if n in _KNOWN), None)
+    return dist.from_parsecs(*d, dist.PARALLAX) if d else None
+
+
 def merge(rows: dict[str, Rows]) -> list[Thing]:
     galaxies = _galaxies(rows)
     others = [*_nebulae(rows), *_clusters(rows)]
@@ -759,6 +778,9 @@ def merge(rows: dict[str, Rows]) -> list[Thing]:
     for t in others:  # a name that was added late can show that two entries are one
         _join(once, t)
     others = once
+    for t in others:
+        if t.distance is None and t.kind == NEBULA:
+            t.distance = _known_distance(t)
     for t in (*galaxies, *others):
         plain = t.name.startswith(("Sh2-", "LBN ", "vdB "))  # numbers of long lists: a name people know goes first
         if t.kind == GALAXY or any(n.startswith(("M ", "NGC ", "IC ") if plain else "M ") for n in t.names):

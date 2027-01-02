@@ -469,11 +469,13 @@ def _share_lost(lists: Lists, cycle: np.ndarray) -> np.ndarray:
 
 def predict(
     lists: Lists, start: float, days: float, site: tuple[float, float] | None = None, only_visible: bool = False,
-    wanted: Callable[[], bool] = lambda: True,
+    wanted: Callable[[], bool] = lambda: True, accept: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None,
 ) -> Predicted:  # fmt: skip
     """The first event of every entry that is still going on at ``start`` (JD, UTC) or begins within ``days``.
 
     With ``only_visible`` the first one that is up in a dark sky at ``site`` (latitude, longitude east, degrees).
+    ``accept`` gets the predicted moments and the numbers of their entries and says which of them will do: for the others
+    the search goes on to their next event.
     """
     n = len(lists)
     out = Predicted(*(np.full(n, np.nan) for _ in range(5)))
@@ -492,6 +494,8 @@ def predict(
         late = jd + half[left] >= start
         inside = jd - half[left] <= start + days
         good = late & inside
+        if accept is not None:
+            good &= accept(jd, left)
         if site:
             all_day = mira[left] | (_share_lost(lists, cycle)[left] * lists.period[left] >= 0.5)
             up, light = in_the_sky(jd, ra[left], dec[left], site, all_day)

@@ -29,6 +29,7 @@ class PageEntry:
     target: str  # "module:Class" inside jbvbs.ui
     uses_dataset: bool = True  # whether the dataset chooser belongs beside its title
     about: str = ""  # one line below the title: what the page is for
+    in_menu: bool = True  # False: opened from Home, which stays marked in the navigation
 
 
 BOTTOM = "Application"  # this section sits at the foot of the navigation
@@ -39,13 +40,15 @@ IMAGES, CHANGES, SKY = "Your images", "Find what changed", "Sky and planning"  #
 
 PAGES: tuple[PageEntry, ...] = (
     PageEntry(HOME, "Home", "", "home", "home:HomePage", False, "Everything the application can do. Press Ctrl+K anywhere to search it."),
+    PageEntry("variables", "Variables & Transits", "", "lightcurves", "variables:VariablesPage", about="Import your exposures, search them, and see what was found.", in_menu=False),
+    PageEntry("earlier", "Previous analyses", "", "clock", "variables:EarlierPage", False, "Everything you have analysed, the latest first. Click one to see what was found.", in_menu=False),
     PageEntry("dashboard", "Dashboard", IMAGES, "dashboard", "dashboard:DashboardPage", about="What was found in your exposures, how good the night was, and what to do next."),
     PageEntry("datasets", "Datasets", IMAGES, "datasets", "datasets:DatasetsPage", about="Start here: import your exposures, look through them, and leave out bad ones."),
     PageEntry("viewer", "Image viewer", IMAGES, "viewer", "viewer:ViewerPage", about="Look at one exposure at full size, with marks on what was found."),
     PageEntry("blink", "Blink", IMAGES, "blink", "blink:BlinkPage", about="Flick through your exposures and leave out bad ones. Your files are never moved or changed."),
     PageEntry("timeline", "Timeline", IMAGES, "timeline", "timeline:TimelinePage", about="When each exposure was taken, and in which ones something was found."),
     PageEntry("deepsky", "Deep Sky", IMAGES, "galaxy", "deep_sky:DeepSkyPage", False, "Open a stacked picture to see what is in it and how far away, or pick your next target."),
-    PageEntry("analysis", "Analysis", CHANGES, "analysis", "analysis:AnalysisPage", about="Search your exposures for satellites, asteroids, changing stars, planets and more."),
+    PageEntry("analysis", "Analysis", CHANGES, "analysis", "analysis:AnalysisPage", about="Search your exposures for asteroids, changing stars, planets and more."),
     PageEntry("candidates", "Candidates", CHANGES, "candidates", "candidates:CandidatesPage", about="Everything an analysis found. Look at the evidence and decide what each one is."),
     PageEntry("lightcurves", "Light curves", CHANGES, "lightcurves", "lightcurves:LightCurvesPage", about="How bright a star was over time."),
     PageEntry("reports", "Reports", CHANGES, "reports", "reports:ReportsPage", about="Save what was found as a web page, a PDF or tables."),
@@ -60,7 +63,7 @@ PAGES: tuple[PageEntry, ...] = (
 
 # fixed, so that a new order of the menu does not change what the hands have learnt
 KEYS = {
-    HOME: "Alt+Home", "dashboard": "Ctrl+1", "datasets": "Ctrl+2", "viewer": "Ctrl+3", "timeline": "Ctrl+4", "analysis": "Ctrl+5", "candidates": "Ctrl+6", "lightcurves": "Ctrl+7",
+    HOME: "Alt+Home", "variables": "Ctrl+H", "earlier": "Ctrl+J", "dashboard": "Ctrl+1", "datasets": "Ctrl+2", "viewer": "Ctrl+3", "timeline": "Ctrl+4", "analysis": "Ctrl+5", "candidates": "Ctrl+6", "lightcurves": "Ctrl+7",
     "reports": "Ctrl+8", "events": "Ctrl+9", "settings": "Ctrl+0", "deepsky": "Ctrl+G", "planetary": "Ctrl+P", "solar": "Ctrl+U", "lunar": "Ctrl+L", "radio": "Ctrl+R", "blink": "Ctrl+B", "tonight": "Ctrl+T",
 }  # fmt: skip
 

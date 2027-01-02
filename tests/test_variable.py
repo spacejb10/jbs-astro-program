@@ -177,3 +177,18 @@ def test_changes_that_follow_the_star_width():
     good = np.ones(16, bool)
     assert [var.follows_star_width(phot, s, good) for s in range(3)] == [True, False, False]
     assert not var.follows_star_width(phot, 0, good & (np.arange(16) < 5))  # too few points to say
+
+
+def test_averages_of_blocks_show_a_slow_change():
+    y = np.tile([0.9, 1.1], 50) + np.repeat([0.0, 0.1], 50)  # by hand: the jumps cancel in blocks of 10, the step stays
+    chi, blocks = var.block_chi(y, np.full(100, 0.1), np.zeros(100, int), 10)
+    assert blocks == 10 and chi == pytest.approx(np.sqrt(10 * 0.05**2 * 10 / 0.01 / 9))
+    assert np.isnan(var.block_chi(y[:40], np.full(40, 0.1), np.zeros(40, int), 10)[0])  # too few blocks
+    assert var.block_chi(y, np.full(100, 0.1), np.repeat([0, 1], 50), 20)[1] == 4  # a block never crosses a break; half a block does not count
+
+
+def test_a_slow_change_hidden_by_scatter_must_pass_both_limits():
+    s = statistics([0.03, 0.03, 0.03], [1e-13, 0.01, 1e-13], [1, 1, 1])
+    s.p_slow = np.array([1e-9, 1e-9, 0.01])
+    d = var.decide(s, 0.01)
+    assert d.candidate.tolist() == [True, False, False] == d.smooth.tolist()

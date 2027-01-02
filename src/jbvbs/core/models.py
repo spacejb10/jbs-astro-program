@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+PART_OF = "part_of"  # key in Candidate.extra: the known object, or the combined image, that explains a finding
+
 
 class Provenance(StrEnum):
     """Where a number or statement came from. Shown to the user beside every value."""
@@ -87,6 +89,9 @@ class RunStatus(StrEnum):
     INTERRUPTED = "interrupted"  # the process, the application or the computer stopped before it could finish
 
 
+CUT_BORDER = "JB_CUT"  # in the stored copy of the header: the part of the file that is used, if its border was left out
+
+
 @dataclass(slots=True)
 class Exposure:
     """One FITS image or raw photo plus the metadata that could be read from it. All header values optional."""
@@ -152,8 +157,11 @@ class Exposure:
 
     @property
     def pixels_id(self) -> str:
-        """Names the pixels that are measured: the content id, and the calibration if there is one. For stored results."""
-        return f"{self.content_id}-{self.calibration['id']}" if self.calibration and self.content_id else self.content_id
+        """Names the pixels that are measured: the content id, the cut border and the calibration if there are any. For stored results."""
+        if not self.content_id:
+            return self.content_id
+        cut = f"-cut{self.width}x{self.height}" if self.header.get(CUT_BORDER) else ""  # imported earlier, the same file has its border
+        return f"{self.content_id}{cut}" + (f"-{self.calibration['id']}" if self.calibration else "")
 
     @property
     def is_light(self) -> bool:

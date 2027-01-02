@@ -9,6 +9,7 @@ from scipy.ndimage import gaussian_filter
 
 from jbvbs import native
 from jbvbs.core import threads
+from jbvbs.engines import faint_movers
 from jbvbs.imaging import master, warp
 from jbvbs.native import stars
 from jbvbs.photometry import measure
@@ -131,3 +132,34 @@ def test_star_finder_says_what_is_wrong_like_sep():
     finally:
         sep.set_extract_pixstack(before)
     assert "pixel buffer full" in str(theirs.value) and "pixel buffer full" in str(ours.value)
+
+
+@pytest.mark.parametrize("limit", [60, 150, 30000])
+def test_shifted_sums(monkeypatch, limit):
+    images = [RNG.integers(-60, 60, (40, 55)).astype(np.int16) for _ in range(7)]
+    dx, dy = [0, 3, -4, 54, 55, -60, 1], [0, -2, 5, 0, 1, 2, 39]  # the last ones hardly or never overlap
+    (y, x, v), (y2, x2, v2) = twice(monkeypatch, lambda: faint_movers._peaks(images, dx, dy, limit, [5]))
+    for a, b in ((y, y2), (x, x2), (v, v2)):
+        np.testing.assert_array_equal(a, b)
+    assert (len(x) > 5) == (limit < 30000)
+    assert limit == 30000 or ((v > 0).any() and (v < 0).any())
+
+
+def test_values_along_a_path(monkeypatch):
+    z = [RNG.integers(-60, 60, (40, 55)).astype(np.int16) for _ in range(50)]
+    m = faint_movers.Maps(z, 0.1, RNG.uniform(0.5, 1, 50), np.linspace(-40, 40, 50), 1, 2.0)
+    for path in ((20.3, 15.7, 0.3, -0.2), (3.0, 4.0, 1.5, 1.0), (200.0, 15.0, 0.1, 0.1)):  # inside, leaving, never there
+        fast, slow = twice(monkeypatch, lambda path=path: m.series(*path))
+        np.testing.assert_array_equal(fast, slow)
+        monkeypatch.undo()
+
+
+@pytest.mark.parametrize("wait", [False, True])
+def test_reading_ahead_keeps_the_order_and_passes_errors_on(wait):
+    assert list(threads.ahead(lambda i: i * i, 5, wait)) == [0, 1, 4, 9, 16]
+    assert list(threads.ahead(lambda i: i, 0, wait)) == []
+    got = []
+    with pytest.raises(ZeroDivisionError):
+        for v in threads.ahead(lambda i: 1 / (2 - i), 5, wait):
+            got.append(v)
+    assert got == [0.5, 1.0]

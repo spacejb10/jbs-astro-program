@@ -5,6 +5,7 @@ import json
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QScrollArea, QWidget
 from test_ui import app, discard, filled, modules, settle, window  # noqa: F401
 
 from jbvbs.core import paths, settings
@@ -115,7 +116,62 @@ def test_tiles_open_their_sections_and_placeholders_do_nothing(window, app):  # 
     window._nav_buttons["home"].click()
     assert window.current_key == "home"
     tiles["Variables & Transits"].click()
-    assert window.current_key == "dashboard"
+    assert window.current_key == "variables"
+
+
+def test_variables_and_transits_opens_its_boxes(window, app, monkeypatch):  # noqa: F811
+    from jbvbs.ui.datasets import DatasetsPage
+
+    asked = []
+    monkeypatch.setattr(DatasetsPage, "import_folder", lambda _self: asked.append(1))
+    filled(window, app, 3)
+    window.navigate("variables")
+    settle(app)
+    page = window.pages["variables"]
+    boxes = {t.section.title: t for t in page.tiles}
+    assert list(boxes) == ["Import exposures", "Run an analysis", "See what was found", "Previous analyses"] and page.grid.columns in (2, 4)
+    assert "variables" not in window._nav_buttons and window._nav_buttons["home"].isChecked()
+    for title, target in (("Import exposures", "datasets"), ("Run an analysis", "analysis"), ("See what was found", "candidates"), ("Previous analyses", "earlier")):
+        boxes[title].click()
+        settle(app)
+        assert window.current_key == target and window._nav_buttons[target if target != "earlier" else "home"].isChecked()
+        window.go_back()
+        assert window.current_key == "variables"
+    assert asked == [1]
+    for t in page.tiles:
+        for link, b in zip(t.section.inside, t.links, strict=True):
+            b.click()
+            settle(app)
+            assert window.current_key == link.page, link.text
+            window.go_back()
+    assert asked == [1]  # only the box itself opens the folder dialog
+
+
+def test_earlier_analyses_open_with_one_click(window, app):  # noqa: F811
+    store, name = window.ctx.store, "A very long name of a folder " * 6 + "end"
+    window.navigate("earlier")
+    settle(app)
+    assert window.pages["earlier"].is_empty
+    ids = [store.create_dataset(n) for n in ("first", "never analysed", name, "failed")]
+    for i, status in ((0, "completed"), (2, "completed"), (3, "failed")):
+        store.finish_run(store.start_run(ids[i], "transit", "1", {}), status)
+    window.ctx.data_changed.emit()
+    window.ctx.set_dataset(ids[1])
+    window.navigate("variables")
+    settle(app)
+    box = window.pages["variables"].earlier
+    assert [x.text for x in box.inside] == [name, "first"]  # the latest first, only what was analysed
+    assert all(b.isVisible() and b.geometry().right() < box.width() for b in box.links)
+    box.links[1].click()
+    settle(app)
+    assert window.ctx.dataset_id == ids[0] and window.current_key == "candidates" and window.dataset_box.currentText() == "first"
+    window.navigate("earlier")
+    settle(app)
+    page = window.pages["earlier"]
+    assert not page.is_empty and page.list.count() == 2
+    page.list._open(page.list.item(0))
+    settle(app)
+    assert window.ctx.dataset_id == ids[2] and window.current_key == "candidates"
 
 
 def test_one_switch_hides_all_placeholders_and_a_page_makes_one_real(monkeypatch):
@@ -191,7 +247,7 @@ def test_nothing_is_made_ready_while_the_mouse_moves(window, app, monkeypatch): 
 
     w = warm.Warmer(window)
     w.todo = warm.order()
-    assert w.todo[0] == "dashboard" and registry.HOME not in w.todo
+    assert w.todo[0] == "variables" and registry.HOME not in w.todo
     before = set(window.pages)
     w._since = 0.0
     window.opened_at = 0.0
@@ -228,6 +284,19 @@ def test_the_clouds(window, app):  # noqa: F811
         assert window.childAt(panel.geometry().center()) is not panel
     assert all("minstfarlig" in panel.title for panel in (sky.guiding, sky.tilt))  # never to be taken for real
     assert sky.crash.clip.isValid() and sky.crash.clip.frameCount() == 54 and not sky.crash.geometry().intersects(sky.guiding.geometry())
+    assert not sky.flag.geometry().intersects(sky.guiding.geometry()) and sky.flag.x() < window.width() / 2 < sky.guiding.x()
+    row = window.findChild(QWidget, clouds.SWITCH)  # the switch stays in sight, or the mode could not be switched off again
+    for height in (768, 620, 900):
+        window.resize(1366, height)
+        area = row.parentWidget()
+        while not isinstance(area, QScrollArea):
+            area = area.parentWidget()
+        area.ensureWidgetVisible(row)
+        app.processEvents()
+        sky._place()
+        place = sky._switch()
+        assert not place.isEmpty()
+        assert not any(w.isVisible() and w.geometry().intersects(place) for w in (*(c for c, _ in sky.clouds), *sky.panels))
     before = [c.x() for c, _ in sky.clouds]
     window.isActiveWindow = lambda: True
     sky.drift()

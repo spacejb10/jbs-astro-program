@@ -41,7 +41,13 @@ if TYPE_CHECKING:
 
 Progress = Callable[[float, str], None]
 
-VERSION = 3  # part of the cache key: raise it whenever results would change
+VERSION = 4  # part of the cache key: raise it whenever results would change
+CEILING_MIN_FRAMES = 20  # exposures before "the peak always stops there" means anything
+CEILING_COMPARED = 5  # next brightest stars it is compared with
+CEILING_MOVES = 0.03  # a peak that is cut off stays within this share (90 % of the exposures): flat field and sky still move it
+CEILING_QUIETER = 0.2  # and moves at most this much as far as the peaks of the other stars
+CEILING_ODD = 0.001  # of all peaks may be higher all the same: cosmic rays
+CEILING_SHARE = 0.98  # a peak from this share of the ceiling on is cut off
 MAX_STARS = 2000
 MAX_POINTS = 3_000_000  # stars x exposures: keeps the working arrays near 300 MB on an 8 GB laptop
 MIN_FRAMES_FOR_MASTER = 3
@@ -531,6 +537,42 @@ def bad_frames(fwhm: np.ndarray, ellipticity: np.ndarray, reg_rms: np.ndarray) -
     return out
 
 
+def star_peaks(frames: list[FrameProducts | None], xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
+    """Brightest pixel of each star in each exposure, sky included [M,N]. NaN where the star was not detected there."""
+    out = np.full(xs.shape, np.nan)
+    for j, p in enumerate(frames):
+        on = np.isfinite(xs[:, j]) & np.isfinite(ys[:, j])
+        if p is None or not len(p.sources) or not on.any():
+            continue
+        far, i = cKDTree(np.column_stack([p.sources["x"], p.sources["y"]])).query(np.column_stack([xs[on, j], ys[on, j]]))
+        out[on, j] = np.where(far <= 2.0, p.sources["peak"][i] + p.bkg_median, np.nan)
+    return out
+
+
+def ceiling(peaks: np.ndarray) -> float | None:
+    """The value at which the brightest star stops in exposure after exposure, or None if it does not stop.
+
+    Seeing and the place of a star on its pixels move the peak of every star that is not cut off, by much the same share.
+    A brightest star whose peak hardly moves while those of the next ones do has reached the limit of the camera, whatever
+    the header says. Calibrated images need this: the flat field gives every cut pixel its own value.
+    """
+    seen = np.isfinite(peaks).sum(axis=1)
+    rows = peaks[seen >= max(CEILING_MIN_FRAMES, 0.8 * peaks.shape[1])]
+    if len(rows) <= CEILING_COMPARED:
+        return None
+    middle = nanmedian(rows, axis=1)
+    order = np.argsort(-middle, kind="stable")
+    low, high = np.nanpercentile(rows[order], [5, 95], axis=1)
+    moves = (high - low) / middle[order]
+    # Several stars may be cut off: the others are judged against those that are not.
+    below = np.flatnonzero(middle[order] < CEILING_SHARE * middle[order[0]])[:CEILING_COMPARED]
+    if below.size < CEILING_COMPARED or not moves[0] <= min(CEILING_MOVES, CEILING_QUIETER * float(np.median(moves[below]))):
+        return None
+    top = float(middle[order[0]])
+    over = int((peaks > 1.05 * top).sum())
+    return top if over <= CEILING_ODD * np.isfinite(peaks).sum() else None  # nothing shines through a ceiling
+
+
 def choose_comparison(
     flux: np.ndarray, err: np.ndarray, flags: np.ndarray, frame_ok: np.ndarray, isolated: np.ndarray, limit: int
 ) -> np.ndarray:
@@ -780,6 +822,20 @@ def build_photometry(
     unaligned = sum(1 for j in range(n) if prods[j] is not None and not registered[j])
     if unaligned:
         notes.append(f"{unaligned} exposure(s) could not be aligned; they appear as flagged gaps.")
+
+    peaks = star_peaks(prods, xs, ys)
+    one_camera = len({(e.gain, e.egain) for e in dated}) == 1
+    top = ceiling(peaks) if one_camera else None
+    known = nanmedian(column("saturation_adu"))
+    if top is not None and not top >= known:
+        with np.errstate(invalid="ignore"):
+            cut = peaks >= CEILING_SHARE * top
+        flags[:, cut] |= int(PhotFlag.SATURATED)
+        limit_note = f", although the files allow {known:.0f}" if np.isfinite(known) else ""
+        notes.append(
+            f"{int((cut.mean(axis=1) > 0.05).sum())} star(s) are overexposed: their brightest pixel stops at about {top:.0f} "
+            f"in exposure after exposure{limit_note}."
+        )
 
     poor = bad_frames(fwhm, column("ellipticity"), column("reg_rms_px")) | no_width
     flags[:, :, poor] |= int(PhotFlag.BAD_FRAME)

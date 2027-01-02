@@ -1,4 +1,4 @@
-"""The selectable themes: one table of colours each, and nothing else.
+"""The selectable themes: one table of colours each, and for some also a font, corners and edges of their own.
 
 Every theme fills in every name, so a page never has to know which one is active. tests/test_theme.py checks that text,
 symbols and focus marks stay readable in all of them. The series colours keep one hue per position in every theme, so a
@@ -55,6 +55,11 @@ class Palette:
     VIEW_BG: str  # around a photograph: always dark, so that faint detail stays visible
     FOCUS_WIDTH: int = 1
     STRONG: bool = False  # draw outlines where the other themes rely on a slight change of shade
+    # shape: the five plain themes share these, the others have their own
+    RADIUS: int = 5  # corners
+    UI_FAMILIES: tuple[str, ...] = ("Segoe UI Variable Text", "Segoe UI", "Arial")  # only fonts that come with Windows
+    EDGE: str = ""  # the lit edge of a raised button, for the "bevel" shape
+    shape: str = ""  # a key of theme.SHAPES: extra rules for the style sheet
 
 
 _DARK_SERIES = ("#338CED", "#E76624", "#00A888", "#D28E05", "#E24D8B", "#0AAC23", "#9887EF", "#EB6263")
@@ -123,6 +128,77 @@ HIGH_CONTRAST = Palette(
     QUIET_SERIES="#D8D8D8", VIEW_BG="#000000", FOCUS_WIDTH=2, STRONG=True,
 )  # fmt: skip
 
+_LIGHT_SERIES = LIGHT.SERIES
+
+# The themes below also change the shape of things. What they avoid on purpose, because it makes an application look
+# generated: one blue accent on everything, round corners and pills, a coloured stripe beside a message, the same font as
+# everybody else. See docs/DESIGN.md.
+
+WORKBENCH = Palette(
+    "workbench", "Workbench", "Grey, square, real buttons: like older desktop programs", False,
+    BG="#D6D3CC", SURFACE="#CBC8C0", RAISED="#E0DDD6", RAISED_HOVER="#EBE9E3", ROW_HOVER="#DEDBD4",
+    LINE="#B3AFA6", LINE_STRONG="#77736A",
+    TEXT="#14130F", TEXT_DIM="#37352F", TEXT_FAINT="#474540", DISABLED="#8B877D",
+    ACCENT="#16555C", ACCENT_HOVER="#1C6670", ACCENT_PRESSED="#0E3F45", ACCENT_SOFT="#AFC8C8", LINK="#0F4680",
+    FOCUS="#0F4680", ON_ACCENT="#FFFFFF",
+    GOOD="#1B5730", WARN="#663F00", ERROR="#96191D", DANGER="#A3262A", ON_DANGER="#FFFFFF",
+    PLOT_BG="#FFFFFF", PLOT_GRID="#C4C1B9", PLOT_AXIS="#474540", PLOT_ERRORBAR="#9FB3C4", PLOT_FLAGGED="#77756E",
+    PLOT_NEUTRAL="#6E7479", SERIES=_LIGHT_SERIES, QUIET_SERIES="#6A6A6A", VIEW_BG="#1B1B1A",
+    RADIUS=0, UI_FAMILIES=("Tahoma", "Segoe UI", "Arial"), EDGE="#FAF9F6", shape="bevel",
+)  # fmt: skip
+
+JOURNAL = Palette(
+    "journal", "Journal", "Black ink on white with thin rules, like a printed paper", False,
+    BG="#FFFFFF", SURFACE="#FFFFFF", RAISED="#FFFFFF", RAISED_HOVER="#ECECE9", ROW_HOVER="#F4F4F2",
+    LINE="#CDCDC9", LINE_STRONG="#6B6B68",
+    TEXT="#111111", TEXT_DIM="#3C3C3A", TEXT_FAINT="#5A5A57", DISABLED="#9C9C98",
+    ACCENT="#1A1A1A", ACCENT_HOVER="#444442", ACCENT_PRESSED="#000000", ACCENT_SOFT="#E3E3DF", LINK="#123F94",
+    FOCUS="#123F94", ON_ACCENT="#FFFFFF",
+    GOOD="#1F6B38", WARN="#7D5000", ERROR="#A81E22", DANGER="#A81E22", ON_DANGER="#FFFFFF",
+    PLOT_BG="#FFFFFF", PLOT_GRID="#CFCFCC", PLOT_AXIS="#3C3C3A", PLOT_ERRORBAR="#A3B4C9", PLOT_FLAGGED="#7A7A77",
+    PLOT_NEUTRAL="#70706D", SERIES=_LIGHT_SERIES, QUIET_SERIES="#6A6A6A", VIEW_BG="#161616",
+    RADIUS=0, UI_FAMILIES=("Cambria", "Georgia", "Times New Roman"), shape="rules",
+)  # fmt: skip
+
+LOGBOOK = Palette(
+    "logbook", "Logbook", "Pale green ledger paper and dark green ink", False,
+    BG="#EDF1E4", SURFACE="#E1E8D5", RAISED="#F8FAF3", RAISED_HOVER="#D6DFC7", ROW_HOVER="#E4EBD8",
+    LINE="#C3CFB0", LINE_STRONG="#7C8D6A",
+    TEXT="#1A251F", TEXT_DIM="#3A473D", TEXT_FAINT="#4C594D", DISABLED="#93A08B",
+    ACCENT="#24533A", ACCENT_HOVER="#2F6B4B", ACCENT_PRESSED="#163524", ACCENT_SOFT="#C9D9B5", LINK="#1D4C78",
+    FOCUS="#1D4C78", ON_ACCENT="#FFFFFF",
+    GOOD="#226030", WARN="#6E4700", ERROR="#9E2428", DANGER="#A52D2B", ON_DANGER="#FFFFFF",
+    PLOT_BG="#FBFCF7", PLOT_GRID="#C3CFB0", PLOT_AXIS="#4C594D", PLOT_ERRORBAR="#9DB3C4", PLOT_FLAGGED="#747D70",
+    PLOT_NEUTRAL="#68766A", SERIES=_LIGHT_SERIES, QUIET_SERIES="#6A6A6A", VIEW_BG="#131713",
+    RADIUS=2, UI_FAMILIES=("Trebuchet MS", "Segoe UI", "Arial"), shape="ledger",
+)  # fmt: skip
+
+INSTRUMENT = Palette(
+    "instrument", "Instrument", "Plain dark grey, lettered like a control panel", True,
+    BG="#141414", SURFACE="#1A1A1A", RAISED="#252525", RAISED_HOVER="#323232", ROW_HOVER="#1F1F1F",
+    LINE="#2E2E2E", LINE_STRONG="#5C5C5C",
+    TEXT="#ECECEC", TEXT_DIM="#BEBEBE", TEXT_FAINT="#9A9A9A", DISABLED="#6A6A6A",
+    ACCENT="#D4D4D4", ACCENT_HOVER="#F0F0F0", ACCENT_PRESSED="#ADADAD", ACCENT_SOFT="#393939", LINK="#8CC4BC",
+    FOCUS="#7FD1C0", ON_ACCENT="#141414",
+    GOOD="#6FBE85", WARN="#E0A63C", ERROR="#EE7F76", DANGER="#CF5850", ON_DANGER="#140404",
+    PLOT_BG="#0F0F0F", PLOT_GRID="#383838", PLOT_AXIS="#9A9A9A", PLOT_ERRORBAR="#5A6873", PLOT_FLAGGED="#969696",
+    PLOT_NEUTRAL="#868686", SERIES=_DARK_SERIES, QUIET_SERIES="#A3A3A3", VIEW_BG="#0A0A0A",
+    RADIUS=0, UI_FAMILIES=("Bahnschrift", "Segoe UI", "Arial"), shape="panel",
+)  # fmt: skip
+
+RED_LIGHT = Palette(
+    "red", "Red light", "For beside the telescope. Pictures and graphs keep their colours", True,
+    BG="#0A0302", SURFACE="#120504", RAISED="#1E0907", RAISED_HOVER="#300E0A", ROW_HOVER="#190705",
+    LINE="#3A120D", LINE_STRONG="#7A2A20",
+    TEXT="#FF9F8C", TEXT_DIM="#EA7C68", TEXT_FAINT="#D66653", DISABLED="#7C382D",
+    ACCENT="#E05440", ACCENT_HOVER="#F27A66", ACCENT_PRESSED="#B8402F", ACCENT_SOFT="#3A0F0A", LINK="#FF8A70",
+    FOCUS="#FFB59E", ON_ACCENT="#0A0201",
+    GOOD="#C9A25E", WARN="#F0A040", ERROR="#FF6F7A", DANGER="#E05440", ON_DANGER="#0A0201",
+    PLOT_BG="#070201", PLOT_GRID="#3A120D", PLOT_AXIS="#D66653", PLOT_ERRORBAR="#7A3A32", PLOT_FLAGGED="#9A6A62",
+    PLOT_NEUTRAL="#A85A4C", SERIES=_DARK_SERIES, QUIET_SERIES="#9C8A86", VIEW_BG="#050101",
+    RADIUS=2, shape="panel",
+)  # fmt: skip
+
 # The drawings of the planets: about their natural colours on a dark sky, so the same in every theme.
 PLANETS = {
     "OLD": "#FFC24A", "MOVED": "#FFD24A", "INK": "#E9EEF7", "FAINT": "#97A5BB", "SKY": "#05080F", "MOON": "#D9D9D9",
@@ -130,8 +206,8 @@ PLANETS = {
     "TITAN": "#F0B050", "RHEA": "#9CCBF7", "DIONE": "#9BE0B0", "TETHYS": "#F2A0B8", "ENCELADUS": "#E9EEF7", "MIMAS": "#C3A6F0", "IAPETUS": "#D6C08A",
 }  # fmt: skip
 
-ALL: dict[str, Palette] = {p.key: p for p in (MIDNIGHT, DARK, LIGHT, OLED, HIGH_CONTRAST)}
-DEFAULT = DARK.key
+ALL: dict[str, Palette] = {p.key: p for p in (MIDNIGHT, DARK, LIGHT, OLED, HIGH_CONTRAST, WORKBENCH, JOURNAL, LOGBOOK, INSTRUMENT, RED_LIGHT)}
+DEFAULT = INSTRUMENT.key
 
 
 def get(key: str) -> Palette:

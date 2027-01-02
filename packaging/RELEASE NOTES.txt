@@ -1,3 +1,42 @@
+JB's Astro Program 3.0.0
+========================
+2 January 2027.
+
+New to do and see
+- Messier collection, in Deep Sky: all 110 Messier objects as a grid. Those you have photographed show your own picture, the rest wait in grey,
+  and it suggests which to get next.
+- Fly through your own picture, in Deep Sky: its stars move past you at their real distances, measured by Gaia. Look at it from the side, and
+  save it as a video (MP4) or GIF. The nebula or galaxy itself stays flat. Needs online lookups. Tried on few pictures so far.
+- Variables & Transits opens with clear steps: import exposures, run an analysis, see what was found, and your previous analyses.
+- Five new themes, also with a shape of their own: Workbench, Journal, Logbook, Instrument and Red light. Instrument, in plain dark grey, is
+  the new default. Whoever has chosen a theme keeps it.
+- Report to the Minor Planet Center: a found asteroid can be measured against the Gaia stars and saved as a file (ADES) to upload yourself.
+  The application sends nothing. No report has been sent in yet, so check it first.
+- A box with facts about a known asteroid.
+
+Easier to begin
+- The start asks for your town (33,900 are built in, no internet needed) and whether it may look things up online.
+- Tonight puts the best known objects and the bright planets first, and near dawn it plans the coming night.
+- When an analysis finds only cosmic rays and faults of the camera, it says plainly that no changing star, planet, asteroid or flash was found.
+  After exposures were left out, it says that the results are out of date.
+- The search (Ctrl+K) also finds objects: try "orion", "m31" or "jupiter".
+- The analyses have plainer names: Asteroids and comets, Planets of other stars, Flashes and new sources, Camera and sharpness, Anything unusual.
+- Sky events: filter by date, time of day, dip, magnitude, and whether it has started.
+
+Better results
+- The search for asteroids was two and a half to six times faster on six test nights, with the same findings.
+- Fewer false dips: a dip is checked against other filters or colours, overexposed stars are left out, and dips made by uneven places on the
+  sensor are rated low.
+- Fewer false asteroids and flashes from hot pixels, glare and the border of the sensor. Comets and asteroids with a tail are listed once.
+- Large galaxies and nebulae are named instead of being listed as unexplained.
+- Satellite trails are off until you tick them, because that search takes long.
+- Before this release it was tried once on six public nights with a known answer, and got four right. It found the planets GJ 436 b and
+  WASP-52 b and the asteroid Eros, and stayed quiet on a night without a dip. It missed the planet GJ 1214 b and the asteroid Didymos, and
+  gave two false alarms. So check every candidate yourself.
+
+- Installing it over an older version keeps your data.
+
+
 JB's Astro Program 2.3.0
 ========================
 31 December 2026.

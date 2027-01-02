@@ -19,16 +19,18 @@ from ..core.models import (
     LightCurve,
     Measurement,
     Provenance,
+    Quality,
 )
 from ..imaging.types import FrameGroup, FrameProducts, PhotFlag, PhotometrySet
+from ..photometry import colours, timing
 from ..photometry import lightcurve as lcmod
-from ..photometry import timing
 from ..photometry import transit_model as tm
 from ..photometry import variability as var
-from ..photometry.differential import corrected_with, split_halves, usable
+from ..photometry.differential import corrected_with, nanmedian, split_halves, usable
 from ..photometry.explanations import annotate, surroundings, transit_checks
 from ..photometry.measure import MAX_STARS, rotation_deg, segments, stack_transforms
 from .base import AnalysisContext, Engine, Param
+from .combine import STAR_ARCSEC, arcsec_between
 from .common import report_frames, star_sightings
 from .variable import KEY_GRID_PX
 
@@ -38,6 +40,8 @@ REFERENCE_DURATION_H = 2.0  # detection limits are quoted for a dip of about thi
 MIN_DIP_SNR = 6.0  # real noise has longer tails than a Gaussian, so the trial-corrected limit never drops below this
 MAX_SATURATED_SHARE = 0.05
 PRECISION_CURVES = 3
+MAX_COLOUR_CHECKS = 5  # dips per group of a colour camera looked at in red and blue: every exposure must be read again for each
+UNEVEN_WARN = 0.005  # differences between places on the sensor from here on can imitate the dip of a large planet
 # Periodic search
 MAX_PERIODIC_STARS = 30  # the period search is the slow part: it is run on the stars with the strongest single dips
 MAX_PERIODS = 40_000
@@ -47,6 +51,24 @@ BLS_OVERSAMPLE = 5
 EVENT_SNR = 3.0  # one dip supports a period when it alone reaches this
 MIN_RELIABLE_EVENTS = 3  # two dips fix a spacing, not a period
 MAX_LISTED_EVENTS = 20
+
+
+def overexposed(phot: PhotometrySet) -> str:
+    """A sentence when the brightest star is saturated, else "". It is often the star the exposures were taken for."""
+    measured = np.maximum(1, np.isfinite(phot.flux).sum(axis=1))
+    cut = ((phot.flags & int(PhotFlag.SATURATED)) != 0).sum(axis=1) > MAX_SATURATED_SHARE * measured
+    level = np.where(np.isfinite(phot.flux).any(axis=1), np.nansum(phot.flux, axis=1) / measured, -np.inf)
+    brightest = int(np.argmax(level))
+    if not cut[brightest]:
+        return ""
+    x, y = lcmod.raw_position(phot, phot.x_ref[brightest], phot.y_ref[brightest])
+    others = int(cut.sum()) - 1
+    if not others:
+        return f"the brightest star, near ({x:.0f}, {y:.0f}), is overexposed, a dip in it cannot be seen. Shorter exposures avoid that."
+    return (
+        f"the brightest star, near ({x:.0f}, {y:.0f}), and {others} more are overexposed, dips in them cannot be seen. "
+        "Shorter exposures avoid that."
+    )
 
 
 @dataclass(slots=True)
@@ -102,6 +124,7 @@ class Search:
     durations: np.ndarray  # [D] days
     spans: list[float]  # days, one per stretch
     cover: tm.Coverage
+    uneven: tm.Uneven | None = None
     threshold: float = 0.0
     trials: float = 0.0
     beta: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)))  # [K,D]
@@ -118,8 +141,8 @@ class Search:
 
 class TransitEngine(Engine):
     key = "transit"
-    version = "1.3"
-    title = "Exoplanet transits"
+    version = "1.6"
+    title = "Planets of other stars"
     summary = "Looks for small temporary dips in starlight like those made by a planet crossing its star."
     description = (
         "Uses the same comparison-star photometry as the variable-star module. Boxes of many lengths are slid along "
@@ -140,7 +163,7 @@ class TransitEngine(Engine):
               "Stars whose expected detection limit for a two-hour dip is worse than this are left out: they could not "
               "show a planet-sized dip.", 0.1, 50.0),
         Param("max_duration_h", "Longest dip (hours)", 8.0,
-              "Also limited to 60 % of the longest unbroken observing stretch.", 0.5, 48.0),
+              f"Also limited to {tm.LONGEST_SHARE * 100:.0f} % of the longest unbroken observing stretch.", 0.5, 48.0),
         Param("false_alarm", "False-alarm level", 0.01,
               "Average number of false dips that Gaussian noise would give in the whole run. Lower is stricter.",
               1e-6, 0.5),
@@ -184,15 +207,18 @@ class TransitEngine(Engine):
                 report_frames(ctx, group, result)
         if not done:
             raise InsufficientData(" ".join(reasons))
+        self._other_filters(ctx, suitable, result)
         result.limitations += [
             "Not yet tested on real exposures of known transits.",
             "A dip alone cannot show that a planet caused it. Eclipsing binaries, faint neighbours and imperfect "
             "correction of the atmosphere give the same signature.",
             "Radii are ratios to the star and assume that the dip is a central transit of the measured star. Limb "
             "darkening is not modelled, which changes the ratio by a few percent.",
-            "Slow changes are followed by a straight line around each dip. Dips longer than 60 % of an observing "
+            f"Slow changes are followed by a straight line around each dip. Dips longer than {tm.LONGEST_SHARE * 100:.0f} % of an observing "
             "stretch, or seen only in part, can be missed or measured wrongly.",
             "Only the strongest dip of each star is reported by the single-dip search.",
+            "The comparison with other colours needs exposures through another filter during the same dip, or a colour camera. It has not been "
+            "tried on a real transit seen with a colour camera.",
         ]
         ctx.progress(1.0, "Transit search finished")
         return result
@@ -222,10 +248,14 @@ class TransitEngine(Engine):
         measured = np.maximum(1, np.isfinite(phot.flux).sum(axis=1))
         chosen &= ((phot.flags & int(PhotFlag.SATURATED)) != 0).sum(axis=1) <= MAX_SATURATED_SHARE * measured
         n_unsaturated = int(chosen.sum())
+        if said := overexposed(phot):
+            ctx.warn(f"{tag}: {said}")
         # Expected limit before looking at any dip: SNR limit x error of an average over the reference duration.
         scale = lcmod.error_scale(phot)
         err = np.where(good, phot.rel_flux_err * scale[:, None], np.nan)
-        ref = float(durations[np.argmin(np.abs(durations * 24 - REFERENCE_DURATION_H))])
+        # The longest boxes do not count here: averaging over them would let in stars too faint to judge a dip of usual length.
+        usual = durations[: max(1, int((durations <= tm.LONG_SHARE * max(spans)).sum()))]
+        ref = float(usual[np.argmin(np.abs(usual * 24 - REFERENCE_DURATION_H))])
         n_ref = max(1.0, ref / cover.cadence_d)
         expected = np.full(chosen.size, np.inf)
         some = np.flatnonzero(chosen)
@@ -422,6 +452,15 @@ class TransitEngine(Engine):
         wants_periods = bool(ctx.params["search_periods"])
         share = alpha / 2 if wants_periods else alpha  # two searches share the allowed number of false alarms
         rows = self._scan(ctx, s, share, start + 0.62 * span, start + 0.78 * span)
+        best = np.argsort(-np.nanmedian(np.where(s.w > 0, s.w, np.nan), axis=1), kind="stable")[: tm.SHIFT_STARS]
+        level = np.where(s.w[best] > 0, s.y[best], np.nan)
+        s.uneven = tm.unevenness(s.t * 1440, phot.dx, phot.dy, level / np.nanmedian(level, axis=1)[:, None])
+        if s.uneven is not None and s.uneven.size >= UNEVEN_WARN and s.uneven.size > s.uneven.same_place:
+            ctx.warn(
+                f"{tag}: the stars moved over the sensor by about {np.nanmax(np.hypot(phot.dx - np.nanmedian(phot.dx), phot.dy - np.nanmedian(phot.dy))):.0f} px, "
+                f"and their brightness changes by about {s.uneven.size:.1%} from place to place. Dips of a few times that size can come from it. "
+                "Guiding that keeps the stars in place avoids that."
+            )
         periodic: dict[int, Periodic] = {}
         if wants_periods:
             periodic = self._periodic(ctx, s, share, start + 0.78 * span, start + 0.9 * span, result, tag)
@@ -450,6 +489,17 @@ class TransitEngine(Engine):
             cand, curve = self._candidate(ctx, group, frames, s, k, periodic.get(k), crowded)
             result.candidates.append(cand)
             result.lightcurves.append(curve)
+        if phot.plane in ("R", "G", "B"):
+            made = result.candidates[len(result.candidates) - len(listed) :]
+            todo = [(c, int(s.star[k])) for c, k in zip(made, listed, strict=True) if c.quality != Quality.LOW][:MAX_COLOUR_CHECKS]
+            for i, (cand, star) in enumerate(todo):
+                part = ctx.subprogress(start + span * (0.9 + 0.09 * i / len(todo)), start + span * (0.9 + 0.09 * (i + 1) / len(todo)))
+                own = colours.Box(**cand.extra["box"])
+                seen = colours.other_planes(
+                    phot, star, own, {int(e.id): e for e in group.exposures if e.id is not None}, stack_transforms(frames, ids, phot.reference_id),
+                    labels, good[star], ctx.products.planes, lambda f, part=part: part(f, "Looking for the dip in red and blue light"),
+                )  # fmt: skip
+                self._apply_colours(cand, {"R": "red", "G": "green", "B": "blue"}[phot.plane], own, seen)
         # The most precise curves, so the user can judge the noise by eye.
         precise = [int(k) for k in np.argsort(s.limit[:, s.reference], kind="stable") if k not in listed]
         for k in precise[:PRECISION_CURVES]:
@@ -457,6 +507,72 @@ class TransitEngine(Engine):
             curve.label = f"Precision check, no dip found: {curve.label}"
             result.lightcurves.append(annotate(curve, phot, int(s.star[k])))
         self._summarise(group, s, set(order), runs, flips, result)
+
+    # ---- other colours ------------------------------------------------------------------------------------
+    def _other_filters(self, ctx: AnalysisContext, groups: list[FrameGroup], result: EngineResult) -> None:
+        """Look at every dip in the exposures of the same star through other filters at the same time."""
+        by_key = {g.key: g for g in groups}
+        seen: dict[int, list[colours.Seen]] = {}
+        for g in groups:
+            times = [float(e.jd_utc_mid) for e in g.dated if e.jd_utc_mid is not None]
+            ask = []
+            for n, c in enumerate(result.candidates):
+                own, at = by_key.get(c.extra.get("group", "")), c.extra["box"]["mid"]
+                if own is None or own is g or not g.filter or not own.filter or own.filter == g.filter or c.ra_deg is None or c.dec_deg is None:
+                    continue
+                if min(times) < at < max(times):
+                    ask.append((n, c))
+            if not ask:
+                continue
+            ctx.progress(0.99, f"Looking for the dips through {g.filter}")
+            try:
+                phot = ctx.products.photometry(g)
+                frames = ctx.products.register(g)
+            except InsufficientData:
+                continue
+            ids = [int(i) for i in phot.exposure_ids]
+            labels, _, _ = segments(phot.jd_utc_mid, rotation_deg(stack_transforms(frames, ids, phot.reference_id)), ctx.settings.session_gap_hours)
+            good = var.good_points(phot)
+            err = np.where(good, phot.rel_flux_err * lcmod.error_scale(phot)[:, None], np.nan)
+            w = np.where(good, 1.0 / np.where(good, err, 1.0) ** 2, 0.0)
+            bright = nanmedian(err, axis=1)
+            for n, c in ask:
+                apart = np.array([arcsec_between(c.ra_deg, c.dec_deg, a, d) for a, d in zip(phot.ra, phot.dec, strict=True)])  # type: ignore[arg-type]
+                near = np.flatnonzero(apart <= STAR_ARCSEC)
+                own_box = colours.Box(**c.extra["box"])
+                depth, e = math.nan, math.nan
+                if near.size:
+                    star = int(near[np.argmin(apart[near])])
+                    # Faint stars say little about how well a brighter one is measured.
+                    alike = np.flatnonzero(bright <= 3 * bright[star])
+                    rows = np.concatenate([[star], alike[alike != star]])
+                    depth, e = colours.depth_at(phot.jd_utc_mid, phot.rel_flux[rows], w[rows], labels, 0, own_box)
+                seen.setdefault(n, []).append(colours.compare(own_box, g.filter, depth, e))
+        for n, found in seen.items():
+            c = result.candidates[n]
+            self._apply_colours(c, str(c.extra.get("filter") or "this filter"), colours.Box(**c.extra["box"]), found)
+
+    @staticmethod
+    def _apply_colours(c: Candidate, own_colour: str, own: colours.Box, seen: list[colours.Seen]) -> None:
+        """Another colour can lower the rating, never raise it."""
+        effect, text = colours.reading(own_colour, own, seen)
+        c.evidence += [Evidence(t) for t in text]
+        c.extra["colours"] = {
+            "effect": effect, "seen": [{"colour": s.colour, "depth": _number(s.depth), "err": _number(s.err), "verdict": s.verdict} for s in seen],
+        }  # fmt: skip
+        for s in seen:
+            if math.isfinite(s.depth):
+                c.measurements.append(Measurement(f"Dip depth in {s.colour}", s.depth * 100, "%", s.err * 100, Provenance.CALCULATED,
+                                                  "The same star at the same time. The error includes slow noise."))  # fmt: skip
+        if effect:
+            c.follow_up = [f for f in c.follow_up if not f.startswith("Rule out an eclipsing binary: observe a dip in two filters")]
+        if effect == "lower":
+            c.quality = Quality.LOW
+            c.quality_reasons = [r for r in c.quality_reasons if not r.startswith("Seen only once, so the rating")]
+            c.quality_reasons.append(f"Lowers the rating: {text[0][0].lower()}{text[0][1:]}")
+            c.alternatives.insert(0, "A bad pixel, or two stars of different colours of which one is eclipsed.")
+        else:
+            c.quality_reasons += text
 
     # ---- one candidate ------------------------------------------------------------------------------------
     @staticmethod
@@ -535,7 +651,10 @@ class TransitEngine(Engine):
         # -- tests
         with np.errstate(invalid="ignore"):
             others = box.depth / (box.sigma * s.beta[:, d]) >= 3
-        others[k] = False
+            able = 3 * box.sigma * s.beta[:, d] <= tm.AS_DEEP * depth
+            as_deep = others & able & (box.depth >= tm.AS_DEEP * depth)
+        able &= np.isfinite(box.depth)
+        others[k] = able[k] = as_deep[k] = False
         zp = phot.zero_point[None, :]
         zp_ok = np.isfinite(zp)
         transparency = tm.box_at(s.t, zp, np.where(zp_ok, 1.0, 0.0), s.labels, mid, duration).depth[0]
@@ -551,6 +670,10 @@ class TransitEngine(Engine):
             )
             if left is not None:
                 nuisance[name] = left / depth
+        uneven = None
+        if s.uneven is not None:
+            own = phot.rel_flux_err[star, window]
+            uneven = tm.depth_on_uneven_sensor(s.t[window], s.y[k, window], own, mid, duration, phot.dx[window], phot.dy[window], s.uneven)
         flags = phot.flags[star]
         measured = np.isfinite(phot.flux[star])
         width, height = group.exposures[0].width, group.exposures[0].height
@@ -570,11 +693,14 @@ class TransitEngine(Engine):
             n_before=int((s.t[near] < mid - duration / 2).sum()),
             n_after=int((s.t[near] > mid + duration / 2).sum()),
             events=periodic.supporting if periodic else 1,
+            share_of_stretch=duration / max(float(np.ptp(s.t[s.labels == here])), duration),
             beta=beta,
             ingress=fit.ingress if fit else None,
             ingress_err=fit.ingress_err if fit else None,
             others_dipping=int(others.sum()),
             others_tested=int(np.isfinite(box.depth).sum()) - 1,
+            others_able=int(able.sum()),
+            others_as_deep=int(as_deep.sum()),
             transparency_drop=float(transparency) if np.isfinite(transparency) else None,
             half_depths=self._half_depths(s, star, mid, duration),
             nuisance=nuisance,
@@ -591,6 +717,7 @@ class TransitEngine(Engine):
             secondary_sigma=periodic.secondary_sigma if periodic else None,
             crowded=crowded,
             without_deepest=tm.without_deepest(s.t[window], s.y[k, window], err[window], mid, duration),
+            uneven=uneven,
             flicker=tm.flicker(s.t[window], s.y[k, window] - fit.model(s.t[window]), mid, duration) if fit else None,
             flicker_limit=tm.flicker_limit(int((np.abs(s.t[near] - mid) <= duration / 2).sum()), int((np.abs(s.t[near] - mid) > duration / 2).sum())),
         )
@@ -600,6 +727,10 @@ class TransitEngine(Engine):
             evidence.append(Evidence(f"Without its deepest exposure, {checks.without_deepest:.0%} of the dip is left."))
         if checks.flicker is not None:
             evidence.append(Evidence(f"The scatter during the dip is {checks.flicker:.1f} times the scatter outside it."))
+        if checks.uneven is not None and s.uneven is not None:
+            evidence.append(Evidence(
+                f"Stars here differ by about {s.uneven.size:.2%} from place to place on the sensor. Allowing for that, the depth is "
+                f"{checks.uneven[0]:.2%} +/- {checks.uneven[1]:.2%}."))  # fmt: skip
         for c in var.nuisance_correlations(phot, star, near, xs, ys):
             chance = f"chance {c.p:.1e}" if np.isfinite(c.p) else "significance not measurable"
             evidence.append(Evidence(f"Around the dip, rank correlation with {c.name}: {c.rho:+.2f} ({chance}, {c.n} points)."))
@@ -692,6 +823,7 @@ class TransitEngine(Engine):
                 "star_id": int(phot.star_ids[star]),
                 "plane": phot.plane,
                 "filter": phot.filter,
+                "box": {"mid": mid + s.t_ref, "duration": duration, "depth": depth, "err": sigma, "beta": beta},
                 "checks": transit_checks(checks, verdict.concerns, star_facts),
                 "transit": {
                     "mid_jd_utc": mid_jd,
@@ -740,7 +872,8 @@ class TransitEngine(Engine):
                 f"Box fit: depth {c.depth:.3%} with {c.n_in} exposures inside, {c.n_before} before and {c.n_after} after it in the "
                 f"same stretch. Red-noise factor {c.beta:.2f}."
             ),
-            Evidence(f"At the same time {c.others_dipping} of {c.others_tested} other tested stars show a 3-sigma dip."),
+            Evidence(f"At the same time {c.others_dipping} of {c.others_tested} other tested stars show a 3-sigma dip. "
+                     f"{c.others_able} of them are measured well enough to show one half as deep as this; {c.others_as_deep} do."),
         ]
         if single:
             out.append(Evidence(

@@ -12,6 +12,7 @@ those cannot be real, and a finding must be clearer than the best of them.
 from __future__ import annotations
 
 import base64
+import ctypes
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -22,6 +23,7 @@ from scipy.ndimage import binary_dilation, gaussian_filter, map_coordinates
 from scipy.optimize import minimize
 from scipy.stats import chi2, norm, poisson
 
+from .. import native
 from ..core import threads
 
 CLIP = 4.0  # no single exposure counts more than this many sigma, so a flash, a hot pixel or a satellite cannot do it alone
@@ -33,7 +35,19 @@ MOST_WORK = 5e11  # additions: some minutes. Beyond it, only slower motions are 
 MEMORY = 1_200_000_000  # bytes for all maps together, at most
 UNEVEN = 0.3  # share by which the brightness may change through haze, height or rotation
 WIDE = 0.35  # of the peak: more light than this beside it means a glow, not a point
+SPOT_REACH = 10.0  # star widths
+SPOT_EXPOSURES = 5
+SPOT_BRIGHTER = 1.5  # times
+SPOT_SIGMA = 3.5
+GLARE_STARS = 40  # brightest stars whose glare is thought of
+GLARE_TURN = 30.0  # degrees at least
+GLARE_SAME = 12.0  # degrees by which the arms may seem to turn differently
+GLARE_ARMS = 4  # pieces of glare that must agree before any of them is thrown out
 KEPT = 400  # sums per search that are looked at closely
+
+
+def _pointers(images: list[np.ndarray]) -> ctypes.Array:
+    return (ctypes.POINTER(ctypes.c_int16) * len(images))(*(native.ptr(z) for z in images))
 
 
 @dataclass(slots=True)
@@ -47,6 +61,7 @@ class Maps:
     step: int  # analysis pixels per grid pixel
     width: float  # of a star, in grid pixels
     strip: int = 0  # rows added up at a time, 0 for all: with little memory the maps lie in a file and are read piece by piece
+    places: ctypes.Array | None = None  # where the maps lie in memory, for the C library: collecting that takes longer than using it
 
     @property
     def total(self) -> float:
@@ -55,6 +70,12 @@ class Maps:
     def series(self, x: float, y: float, vx: float, vy: float) -> np.ndarray:
         """Unweighted signal-to-noise in each exposure along a path, in grid pixels."""
         out = np.empty(len(self.z))
+        if native.lib is not None:
+            px, py = (np.ascontiguousarray(a, float) for a in (x + vx * self.t, y + vy * self.t))
+            if self.places is None:
+                self.places = _pointers(self.z)
+            native.lib.jb_along(self.places, len(self.z), *self.z[0].shape, native.ptr(px), native.ptr(py), native.ptr(out))
+            return out * self.unit / self.weight
         for i, (m, t) in enumerate(zip(self.z, self.t, strict=True)):
             px, py = x + vx * t, y + vy * t
             x0, y0 = math.floor(px), math.floor(py)
@@ -107,17 +128,32 @@ def grid_step(shape: tuple[int, int], fwhm: float, n: int, free: float) -> int:
 
 def snr_map(image: np.ndarray, mean: np.ndarray, noise: np.ndarray, blocked: np.ndarray, fwhm: float) -> np.ndarray:
     """What is new in an aligned exposure, matched to the shape of a star, in units of its own scatter. 0 where nothing can be said."""
-    bad = blocked | ~np.isfinite(image)
-    good = np.float32(1) / noise**2
-    good[bad] = 0
-    d = np.where(bad, np.float32(0), image - mean)
-    np.clip(d, -10 * noise, 10 * noise, out=d)
     s = fwhm / 2.3548
-    top = gaussian_filter(d * good, s, mode="constant", truncate=3)
-    below = np.sqrt(np.maximum(gaussian_filter(good, s / math.sqrt(2), mode="constant", truncate=3), 0))
-    out = np.zeros_like(top)
-    np.divide(top, below, out=out, where=below > 0.3 * float(np.median(below)))
-    out[bad] = 0
+    h = image.shape[0]
+    reach = int(3 * s + 0.5) + 1  # rows that a smoothed row depends on
+    out, below = np.empty(image.shape, np.float32), np.empty(image.shape, np.float32)
+
+    def smooth(rows: slice) -> None:
+        wide = slice(max(0, rows.start - reach), min(h, rows.stop + reach))
+        own = slice(rows.start - wide.start, rows.stop - wide.start)
+        bad = blocked[wide] | ~np.isfinite(image[wide])
+        good = np.float32(1) / noise[wide] ** 2
+        good[bad] = 0
+        d = np.where(bad, np.float32(0), image[wide] - mean[wide])
+        np.clip(d, -10 * noise[wide], 10 * noise[wide], out=d)
+        out[rows] = gaussian_filter(d * good, s, mode="constant", truncate=3)[own]
+        below[rows] = np.sqrt(np.maximum(gaussian_filter(good, s / math.sqrt(2), mode="constant", truncate=3), 0))[own]
+
+    bands = threads.pieces(h, max(64, 4 * reach, math.ceil(h / threads.count())))
+    threads.each(smooth, bands)
+    least = 0.3 * float(np.median(below))
+
+    def divide(rows: slice) -> None:
+        use = below[rows] > least
+        np.divide(out[rows], below[rows], out=out[rows], where=use)
+        out[rows][~use | blocked[rows] | ~np.isfinite(image[rows])] = 0
+
+    threads.each(divide, bands)
     some = out[::3, ::3]
     some = some[some != 0]
     spread = 1.4826 * float(np.median(np.abs(some - np.median(some)))) if some.size > 100 else 0.0
@@ -163,6 +199,27 @@ def _add(out: np.ndarray, m: np.ndarray, dx: int, dy: int) -> None:
     out[y0:y1, x0:x1] += m[y0 + dy : y1 + dy, x0 + dx : x1 + dx]
 
 
+def _peaks(sums: list[np.ndarray], dx: list[int], dy: list[int], limit: int, room: list[int]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(y, x, sum) where the shifted images add up to at least ``limit`` or at most ``-limit``, row by row. ``room`` is kept between calls."""
+    h, w = sums[0].shape
+    if native.lib is None:
+        out = np.zeros((h, w), np.int16)
+        for s, a, b in zip(sums, dx, dy, strict=True):
+            _add(out, s, a, b)
+        y, x = np.nonzero((out >= limit) | (out <= -limit))
+        return y, x, out[y, x]
+    shift_x, shift_y = np.array(dx, np.int64), np.array(dy, np.int64)
+    images, row = _pointers(sums), np.empty(w, np.int16)
+    while True:
+        y, x, v = np.empty(room[0], np.int32), np.empty(room[0], np.int32), np.empty(room[0], np.int16)
+        n = native.lib.jb_shifted_sum(
+            images, len(sums), h, w, native.ptr(shift_x), native.ptr(shift_y), limit, native.ptr(row), room[0], native.ptr(y), native.ptr(x), native.ptr(v)
+        )  # fmt: skip
+        if n <= room[0]:
+            return y[:n], x[:n], v[:n]
+        room[0] = 2 * n
+
+
 def motions(slow: float, fast: float, fine: float, rough: int) -> list[tuple[float, float, np.ndarray]]:
     """Cells of ``rough`` by ``rough`` fine motions: their middle, and those of them within the limits."""
     n = math.ceil(fast / (fine * rough) + 0.5)
@@ -182,8 +239,9 @@ def motions(slow: float, fast: float, fine: float, rough: int) -> list[tuple[flo
 
 def scan(
     m: Maps, t: np.ndarray, slow: float, fast: float, check: Callable[[], None], progress: Callable[[float], None]
-) -> tuple[np.ndarray, int]:
-    """Rows of (sum in sigma, x, y, vx, vy) in grid pixels, and how many motions were tried."""
+) -> tuple[np.ndarray, np.ndarray, int]:
+    """Rows of (sum in sigma, x, y, vx, vy) in grid pixels for bright places and for dark ones, whose sums are given as positive, and how many
+    motions were tried."""
     h = m.z[0].shape[0]
     # A path leaves its row by this much at most. The strips overlap by it, and each only answers for its own rows.
     reach = math.ceil(1.1 * fast * float(np.abs(t).max())) + 3
@@ -191,19 +249,21 @@ def scan(
         return _scan(m.z, m, t, slow, fast, check, progress)
     core = max(m.strip - 2 * reach, reach, 32)
     begins = list(range(0, h, core))
-    parts, count = [], 0
+    parts: tuple[list[np.ndarray], list[np.ndarray]] = ([], [])
+    count = 0
     for k, a in enumerate(begins):
         low, high = max(0, a - reach), min(h, a + core + reach)
-        rows, count = _scan([np.array(z[low:high]) for z in m.z], m, t, slow, fast, check, lambda f, k=k: progress((k + f) / len(begins)))
-        rows[:, 2] += low
-        parts.append(rows[(rows[:, 2] >= a) & (rows[:, 2] < a + core)])
-    merged = np.concatenate(parts)
-    return merged[np.argsort(-merged[:, 0], kind="stable")], count
+        *both, count = _scan([np.array(z[low:high]) for z in m.z], m, t, slow, fast, check, lambda f, k=k: progress((k + f) / len(begins)))
+        for rows, part in zip(both, parts, strict=True):
+            rows[:, 2] += low
+            part.append(rows[(rows[:, 2] >= a) & (rows[:, 2] < a + core)])
+    bright, dark = (np.concatenate(part) for part in parts)
+    return bright[np.argsort(-bright[:, 0], kind="stable")], dark[np.argsort(-dark[:, 0], kind="stable")], count
 
 
 def _scan(
     z: list[np.ndarray], m: Maps, t: np.ndarray, slow: float, fast: float, check: Callable[[], None], progress: Callable[[float], None]
-) -> tuple[np.ndarray, int]:
+) -> tuple[np.ndarray, np.ndarray, int]:
     n = len(z)
     order = np.argsort(t)
     size = max(2, round(math.sqrt(n)))
@@ -214,11 +274,11 @@ def _scan(
     fine = m.width / arc
     rough = max(1, min(12, int(0.8 * arc / max(longest, 1e-9))))
     cells = motions(slow, fast, fine, rough)
-    limit = np.int16(min(32767, LOOK_AT * m.total / m.unit))
+    limit = int(min(32767, LOOK_AT * m.total / m.unit))
     h, w = z[0].shape
     done = [0]
 
-    def one(cell: tuple[float, float, np.ndarray]) -> np.ndarray:
+    def one(cell: tuple[float, float, np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
         check()
         cx, cy, v = cell
         sums = []
@@ -227,26 +287,27 @@ def _scan(
             for i in g:
                 _add(s, z[i], round(cx * (t[i] - at)), round(cy * (t[i] - at)))
             sums.append(s)
-        found = []
-        out = np.empty((h, w), np.int16)
+        bright, dark, room = [], [], [4096]
         for vx, vy in v:
-            out[:] = 0
-            for s, at in zip(sums, middles, strict=True):
-                _add(out, s, round(vx * at), round(vy * at))
-            if out.max() < limit:
+            y, x, total = _peaks(sums, [round(vx * at) for at in middles], [round(vy * at) for at in middles], limit, room)
+            if not len(x):
                 continue
-            y, x = np.nonzero(out >= limit)
-            found.append(np.column_stack([out[y, x] * (m.unit / m.total), x, y, np.full(len(x), vx), np.full(len(x), vy)]))
+            rows = np.column_stack([total * (m.unit / m.total), x, y, np.full(len(x), vx), np.full(len(x), vy)])
+            up = total > 0
+            bright.append(rows[up])
+            rows = rows[~up]
+            rows[:, 0] *= -1
+            dark.append(rows)
         done[0] += 1
         progress(done[0] / len(cells))
-        if not found:
-            return np.empty((0, 5))
-        rows = np.concatenate(found)
-        return rows[np.argsort(-rows[:, 0])[:5000]]
+        return best(bright, 5000), best(dark, 5000)
 
-    rows = threads.each(one, cells)
-    merged = np.concatenate(rows) if rows else np.empty((0, 5))
-    return merged[np.argsort(-merged[:, 0])], sum(len(c[2]) for c in cells)
+    def best(parts: list[np.ndarray], most: int | None = None) -> np.ndarray:
+        rows = np.concatenate(parts) if parts else np.empty((0, 5))
+        return rows[np.argsort(-rows[:, 0])[:most]]
+
+    found = threads.each(one, cells)
+    return best([b for b, _ in found]), best([d for _, d in found]), sum(len(c[2]) for c in cells)
 
 
 def single_out(rows: np.ndarray, width: float, arc: float, most: int) -> np.ndarray:
@@ -353,13 +414,14 @@ def search(
     if affordable < fast:
         fast = affordable
         notes.append("faster motions were left out, because adding up this many large exposures for them would take too long")
-    rows, count = scan(m, m.t, slow, fast, check, lambda f: progress(0.45 * f, "Adding up the exposures along possible motions"))
+    # Dark spots cannot be real, so how dark the darkest gets shows what chance can do. Both are found in one go.
+    rows, dark, count = scan(m, m.t, slow, fast, check, lambda f: progress(0.9 * f, "Adding up the exposures along possible motions"))
     places = size / m.width**2
     trials = float(norm.isf(FALSE_ALARMS / max(1.0, places * count)))
     good, out_weak = _checked(m, rows, trials, check)
     _turn_over(m)
     try:
-        dark, _ = scan(m, m.t, slow, fast, check, lambda f: progress(0.5 + 0.45 * f, "Control search for dark spots, which cannot be real"))
+        progress(0.95, "Checking the dark spots, which cannot be real")
         fakes, _ = _checked(m, dark, 0.8 * trials, check)
     finally:
         _turn_over(m)
@@ -376,6 +438,51 @@ def search(
     out.movers.sort(key=lambda k: -k.snr)
     progress(1.0, "Finished adding up")
     return out
+
+
+def from_a_spot(places: np.ndarray, each: np.ndarray, fwhm: float) -> bool:
+    """Whether the light comes from a weak spot of the sensor. ``places`` on the sensor [exposures, 2], ``each`` the signal-to-noise there.
+
+    While the field drifts by a few star widths, a track can pass over the same spot for many exposures. It is bright there and faint
+    elsewhere. An object is as bright at one place of the sensor as at another. Long ways over the sensor are no work of a single spot.
+    """
+    if math.hypot(*np.ptp(places, axis=0)) > SPOT_REACH * fwhm:
+        return False
+    for here in np.hypot(*(places[:, None] - places[None]).transpose(2, 0, 1)) < 0.5 * fwhm:
+        on, off = each[here], each[~here]
+        if min(on.size, off.size) < SPOT_EXPOSURES:
+            continue
+        error = math.sqrt(on.var() / on.size + off.var() / off.size)
+        if on.mean() >= SPOT_BRIGHTER * max(float(off.mean()), 0.0) and on.mean() - off.mean() >= SPOT_SIGMA * error > 0:
+            return True
+    return False
+
+
+def turning_glare(movers: list[Mover], stars: np.ndarray, arc: float) -> list[bool]:
+    """Which movers are arms of the glare around bright stars. ``stars`` with x, y and flux.
+
+    Telescopes on some mounts turn against the sky during the night, and the bright arms that the holder of the secondary mirror draws
+    around every bright star turn with them. Pieces of these arms look like slow objects. They all go round a star, by the same angle.
+    """
+    bright = stars[np.argsort(-stars["flux"])[:GLARE_STARS]]
+    if len(movers) < GLARE_ARMS or len(bright) == 0:
+        return [False] * len(movers)
+    turns, far, even = np.zeros(len(movers)), np.full(len(movers), np.inf), np.zeros(len(movers), bool)
+    for k, v in enumerate(movers):
+        dx, dy = (np.array([a + b * s * arc / 2 for s in (-1, 0, 1)])[:, None] - c for a, b, c in ((v.x, v.vx, bright["x"]), (v.y, v.vy, bright["y"])))
+        angle, r = np.degrees(np.unwrap(np.arctan2(dy, dx), axis=0)), np.hypot(dx, dy)
+        turn = angle[2] - angle[0]
+        around = np.flatnonzero(np.abs(turn) >= GLARE_TURN)
+        if around.size:
+            s = around[np.argmin(r[1, around] / np.sqrt(np.maximum(bright["flux"][around], 1e-9)))]
+            turns[k], far[k], even[k] = turn[s], r[1, s], r[:, s].max() <= 2 * r[:, s].min()
+    agree = np.array([int((even & (np.abs(turns - t) <= GLARE_SAME)).sum()) if e else 0 for t, e in zip(turns, even, strict=True)])
+    if agree.max(initial=0) < GLARE_ARMS:
+        return [False] * len(movers)
+    usual = turns[int(np.argmax(agree))]
+    arms = even & (np.abs(turns - usual) <= GLARE_SAME)
+    # Once it is clear that the glare turned, pieces closer in, where one arm runs into the next, are no objects either.
+    return [bool(a or (t * usual > 0 and f <= far[arms].max())) for a, t, f in zip(arms, turns, far, strict=True)]
 
 
 def picture(m: Maps, v: Mover, half: int = 20) -> dict[str, int | str]:

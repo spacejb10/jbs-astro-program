@@ -190,14 +190,15 @@ def test_paths_that_touch():
 def test_piece_by_piece_gives_the_same_sums(tmp_path):
     """With little memory the maps lie in a file and are added up in strips."""
     m = maps(at=(45, 40))
-    whole, count = fm.scan(m, m.t, 0.1, 1.0, lambda: None, lambda f: None)
+    whole, dark, count = fm.scan(m, m.t, 0.1, 1.0, lambda: None, lambda f: None)
     z = fm.shelf(tmp_path / "maps", N, m.z[0].shape)
     for a, b in zip(z, m.z, strict=True):
         a[:] = b
     for strip in (1, 90, 70):  # too few rows for the reach, more than there are, and in between
         n = fm.Maps(z, m.unit, m.weight, T, 1, 2.0, strip)
-        rows, tried = fm.scan(n, n.t, 0.1, 1.0, lambda: None, lambda f: None)
+        rows, low, tried = fm.scan(n, n.t, 0.1, 1.0, lambda: None, lambda f: None)
         assert tried == count and len(rows) and sorted(map(tuple, rows)) == sorted(map(tuple, whole))
+        assert sorted(map(tuple, low)) == sorted(map(tuple, dark))
 
 
 def test_how_much_is_added_up_at_a_time():

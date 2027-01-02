@@ -35,12 +35,13 @@ PLOT_BG = PLOT_GRID = PLOT_AXIS = PLOT_ERRORBAR = PLOT_FLAGGED = PLOT_NEUTRAL = 
 QUIET_SERIES = VIEW_BG = ASSETS = ""
 FOCUS_WIDTH = 1
 STRONG = False
+RADIUS = 5  # of corners
+EDGE = ""
 
 # ---- sizes (device independent pixels; Qt scales them on high-DPI displays) -------------------
 S1, S2, S3, S4, S5, S6 = 4, 8, 12, 16, 24, 32
 ROW_H = 30
 CONTROL_H = 32
-RADIUS = 5
 NAV_WIDE, NAV_NARROW = 192, 56
 NAV_COLLAPSE_BELOW = 1080  # window width under which the navigation shows icons only
 NAV_COLLAPSE_LOW = 690  # and window height: with headings and names it needs about 655
@@ -50,13 +51,15 @@ MAX_CONTENT = 1360  # reading pages stop growing here; tables, pictures and grap
 MIN_WINDOW = (860, 480)  # fits 1366x768 at 150 % scaling
 
 # ---- fonts -----------------------------------------------------------------------------------
-UI_FAMILIES = ["Segoe UI Variable Text", "Segoe UI", "Arial"]
+UI_FAMILIES: tuple[str, ...] = ()  # set by use()
 MONO_FAMILIES = ["Cascadia Mono", "Consolas", "Courier New"]
 
 
-def ui_font(px: int = 13, weight: QFont.Weight = QFont.Weight.Normal, tabular: bool = False) -> QFont:
+def ui_font(
+    px: int = 13, weight: QFont.Weight = QFont.Weight.Normal, tabular: bool = False, families: tuple[str, ...] = ()
+) -> QFont:
     f = QFont()
-    f.setFamilies(UI_FAMILIES)
+    f.setFamilies(list(families or UI_FAMILIES))
     f.setPixelSize(px)
     f.setWeight(weight)
     if tabular:
@@ -110,6 +113,11 @@ def use(key: str) -> palettes.Palette:
     PLOT_SERIES[:] = p.SERIES
     PLOT_TEXT, PLOT_POINT, PLOT_MODEL, PLOT_PREDICTED = p.TEXT_DIM, p.SERIES[0], p.SERIES[1], p.SERIES[2]
     return p
+
+
+def corner(px: float) -> float:
+    """The radius of a drawn corner that is ``px`` in the plain themes: never rounder than the theme itself."""
+    return px if current.RADIUS >= 5 else min(px, current.RADIUS)
 
 
 GRID_ALPHA = 0.22
@@ -204,7 +212,7 @@ QPushButton[kind="quiet"]:checked { background: $ACCENT_SOFT; color: $TEXT; }
 QPushButton[kind="quiet"]:focus { border-color: $FOCUS; }
 QPushButton[kind="quiet"]:disabled { color: $DISABLED; }
 QPushButton[kind="chip"] { background: transparent; border-color: $LINE_STRONG; color: $TEXT_DIM; padding: 0 10px;
-  min-height: 26px; border-radius: 14px; }
+  min-height: 26px; border-radius: ${CHIP_RADIUS}px; }
 QPushButton[kind="chip"]:hover { background: $RAISED_HOVER; color: $TEXT; }
 QPushButton[kind="chip"]:checked { background: $ACCENT_SOFT; border-color: $ACCENT; color: $TEXT; }
 QPushButton[kind="chip"]:focus { border-color: $FOCUS; }
@@ -249,7 +257,7 @@ QAbstractSpinBox::up-arrow { image: url("$ASSETS/chevron-up.svg"); width: 11px; 
 QAbstractSpinBox::down-arrow { image: url("$ASSETS/chevron-down.svg"); width: 11px; height: 11px; }
 
 QCheckBox { spacing: 8px; min-height: 24px; background: transparent; }
-QCheckBox::indicator, QTableView::indicator { width: 16px; height: 16px; border: 1px solid $DISABLED; border-radius: 3px; background: $RAISED; }
+QCheckBox::indicator, QTableView::indicator { width: 16px; height: 16px; border: 1px solid $DISABLED; border-radius: ${SMALL_RADIUS}px; background: $RAISED; }
 QCheckBox::indicator:hover { border-color: $ACCENT_HOVER; }
 QCheckBox::indicator:checked, QTableView::indicator:checked { background: $ACCENT; border-color: $ACCENT; image: url("$ASSETS/check.svg"); }
 QCheckBox::indicator:indeterminate { background: $ACCENT; border-color: $ACCENT; image: url("$ASSETS/dash.svg"); }
@@ -307,7 +315,7 @@ QScrollArea { background: transparent; border: none; }
 QScrollArea > QWidget > QWidget[surface="clear"] { background: transparent; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
 QScrollBar:horizontal { background: transparent; height: 10px; margin: 0; }
-QScrollBar::handle { background: $LINE_STRONG; border-radius: 3px; margin: 2px; }
+QScrollBar::handle { background: $LINE_STRONG; border-radius: ${SMALL_RADIUS}px; margin: 2px; }
 QScrollBar::handle:vertical { min-height: 32px; }
 QScrollBar::handle:horizontal { min-width: 32px; }
 QScrollBar::handle:hover { background: $DISABLED; }
@@ -321,7 +329,7 @@ QSplitter::handle:vertical { height: 1px; }
 QSplitter::handle:hover { background: $ACCENT; }
 
 QMenu { background: $RAISED; border: 1px solid $LINE_STRONG; padding: 4px; }
-QMenu::item { padding: 6px 20px 6px 12px; border-radius: 3px; }
+QMenu::item { padding: 6px 20px 6px 12px; border-radius: ${SMALL_RADIUS}px; }
 QMenu::item:selected { background: $ACCENT_SOFT; }
 QMenu::item:disabled { color: $DISABLED; }
 QMenu::separator { height: 1px; background: $LINE; margin: 4px 8px; }
@@ -357,9 +365,64 @@ QFrame[surface="raised"] { border-color: $LINE_STRONG; }
 """)
 
 
+# A message as a whole box in the colour of its state, instead of a stripe beside it.
+_BOXED = """
+QFrame[banner="info"] { border: 1px solid $LINE_STRONG; }
+QFrame[banner="good"] { border: 1px solid $GOOD; }
+QFrame[banner="warn"] { border: 1px solid $WARN; }
+QFrame[banner="error"] { border: 1px solid $ERROR; }
+"""
+
+# Extra rules of the themes with a shape of their own (Palette.shape).
+SHAPES: dict[str, str] = {
+    "": "",
+    # raised buttons, sunken white fields, tabs and headings that look like parts of a machine
+    "bevel": _BOXED + """
+QPushButton { border-color: $EDGE $LINE_STRONG $LINE_STRONG $EDGE; }
+QPushButton:pressed, QPushButton:checked { border-color: $LINE_STRONG $EDGE $EDGE $LINE_STRONG; }
+QPushButton:focus { border-color: $FOCUS; }
+QPushButton[kind="chip"] { background: $RAISED; border-color: $EDGE $LINE_STRONG $LINE_STRONG $EDGE; }
+QPushButton[kind="chip"]:checked { border-color: $LINE_STRONG $EDGE $EDGE $LINE_STRONG; }
+QPushButton[kind="chip"]:focus { border-color: $FOCUS; }
+QLineEdit, QComboBox, QAbstractSpinBox, QPlainTextEdit, QTextEdit { background: $PLOT_BG;
+  border-color: $LINE_STRONG $EDGE $EDGE $LINE_STRONG; }
+QComboBox QAbstractItemView { background: $PLOT_BG; }
+QCheckBox::indicator { background: $PLOT_BG; border-color: $LINE_STRONG; }
+QHeaderView::section, QWidget[surface="panel"] QHeaderView::section { background: $SURFACE; color: $TEXT_DIM;
+  border: 1px solid; border-color: $EDGE $LINE_STRONG $LINE_STRONG $EDGE; }
+QSlider::handle:horizontal { width: 9px; border-radius: 0; background: $RAISED; border: 1px solid $LINE_STRONG; }
+QFrame[surface="raised"] { border-color: $EDGE $LINE_STRONG $LINE_STRONG $EDGE; }
+""",
+    # no boxes where a line will do; links are underlined as in print
+    "rules": _BOXED + """
+QLabel[role="section"] { color: $TEXT; }
+QPushButton[kind="link"], QPushButton[kind="tile-link"] { text-decoration: underline; }
+QPushButton[kind="chip"] { border-color: transparent; border-bottom-color: $LINE_STRONG; }
+QPushButton[kind="chip"]:checked { background: $ACCENT; border-color: $ACCENT; color: $ON_ACCENT; }
+QPushButton[kind="chip"]:focus { border-color: $FOCUS; }
+QLineEdit, QComboBox, QAbstractSpinBox { border-color: transparent; border-bottom-color: $LINE_STRONG; }
+QHeaderView::section { color: $TEXT; border-top: 2px solid $TEXT; border-bottom: 1px solid $TEXT; }
+QSlider::handle:horizontal { width: 5px; border-radius: 0; }
+QToolButton[nav="true"]:checked { background: transparent; border: none; border-bottom: 1px solid $TEXT; }
+QToolButton[nav="true"]:focus { border: 1px solid $FOCUS; }
+""",
+    "ledger": _BOXED + """
+QHeaderView::section { color: $TEXT_DIM; border-bottom: 2px solid $LINE_STRONG; }
+QSlider::handle:horizontal { width: 9px; border-radius: 2px; background: $ACCENT; }
+""",
+    "panel": _BOXED + """
+QHeaderView::section { border-top: 1px solid $LINE_STRONG; }
+QPushButton[kind="chip"]:checked { background: $ACCENT; border-color: $ACCENT; color: $ON_ACCENT; }
+QPushButton[kind="chip"]:checked:focus { border-color: $FOCUS; }
+QSlider::handle:horizontal { width: 6px; border-radius: 0; }
+""",
+}
+
+
 def stylesheet() -> str:
     values = {k: v for k, v in globals().items() if k.isupper() and isinstance(v, (str, int))}
-    return _QSS.substitute(values) + (_STRONG_QSS.substitute(values) if STRONG else "")
+    values |= {"SMALL_RADIUS": min(3, RADIUS), "CHIP_RADIUS": corner(14)}
+    return _QSS.substitute(values) + Template(SHAPES[current.shape]).substitute(values) + (_STRONG_QSS.substitute(values) if STRONG else "")
 
 
 def apply(app: QApplication) -> None:

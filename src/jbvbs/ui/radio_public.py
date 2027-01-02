@@ -12,13 +12,14 @@ import pyqtgraph as pg
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QCheckBox, QComboBox, QLineEdit, QWidget
 
-from ..catalogues.client import Client
+from ..catalogues.client import CatalogueError, Client
 from ..core.errors import JbvbsError
 from ..radio import callisto, hydrogen, online, pulsars, sky
 from ..solar.online import ago
 from . import kit, theme
 from .background import run
 from .hydrogen_map import NAMED, HydrogenMap, coloured, read_sheet
+from .place import turn_on_lookups
 from .planetary import padded
 from .radio_on import simple_table
 from .rows import RowColumn
@@ -80,8 +81,9 @@ class PublicView(Scroll):
         self.busy = False
 
     def say(self, exc: Exception | str, again: Callable[[], Any] | None = None) -> None:
-        if not self.page.ctx.settings.online_enabled:
-            self.message.show_message("info", "Online lookups are switched off in Settings, so only what was saved earlier can be shown here.", ("Open Settings", self.page.edit_place))
+        """A view that needs the internet passes its problem here too, as text. With lookups off, that is the reason."""
+        if not self.page.ctx.settings.online_enabled and (isinstance(exc, str) or isinstance(exc, CatalogueError)):
+            self.message.show_message("info", "Online lookups are switched off, so only what was saved earlier can be shown here.", ("Turn on lookups", lambda: turn_on_lookups(self, self.page.ctx)))
         else:
             self.message.show_message("warn", str(exc), *((("Try again", again),) if again else ()))
 

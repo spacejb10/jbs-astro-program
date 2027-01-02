@@ -3,25 +3,25 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any
 
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
-from PySide6.QtWidgets import QAbstractButton, QFrame, QLineEdit, QPushButton, QSizePolicy, QWidget
+from PySide6.QtWidgets import QAbstractButton, QCheckBox, QFrame, QLineEdit, QPushButton, QSizePolicy, QWidget
 
 from . import greeting, icons, kit, sections, theme
 from .context import AppContext
 from .page import Page
+from .place import LOOKUPS, UNKNOWN, TownField
 from .registry import PageEntry
-from .widgets import button, column, label, row
+from .widgets import ElidedButton, button, column, label, row
 
 NEXT_LINE_MS = 12_000
 TILE_W, TILE_H = 236, 252  # the smallest width, and the height
 LINKS_Y, LINK_H = 134, 27  # where the list of what is inside begins
 MAX_COLUMNS = 4
-MAX_W = 1760  # wider than other pages: tiles stay readable
 PLACEHOLDER = "(placeholder)"
 
 
@@ -32,13 +32,9 @@ class Tile(QAbstractButton):
     def __init__(self, section: sections.Section, go: Callable[[sections.Link], Any] = lambda _link: None):
         super().__init__()
         self.links: list[QPushButton] = []
-        for x in section.inside if section.ready else ():
-            b = button(x.text, lambda link=x: go(link), "tile-link", "chevron-right")
-            b.setAccessibleName(f"{section.title}: {x.text}")
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setParent(self)
-            self.links.append(b)
-        self.section = section
+        self.inside: tuple[sections.Link, ...] = ()
+        self.section, self._go = section, go
+        self.set_links(section.inside if section.ready else ())
         self.setText(section.title)
         self.setAccessibleName(section.title if section.ready else f"{section.title} {PLACEHOLDER}")
         self.setAccessibleDescription(section.about)
@@ -48,11 +44,34 @@ class Tile(QAbstractButton):
         if section.ready:
             self.setCursor(Qt.CursorShape.PointingHandCursor)
 
+    def set_links(self, links: Sequence[sections.Link]) -> None:
+        if tuple(links) == self.inside:
+            return
+        for old in self.links:
+            old.hide()
+            old.deleteLater()
+        self.links, self.inside = [], tuple(links)
+        for x in links:
+            b = ElidedButton(x.text)
+            b.setProperty("kind", "tile-link")
+            b.setIcon(icons.icon("chevron-right", theme.TEXT_DIM))
+            b.setIconSize(QSize(18, 18))
+            b.clicked.connect(lambda _checked=False, link=x: self._go(link))
+            b.setAccessibleName(f"{self.section.title}: {x.text}")
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setParent(self)
+            b.setVisible(True)
+            self.links.append(b)
+        self._place_links()
+
     def sizeHint(self) -> QSize:
         return QSize(TILE_W, TILE_H)
 
     def resizeEvent(self, event: Any) -> None:
         super().resizeEvent(event)
+        self._place_links()
+
+    def _place_links(self) -> None:
         for i, b in enumerate(self.links):
             b.setGeometry(10, LINKS_Y + i * LINK_H, min(b.sizeHint().width(), self.width() - 20), LINK_H)
 
@@ -74,7 +93,7 @@ class Tile(QAbstractButton):
             edge = QPen(QColor(theme.LINE_STRONG if ready else theme.LINE), 1)
         p.setPen(edge)
         p.setBrush(QColor(theme.BG if not ready else theme.ACCENT_SOFT if self.isDown() else theme.RAISED if lit else theme.SURFACE))
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(2, 2, -2, -2), 14, 14)
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(2, 2, -2, -2), theme.corner(14), theme.corner(14))
         x, w = 18, self.width() - 36
         p.drawPixmap(x, 16, icons.pixmap(self.section.icon, theme.ACCENT_HOVER if ready else theme.DISABLED, 34, self.devicePixelRatioF()))
         font = theme.ui_font(17, QFont.Weight.DemiBold)
@@ -105,7 +124,9 @@ class TileGrid(QWidget):
     def resizeEvent(self, event: Any) -> None:
         super().resizeEvent(event)
         gap = theme.S4
-        self.columns = max(1, min(MAX_COLUMNS, (self.width() + gap) // (TILE_W + gap)))
+        self.columns = max(1, min(MAX_COLUMNS, len(self.tiles), (self.width() + gap) // (TILE_W + gap)))
+        if self.columns == 3 and len(self.tiles) == 4:
+            self.columns = 2  # two and two, rather than one left over
         w = (self.width() - gap * (self.columns - 1)) // self.columns
         for i, t in enumerate(self.tiles):
             t.setGeometry(i % self.columns * (w + gap), i // self.columns * (TILE_H + gap), w, TILE_H)
@@ -127,7 +148,7 @@ class HomePage(Page):
         self.grid = TileGrid(self.tiles)
         self.find = button("Search everything this program can do    Ctrl+K", lambda: self.window().open_finder(), "find", "search")  # type: ignore[attr-defined]
         self.find.setAccessibleName("Search everything this program can do")
-        self.body.addWidget(kit.reading_column(column(self.hello, self.line, spacing=theme.S1), self._build_question(), row(self.find, None), self.grid, max_width=MAX_W))
+        self.body.addWidget(kit.reading_column(column(self.hello, self.line, spacing=theme.S1), self._build_question(), self._build_setup(), row(self.find, None), self.grid, max_width=kit.MAX_TILES_W))
         self._timer = QTimer(self, interval=NEXT_LINE_MS)
         self._timer.timeout.connect(self._next_line)
         self._show_name()
@@ -154,6 +175,49 @@ class HomePage(Page):
         ))  # fmt: skip
         return self.question
 
+    def _build_setup(self) -> QWidget:
+        """Asked once, after the name: without these two, half of the pages about the sky stay empty."""
+        self.setup = QFrame()
+        self.setup.setProperty("surface", "raised")
+        self.town = TownField()
+        self.town.returnPressed.connect(self._save_setup)
+        self.online = QCheckBox("Look things up online")
+        self.setup_problem = label(role="error", wrap=True)
+        self.setup_problem.hide()
+        self.setup_save = button("Save", self._save_setup, "primary")
+        self.setup_skip = button("Not now", lambda: self._end_setup())
+        self.setup.setLayout(column(
+            label("Two things, so that no page stays empty", "heading"),
+            label("Where do you observe from? This says what is up tonight. A town near you is enough, and it stays on this computer.", "dim", wrap=True),
+            row(self.town, None),
+            self.online,
+            label(LOOKUPS.split("\n\n")[0] + " " + LOOKUPS.split("\n\n")[1], "faint", wrap=True),
+            self.setup_problem,
+            row(self.setup_save, self.setup_skip, label("Both can be changed in Settings.", "faint"), None),
+            spacing=theme.S2, margins=(theme.S4, theme.S3, theme.S4, theme.S4),
+        ))  # fmt: skip
+        return self.setup
+
+    def _save_setup(self) -> None:
+        s, text = self.ctx.settings, self.town.text().strip()
+        at = self.town.place() if text else None
+        if text and at is None:
+            self.setup_problem.setText(UNKNOWN)
+            self.setup_problem.show()
+            return
+        if at is not None:
+            s.site_lat_deg, s.site_lon_deg = at
+        s.online_enabled = s.online_enabled or self.online.isChecked()
+        self._end_setup()
+
+    def _end_setup(self) -> None:
+        s = self.ctx.settings
+        s.setup_asked = True
+        with contextlib.suppress(OSError):
+            s.save()
+        self.ctx.settings_changed.emit()
+        self._show_name()
+
     # ---- the name ------------------------------------------------------------------------------
     def _save_name(self) -> None:
         self._answer(greeting.clean_name(self.name.text()))
@@ -174,6 +238,8 @@ class HomePage(Page):
         s = self.ctx.settings
         self.hello.setText(greeting.greeting(s.user_name, datetime.now().hour))
         self.question.setVisible(not s.name_asked)
+        self.setup.setVisible(s.name_asked and not s.setup_asked and (s.site_lat_deg is None or not s.online_enabled))
+        self.town.setVisible(s.site_lat_deg is None)
 
     # ---- the line below ------------------------------------------------------------------------
     def refresh(self) -> None:

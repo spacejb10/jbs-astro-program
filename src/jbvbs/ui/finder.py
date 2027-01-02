@@ -46,7 +46,7 @@ class _Rows(QStyledItemDelegate):
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
             p.setPen(QColor(theme.ACCENT) if chosen else Qt.PenStyle.NoPen)
             p.setBrush(QColor(theme.ACCENT_SOFT if chosen else theme.ROW_HOVER))
-            p.drawRoundedRect(r.adjusted(2, 1, -2, -1), 6, 6)
+            p.drawRoundedRect(r.adjusted(2, 1, -2, -1), theme.corner(6), theme.corner(6))
         e = registry.entry(f.page)
         p.drawPixmap(r.x() + 14, r.y() + 15, icons.pixmap(e.icon if e else "search", theme.ACCENT_HOVER, 20, p.device().devicePixelRatioF()))
         x, w = r.x() + 48, r.width() - 62

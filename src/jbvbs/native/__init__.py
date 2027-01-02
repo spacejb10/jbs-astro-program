@@ -9,7 +9,7 @@ from __future__ import annotations
 import ctypes
 import logging
 import os
-from ctypes import POINTER, c_double, c_float, c_int, c_int64, c_uint8, c_uint16
+from ctypes import POINTER, c_double, c_float, c_int, c_int16, c_int32, c_int64, c_uint8, c_uint16
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +17,7 @@ import numpy as np
 
 log = logging.getLogger("jbvbs.native")
 
-VERSION = 1  # jb_version() in pixels.c must say the same
+VERSION = 2  # jb_version() in pixels.c must say the same
 LIBRARY = Path(__file__).with_name("pixels.dll")
 
 
@@ -43,12 +43,17 @@ def _load() -> ctypes.CDLL | None:
     found.jb_sky_and_centre.restype = c_int
     found.jb_any_near.argtypes = [u8, i64, i64, i64, f64, f64, c_double, u8]
     found.jb_any_near.restype = None
+    i16, i32 = POINTER(c_int16), POINTER(c_int32)
+    found.jb_shifted_sum.argtypes = [POINTER(i16), i64, i64, i64, POINTER(i64), POINTER(i64), c_int16, i16, i64, i32, i32, i16]
+    found.jb_shifted_sum.restype = i64
+    found.jb_along.argtypes = [POINTER(i16), i64, i64, i64, f64, f64, f64]
+    found.jb_along.restype = None
     return found
 
 
 lib: Any = _load()
 
-_TYPES = {"f4": c_float, "f8": c_double, "i8": c_int64, "u2": c_uint16, "u1": c_uint8, "b1": c_uint8}
+_TYPES = {"f4": c_float, "f8": c_double, "i8": c_int64, "i4": c_int32, "i2": c_int16, "u2": c_uint16, "u1": c_uint8, "b1": c_uint8}
 
 
 def ptr(a: np.ndarray):

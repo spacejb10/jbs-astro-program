@@ -237,3 +237,25 @@ def test_sessions_do_not_disturb_existing_ones(store):
     assert {k: after[k] for k in first} == first
     assert after["a2"] == first["a"] and after["c"] not in first.values()
     assert "My night" in [s.name for s in store.sessions(ds)]
+
+
+def test_a_border_that_saw_no_light_is_cut_off(tmp_path):
+    from astropy.io import fits
+
+    numbers = np.arange(80 * 120, dtype=np.int32).reshape(80, 120)
+    hdu = fits.PrimaryHDU(numbers)
+    hdu.header["TRIMSEC"], hdu.header["CRPIX1"], hdu.header["CRPIX2"] = "[11:110,5:74]", 60.5, 40.0
+    hdu.writeto(tmp_path / "raw.fits")
+    e = reader.read_exposure(tmp_path / "raw.fits")
+    assert (e.width, e.height) == (100, 70) and (e.header["CRPIX1"], e.header["CRPIX2"]) == (50.5, 36.0)
+    assert np.array_equal(reader.read_raw(e), numbers[4:74, 10:110])
+    e.width, e.height = 120, 80  # imported by an earlier version
+    assert np.array_equal(reader.read_raw(e), numbers)
+
+
+@pytest.mark.parametrize("entry", ["[18:3071,5:2046]", "[1:120,1:80]", "[1:10,1:10]", "N/A", None])
+def test_an_entry_that_does_not_fit_the_image_cuts_nothing(entry):
+    from jbvbs.ingest.headers import light_area
+
+    assert light_area({"NAXIS": 2, "NAXIS1": 120, "NAXIS2": 80, "TRIMSEC": entry}) is None
+    assert light_area({"NAXIS": 2, "NAXIS1": 120, "NAXIS2": 80, "TRIMSEC": "[11:110,5:74]", "BAYERPAT": "RGGB"}) is None

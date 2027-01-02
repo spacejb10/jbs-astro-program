@@ -16,6 +16,9 @@ from ..imaging.types import PhotFlag, PhotometrySet
 from .differential import corrected_with, mad_sigma, nanmedian, running_median, split_halves, usable
 
 MIN_FOR_LOCUS = 15  # with fewer stars a brightness-dependent noise level cannot be traced
+BLOCK_SHARE = 20  # a slow change is looked for in averages of a 20th of the exposures,
+MIN_BLOCK = 5  # but of at least this many
+MIN_BLOCKS = 5
 MIN_PAIRS = 6  # consecutive pairs needed before time correlation means anything
 CORRELATION_P = 1e-3  # second, independent-of-size test; the star count is already covered by the excess test
 STRONG_RATIO = 5.0  # robust scatter over the noise floor: more than half of all points must be affected
@@ -43,6 +46,11 @@ class StarStatistics:
     z_corr: np.ndarray
     p_corr: np.ndarray
     stetson_j: np.ndarray  # descriptive only
+    # The same excess test for averages of ``block`` exposures, where thin cloud that shakes all stars hides a slow change no longer.
+    slow_ratio: np.ndarray | None = None  # how many times that of similar stars
+    z_slow: np.ndarray | None = None
+    p_slow: np.ndarray | None = None
+    block: int = 0
 
     @property
     def n_tested(self) -> int:
@@ -168,7 +176,44 @@ def star_statistics(phot: PhotometrySet, tested: np.ndarray, labels: np.ndarray)
         if np.isfinite(usable_eta[s]):
             out.z_corr[s] = (centre - usable_eta[s]) / max(eta_spread, von_neumann_sigma(int(n_pairs[s])))
             out.p_corr[s] = float(stats.norm.sf(out.z_corr[s]))
+    _slow_changes(out, phot, good, idx, labels)
     return out
+
+
+def block_chi(y: np.ndarray, err: np.ndarray, labels: np.ndarray, block: int) -> tuple[float, int]:
+    """(sqrt of the reduced chi-square of averages over ``block`` points about their mean, number of averages). Blocks never cross a break."""
+    run = np.cumsum(np.concatenate([[0], np.diff(labels) != 0]))
+    start = np.searchsorted(run, run)
+    _, which = np.unique(np.column_stack([run, (np.arange(y.size) - start) // block]), axis=0, return_inverse=True)
+    which = which.ravel()
+    w = 1 / err**2
+    total = np.bincount(which, w)
+    keep = np.bincount(which) > block // 2
+    if keep.sum() < MIN_BLOCKS:
+        return float("nan"), int(keep.sum())
+    mean, weight = (np.bincount(which, w * y) / total)[keep], total[keep]
+    middle = (weight * mean).sum() / weight.sum()
+    return float(np.sqrt((weight * (mean - middle) ** 2).sum() / (keep.sum() - 1))), int(keep.sum())
+
+
+def _slow_changes(out: StarStatistics, phot: PhotometrySet, good: np.ndarray, idx: np.ndarray, labels: np.ndarray) -> None:
+    m = out.tested.size
+    out.block = max(MIN_BLOCK, labels.size // BLOCK_SHARE)
+    chi, dof = np.full(m, np.nan), np.ones(m)
+    for s in idx:
+        g = good[s]
+        chi[s], k = block_chi(phot.rel_flux[s, g], phot.rel_flux_err[s, g], labels[g], out.block)
+        dof[s] = max(1, k - 1)
+    out.slow_ratio, out.z_slow, out.p_slow = np.full(m, np.nan), np.full(m, np.nan), np.ones(m)
+    use = np.flatnonzero(np.isfinite(chi))
+    if use.size < MIN_FOR_LOCUS:
+        return  # too few stars to know what is usual here
+    log_q = np.log(np.maximum(chi, 1e-6))
+    locus = running_median(out.level, log_q, int(np.clip(use.size // 10, MIN_FOR_LOCUS, 101)))
+    spread = float(mad_sigma(log_q - locus))
+    out.slow_ratio[use] = np.exp(log_q - locus)[use]
+    out.z_slow[use] = ((log_q - locus) / np.maximum(spread if np.isfinite(spread) else 0.0, 1 / np.sqrt(2 * dof)))[use]
+    out.p_slow[use] = np.maximum(stats.norm.sf(out.z_slow[use]), stats.chi2.sf(out.slow_ratio[use] ** 2 * dof[use], dof[use]))
 
 
 @dataclass(slots=True)
@@ -178,10 +223,11 @@ class Decision:
     correlated: np.ndarray
     strong: np.ndarray
     p_limit: float  # per-star limit of the excess test
+    smooth: np.ndarray | None = None  # [M] found by its slow change alone
 
 
 def decide(s: StarStatistics, false_alarm: float) -> Decision:
-    """Candidate = significant excess scatter AND (time-correlated OR strong amplitude).
+    """Candidate = significant excess scatter AND (time-correlated OR strong amplitude), or a slow change that passes the same limit twice.
 
     The excess test uses false_alarm / stars tested (Bonferroni), so pure noise yields on average at most
     false_alarm candidates per group. The second condition can only lower that number.
@@ -191,7 +237,10 @@ def decide(s: StarStatistics, false_alarm: float) -> Decision:
         excess = s.tested & (s.p_excess < p_limit)
         correlated = s.tested & (s.p_corr < CORRELATION_P)
         strong = s.tested & (s.robust_ratio >= STRONG_RATIO)
-    return Decision(excess & (correlated | strong), excess, correlated, strong, p_limit)
+        # Under thin cloud the scatter from one exposure to the next hides a smooth change, so that is asked for separately and strictly.
+        smooth = s.tested & (s.p_slow < p_limit) & (s.p_corr < p_limit) if s.p_slow is not None else np.zeros_like(excess)
+    found = excess & (correlated | strong)
+    return Decision(found | smooth, excess, correlated, strong, p_limit, smooth & ~found)
 
 
 # ---- dull explanations ----------------------------------------------------------------------------------

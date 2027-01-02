@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QTimer
@@ -73,7 +74,12 @@ class DatasetMessages(QWidget):
         elif info.outcome == EventKind.CANCELLED:
             self.imports.show_message("info", f"Import cancelled. {info.message}", ("Import again", self._repeat_import))
         elif info.payload.get("failed") or (info.payload.get("calibrated") or {}).get("messages"):
-            self.imports.show_message("warn", f"{info.label}: {import_summary(info)}", ("Show details", self.show_files))
+            failed = info.payload.get("failed") or []
+            why = f" {Path(failed[0][0]).name}: {failed[0][1]}" if failed else ""
+            self.imports.show_message("warn", f"{info.label}: {import_summary(info)}{why}", ("Show details", self.show_files))
+        elif not info.payload.get("added") and not info.payload.get("relinked") and not info.payload.get("calibrated"):
+            known = info.payload.get("duplicates")
+            self.imports.show_message("info" if known else "warn", f"{info.label}: {'Nothing new. ' if known else 'Nothing was found to import. '}{import_summary(info)}")
         else:
             self.imports.show_message("good", f"{info.label}: {import_summary(info)}")
             self._good_news.start()

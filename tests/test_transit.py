@@ -1,7 +1,9 @@
 """Arithmetic, decision rules and refusals of the transit module. No light curve is simulated: the small numbers
 below are worked out by hand and are not observations. The search itself has not run on real exposures yet."""
 
+import json
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -55,8 +57,8 @@ def test_period_lower_limit_stops_at_gaps():
 
 def test_duration_grid_limits():
     d = tm.duration_grid(2 / 1440, 5 / 24, 8 / 24) * 24  # every 2 min, 5 h unbroken
-    assert d[0] == pytest.approx(0.33) and d[-1] <= 3.0 and d[1] / d[0] == pytest.approx(1.3)
-    assert d[-1] * 1.3 > 3.0
+    assert d[0] == pytest.approx(0.33) and d[-1] <= 3.75 and d[1] / d[0] == pytest.approx(1.3)
+    assert d[-1] * 1.3 > 3.75
     assert tm.duration_grid(10 / 1440, 5 / 24, 8 / 24)[0] * 1440 == pytest.approx(50)  # five exposures
     assert tm.duration_grid(10 / 1440, 1 / 24, 8 / 24).size == 0
     assert tm.duration_grid(float("nan"), 1.0, 1.0).size == 0
@@ -128,8 +130,14 @@ def clean(**changes):
         ({"events": 3, "snr": 7.0}, Quality.MEDIUM),
         ({"events": 3, "n_in": 4}, Quality.LOW),
         ({"n_after": 2}, Quality.LOW),
+        ({"events": 3, "beta": 2.5, "share_of_stretch": 0.7}, Quality.MEDIUM),  # slow noise and little normal brightness around it
         ({"others_dipping": 5}, Quality.LOW),
         ({"others_dipping": 1}, Quality.MEDIUM),
+        ({"others_dipping": 10, "others_able": 59, "others_as_deep": 1}, Quality.MEDIUM),  # WASP-12, 2021-02-08
+        ({"others_dipping": 10, "others_able": 59, "others_as_deep": 4}, Quality.LOW),
+        ({"others_dipping": 8, "others_able": 9, "others_as_deep": 0}, Quality.LOW),  # too few good stars to overrule the others
+        ({"nuisance": {"airmass": 0.62, "sky brightness": 0.66}, "beta": 2.8}, Quality.MEDIUM),  # one slow change, and slow noise
+        ({"nuisance": {"airmass": 0.62, "star width (FWHM)": 0.66}, "beta": 2.8}, Quality.LOW),
         ({"transparency_drop": 0.2}, Quality.LOW),
         ({"half_depths": (0.002, 0.012)}, Quality.LOW),
         ({"nuisance": {"airmass": 0.3}}, Quality.LOW),
@@ -230,3 +238,34 @@ def test_spread_of_a_value():
 def test_no_errors_without_a_dip():
     t = np.arange(20.0)
     assert tm.likelihood_errors(t, np.ones(20), np.ones(20), 10.0, 6.0, (10.0, 6.0, 0.0), 1.0) == (None, None, None)
+
+
+def drifting():
+    """Measured brightness of 20 stars on a real night on which the field drifted over the sensor; the first one has a dip that is not real."""
+    z = json.loads((Path(__file__).with_name("data") / "drift_night.json").read_text("utf8"))
+    return (np.array(z[k], float) for k in ("minutes", "dx", "dy", "brightness"))
+
+
+def test_a_dip_from_uneven_places_on_the_sensor_is_recognised():
+    t, dx, dy, y = drifting()
+    uneven = tm.unevenness(t, dx, dy, y)
+    assert uneven is not None and 0.008 < uneven.size < 0.02 and uneven.same_place < uneven.size
+    ok = np.isfinite(y[0])
+    args = t[ok] / 1440, y[0][ok], np.full(ok.sum(), 0.004), 191 / 1440, 1.6 / 24
+    assert tm.box_at(args[0], y[:1, ok], np.ones((1, ok.sum())), np.zeros(ok.sum(), int), *args[3:]).depth[0] > 0.035
+    depth, err = tm.depth_on_uneven_sensor(*args, dx[ok], dy[ok], uneven)
+    assert depth < tm.UNEVEN_LEFT * 0.035 and depth < tm.UNEVEN_SNR * err
+    assert tm.unevenness(t, 0 * dx, 0 * dy, y) is None  # a field that stays in place tells nothing
+
+
+def test_a_dip_at_the_same_places_as_the_normal_brightness_keeps_its_depth():
+    t = np.arange(90.0)  # plain numbers: the field goes to and fro, so every place is met inside and outside the dip
+    y = 1 + 0.001 * (-1) ** np.arange(90) - 0.02 * (np.abs(t - 45) <= 15)
+    depth, err = tm.depth_on_uneven_sensor(t, y, np.full(90, 0.001), 45.0, 30.0, t % 10, 0 * t, tm.Uneven(0.01, 8.0, 0.001))
+    assert depth == pytest.approx(0.02, abs=0.001) and depth > 10 * err
+
+
+def test_uneven_places_lower_the_rating_only_when_they_explain_the_dip():
+    assert tm.judge(clean(uneven=(0.0095, 0.0010))).quality == "medium"
+    assert tm.judge(clean(uneven=(0.0030, 0.0010))).quality == "low"
+    assert tm.judge(clean(uneven=(0.0055, 0.0005))).quality == "medium"  # less deep, but still clear: a weakness only

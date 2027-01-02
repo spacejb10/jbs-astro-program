@@ -160,7 +160,7 @@ class RadioPage(Page):
 
     # ---- other actions ---------------------------------------------------------------------------
     def edit_place(self) -> None:
-        self.ctx.navigate("settings")
+        self.ctx.navigate("settings", view="analysis")
 
     def _about(self) -> None:
         inform(self, "About these numbers",

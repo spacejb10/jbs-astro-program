@@ -29,7 +29,7 @@ from .registry import PageEntry
 from .widgets import ElidedLabel, NoteList, button, column, inform, label, row, tool
 
 BINS = ((0, "None"), (5, "Over 5 min"), (10, "Over 10 min"), (30, "Over 30 min"), (60, "Over 1 h"))
-NARROW = 1100  # page width under which the controls and the two sides give way to the graph
+NARROW = 1100  # page width under which the list gives way to the details
 LIST_WIDTH = 256
 
 
@@ -193,21 +193,24 @@ class LightCurvesPage(Page):
     def _arrange(self, *_: Any) -> None:
         """The sides give way first, because the graph is what needs the room."""
         self._narrow = self.width() < NARROW
-        self.view_buttons.setVisible(not self._narrow)
-        self.view_menu.setVisible(self._narrow)
-        self.unit_buttons.setVisible(not self._narrow)
-        self.menus[self.unit].menuAction().setVisible(self._narrow)
-        self.graphs.setText("" if self._narrow else "Graphs")
-        self.display.setText("" if self._narrow else "Display")
-        self.display.setAccessibleName("Display")
-        self.details_button.setText("" if self._narrow else "Details")
-        self.export.setText("" if self._narrow else "Export")
-        self.export.setAccessibleName("Export")
-        self.details_button.setAccessibleName("Details")
         wanted = bool(kit.recall("curves.list", True))
         on = wanted and not (self._narrow and self.panel.open_key)
         self.stars.setVisible(on)
         self.list_button.setChecked(on)
+
+    def fit_tools(self) -> None:
+        self.squeeze(self._only_symbols, self._fewer_buttons)
+
+    def _only_symbols(self, on: bool) -> None:
+        for b, text in ((self.graphs, "Graphs"), (self.display, "Display"), (self.details_button, "Details"), (self.export, "Export")):
+            b.setText("" if on else text)
+            b.setAccessibleName(text)
+
+    def _fewer_buttons(self, on: bool) -> None:
+        self.view_buttons.setVisible(not on)
+        self.view_menu.setVisible(on)
+        self.unit_buttons.setVisible(not on)
+        self.menus[self.unit].menuAction().setVisible(on)
 
     def _toggle_list(self) -> None:
         on = self.stars.isHidden()
@@ -485,6 +488,8 @@ class LightCurvesPage(Page):
             view = cv.transit_view(dip, cv.prediction_of(lc, entry.candidate)) if dip else None
             if words := cv.prediction_text(lc, entry.candidate, view):
                 texts.append(words)
+            if entry.role in (cl.COMPARISON, cl.CHECK) and not any(e.candidate for e in self.stars.entries):
+                texts.append("No changing star was found. This is an ordinary star that the others are compared with, so a few low or high points are most likely noise, not a transit.")
         if o.aux and o.view != PHASE and len(pairs) > 1:
             texts.append(f"The extra graphs belong to {pairs[0][0].name}.")
         self.notice.set_texts(texts, kind)

@@ -25,6 +25,7 @@ from .context import AppContext
 from .fit_row import FitRow
 from .flare_graph import FlareGraph
 from .page import Page
+from .place import turn_on_lookups
 from .planet_view import VIEWS
 from .planetary import (
     PictureScroll,
@@ -497,7 +498,7 @@ class SolarPage(Page):
         self.update_button.setVisible(on and bool(keys))
         failed = [self.problems[k] for k in keys if k in self.problems]
         if keys and not on:
-            self.message.show_message("info", "Online lookups are switched off in Settings, so only what was saved earlier can be shown here.", ("Open Settings", self.edit_place))
+            self.message.show_message("info", "Online lookups are switched off, so only what was saved earlier can be shown here.", ("Turn on lookups", lambda: turn_on_lookups(self, self.ctx)))
         elif failed:
             self.message.show_message("warn", f"Newer data could not be fetched. What is shown was saved earlier. {failed[0]}", ("Try again", lambda: self._fetch(True)))
         else:
@@ -691,6 +692,7 @@ class SolarPage(Page):
                           "From NOAA's map of the whole Earth, read for your place on this computer"))  # fmt: skip
         self.activity_facts.set_rows(facts)
         flares = self.saved.get("flares")
+        self.graph.setVisible(x is not None)
         self.graph.show_flux(x.data if x else [], flares.data if flares else [], self.system.key == UTC_TIME)
         age, old = self._dated("xrays")
         self.graph_age.setText(self._missing() if x is None else ("Old data. " if old else "") + f"Last measured {age}. Each letter is ten times stronger than the one below.")
@@ -850,7 +852,7 @@ class SolarPage(Page):
 
     # ---- other actions ---------------------------------------------------------------------------
     def edit_place(self) -> None:
-        self.ctx.navigate("settings")
+        self.ctx.navigate("settings", view="analysis")
 
     def _say(self) -> None:
         zone = "UTC" if self.system.key == UTC_TIME else "local time of this computer"

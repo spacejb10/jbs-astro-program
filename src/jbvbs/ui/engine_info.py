@@ -37,14 +37,14 @@ class EngineInfo:
 # The titles of the modules, so that a run has the same name everywhere without loading any module for it.
 TITLES = {
     "combined": "Combined analysis",
-    "forensics": "Image forensics",
+    "forensics": "Camera and sharpness",
     "cosmic_ray": "Cosmic rays",
     "satellite": "Satellite trails",
     "variable_star": "Variable stars",
-    "transit": "Exoplanet transits",
-    "moving_object": "Moving objects",
-    "transient": "Transient events",
-    "discovery": "Discovery mode",
+    "transit": "Planets of other stars",
+    "moving_object": "Asteroids and comets",
+    "transient": "Flashes and new sources",
+    "discovery": "Anything unusual",
 }
 
 

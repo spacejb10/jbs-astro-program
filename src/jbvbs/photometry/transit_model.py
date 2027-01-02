@@ -15,10 +15,13 @@ import numpy as np
 from scipy import optimize, stats
 
 from ..core.models import Quality
-from .explanations import QUANTITY, Cause, Concerns, border_text
+from .differential import MAD_TO_SIGMA, nanmedian
+from .explanations import MIN_OTHERS, QUANTITY, Cause, Concerns, border_text
 
 MIN_IN = 5  # exposures inside a dip: fewer can be a cloud wisp, a satellite or one bad cosmic ray
 MIN_OUT = 6  # exposures outside it that define the straight line
+LONGEST_SHARE = 0.75  # longest box as a share of the longest unbroken stretch: the rest shows the normal brightness
+LONG_SHARE = 0.6  # a dip longer than this share of it leaves little normal brightness to compare with
 MIN_SIDE = 4  # exposures on each side before the start or end of a dip counts as observed
 DURATION_RATIO = 1.3  # neighbouring box lengths differ by 30 %: a box off by half of that loses under 4 % of the SNR
 EPOCH_STEPS = 10  # box start times move by a tenth of the length
@@ -26,6 +29,13 @@ MIN_DURATION_H = 0.33  # shorter than nearly all known transits of ordinary star
 MIN_WINDOW_H = 1.0  # baseline used on each side: one box length, but at least this
 ONE_SHARE = 0.8  # less of the depth than this left without the deepest exposure: that one exposure makes the dip
 FLICKER = 2.0  # scatter inside the dip compared with outside. A planet does not make a star flicker, passing cloud does
+AS_DEEP = 0.5  # a dip of another star counts against this one from this share of its depth on: what darkens all stars darkens them alike
+SHIFTS = (0.0, 1.5, 3.0, 5.0, 8.0, 12.0, 18.0, 30.0)  # px a star moved between two exposures: steps in which their difference is compared
+SHIFT_MINUTES = 40.0  # only exposures this near in time, so that slow changes of the sky hardly count
+SHIFT_PAIRS = 50  # pairs of exposures a step needs
+SHIFT_STARS = 100  # the best measured ones
+UNEVEN_LEFT = 0.6  # less of the depth than this left: the places on the sensor explain much of the dip
+UNEVEN_SNR = 5.0  # and what is left is not clear any more
 FLICKER_POINTS = 8  # exposures inside and outside needed before the two scatters can be compared
 MAX_GAP_CADENCES = 5.0  # a pause longer than this many typical spacings is a gap in coverage
 MIN_BINS = 5  # time bins needed before their scatter means anything
@@ -89,12 +99,12 @@ def period_lower_limit(times: np.ndarray, mid: float, duration: float) -> float:
 def duration_grid(cadence_d: float, longest_d: float, max_duration_d: float) -> np.ndarray:
     """Box lengths in days that this sampling can test, or an empty array.
 
-    Shortest: MIN_IN exposures. Longest: 60 % of the longest unbroken stretch, so that some baseline remains.
+    Shortest: MIN_IN exposures. Longest: LONGEST_SHARE of the longest unbroken stretch, so that some baseline remains.
     """
     if not (np.isfinite(cadence_d) and cadence_d > 0):
         return np.zeros(0)
     low = max(MIN_DURATION_H / 24, MIN_IN * cadence_d)
-    high = min(max_duration_d, 0.6 * longest_d)
+    high = min(max_duration_d, LONGEST_SHARE * longest_d)
     if high < low:
         return np.zeros(0)
     n = int(math.floor(math.log(high / low) / math.log(DURATION_RATIO) + 1e-9)) + 1
@@ -517,6 +527,67 @@ def depth_with_term(
     return float(coef[3]) if rank == 4 else None
 
 
+@dataclass(frozen=True, slots=True)
+class Uneven:
+    """How much the brightness of stars depends on where they fall on the sensor, as a share of their light."""
+
+    size: float  # typical difference between far places, one sigma
+    reach: float  # px after which two places have little in common
+    same_place: float  # scatter between exposures at the same place
+
+
+def unevenness(t_min: np.ndarray, dx: np.ndarray, dy: np.ndarray, y: np.ndarray) -> Uneven | None:
+    """From ``y[star, exposure]`` (1 = normal, NaN = unusable), times in minutes and the shift of the field in px.
+
+    Some places give a little less light than others. Stars that drift over them fade for a while, each at its own
+    time, so comparison stars cannot correct it. Pairs of exposures near in time are compared: if they differ more the further the field
+    moved between them, the place matters. None if the field stayed in place, or if there is no such difference.
+    """
+    a, b = np.nonzero(np.triu(np.ones((t_min.size, t_min.size), bool), 1) & (np.abs(t_min[:, None] - t_min) < SHIFT_MINUTES))
+    shift = np.hypot(dx[a] - dx[b], dy[a] - dy[b])
+    far, var = [], []
+    for low, high in zip(SHIFTS, SHIFTS[1:], strict=False):
+        m = (shift >= low) & (shift < high)
+        if m.sum() >= SHIFT_PAIRS:
+            each = nanmedian(np.abs(y[:, a[m]] - y[:, b[m]]), axis=1) * MAD_TO_SIGMA
+            far.append(float(shift[m].mean()))
+            var.append(float(nanmedian(each**2)) / 2)
+    if len(far) < 3 or not np.isfinite(var).all():
+        return None
+    r, v = np.array(far), np.array(var)
+    best: tuple[float, Uneven] | None = None
+    for reach in (3.0, 5.0, 8.0, 12.0, 18.0, 30.0):
+        (same, size), miss = optimize.nnls(np.column_stack([np.ones(r.size), 1 - np.exp(-r / reach)]), v)
+        if best is None or miss < best[0]:
+            best = miss, Uneven(math.sqrt(size), reach, math.sqrt(same))
+    return best[1] if best is not None and best[1].size > 0 else None
+
+
+def depth_on_uneven_sensor(
+    t: np.ndarray, y: np.ndarray, err: np.ndarray, mid: float, duration: float, dx: np.ndarray, dy: np.ndarray, uneven: Uneven
+) -> tuple[float, float] | None:
+    """Box depth and its error when exposures at near places may share an unknown error of the size in ``uneven``.
+
+    A dip whose exposures lie at many places, or at the places of the normal brightness, keeps its depth. One that fills a single dark place does not.
+    """
+    ok = np.isfinite(dx) & np.isfinite(dy)
+    x, y, err, dx, dy = t[ok] - mid, y[ok], err[ok], dx[ok], dy[ok]
+    box = np.abs(x) <= duration / 2
+    if box.sum() < 3 or (~box).sum() < 3:
+        return None
+    a = np.column_stack([np.ones(x.size), x / duration, -box.astype(float)])
+    rest = y - a @ np.linalg.lstsq(a, y, rcond=None)[0]
+    jump = MAD_TO_SIGMA * float(np.median(np.abs(np.diff(rest)))) / math.sqrt(2)  # from one exposure to the next: the real noise of this star
+    apart = np.hypot(dx[:, None] - dx, dy[:, None] - dy)
+    cov = np.diag(np.maximum(err, jump) ** 2) + uneven.size**2 * np.exp(-apart / uneven.reach)
+    try:
+        solved = np.linalg.solve(cov, np.column_stack([a, y]))
+        inverse = np.linalg.inv(a.T @ solved[:, :3])
+    except np.linalg.LinAlgError:
+        return None
+    return float((inverse @ (a.T @ solved[:, 3]))[2]), math.sqrt(inverse[2, 2])
+
+
 def without_deepest(t: np.ndarray, y: np.ndarray, err: np.ndarray, mid: float, duration: float) -> float | None:
     """Share of the box depth that is left when the exposure that adds most to it is taken out. None if not testable."""
     x = t - mid
@@ -571,11 +642,14 @@ class Checks:
     n_before: int
     n_after: int
     events: int = 1  # separate dips observed that support the signal
+    share_of_stretch: float = 0.0  # length of the dip as a share of the unbroken observations around it
     beta: float = 1.0
     ingress: float | None = None
     ingress_err: float | None = None
     others_dipping: int = 0  # other tested stars with a 3-sigma dip at the same time
     others_tested: int = 0
+    others_able: int = 0  # of those, measured well enough to show a dip of AS_DEEP times this depth at 3 sigma
+    others_as_deep: int = 0  # of those, the ones that do
     transparency_drop: float | None = None  # fall of the ensemble zero point during the dip
     half_depths: tuple[float, float] | None = None  # depth with either half of the comparison stars
     nuisance: dict[str, float] = field(default_factory=dict)  # name -> share of the depth left when it is fitted
@@ -594,6 +668,7 @@ class Checks:
     without_deepest: float | None = None  # share of the depth left without the deepest exposure
     flicker: float | None = None  # scatter during the dip compared with outside it
     flicker_limit: float = FLICKER
+    uneven: tuple[float, float] | None = None  # depth and its error when the sensor may be unevenly sensitive
 
 
 @dataclass(slots=True)
@@ -620,6 +695,12 @@ def judge(c: Checks) -> Verdict:
         )  # fmt: skip
         other.append("A slow drift of the star or of the measurement, cut off by the start or end of observing.")
 
+    if c.share_of_stretch > LONG_SHARE:
+        found.add(
+            Cause.COVERAGE, "the dip fills most of the observations, so a slow change could look like it",
+            why=f"the dip fills {c.share_of_stretch:.0%} of the unbroken observations, so a slow change could look like it",
+        )  # fmt: skip
+
     once = c.events < 2  # a dip that comes back is not the work of one bad exposure or one cloud
     if c.without_deepest is not None and c.without_deepest < ONE_SHARE:
         found.add(
@@ -635,12 +716,17 @@ def judge(c: Checks) -> Verdict:
         other.append("Cloud passing in front of the star, thicker in some exposures than in others.")
 
     # A 3-sigma dip happens by chance in 0.135 % of tests. 5 % of all stars together is a shared cause.
-    chance = 0.00135 * c.others_tested
-    if c.others_dipping >= 3 and c.others_dipping >= 0.05 * c.others_tested:
-        found.add(Cause.CLOUD, f"{c.others_dipping} of {c.others_tested} other stars dip at the same time", severe=True)
+    # Faint stars dip by noise, and shallow dips of others cannot explain a deep one. So only the stars that could show a dip like
+    # this one are asked, if there are enough of them.
+    enough = c.others_able >= MIN_OTHERS
+    dipping, tested = (c.others_as_deep, c.others_able) if enough else (c.others_dipping, c.others_tested)
+    like = " about as deeply" if enough else ""
+    chance = 0.00135 * tested
+    if dipping >= 3 and dipping >= 0.05 * tested:
+        found.add(Cause.CLOUD, f"{dipping} of {tested} other stars dip{like} at the same time", severe=True)
         other.append("Cloud, haze, dew or a tracking error affecting many stars at once.")
-    elif c.others_dipping > 1 + chance + 3 * math.sqrt(chance):
-        found.add(Cause.CLOUD, f"{c.others_dipping} of {c.others_tested} other stars dip at the same time, more than chance")
+    elif dipping > 1 + chance + 3 * math.sqrt(chance):
+        found.add(Cause.CLOUD, f"{dipping} of {tested} other stars dip{like} at the same time, more than chance")
         other.append("Thin cloud or haze crossing part of the field.")
     if c.transparency_drop is not None and c.transparency_drop >= 0.03:
         text = f"the sky became {c.transparency_drop:.0%} less transparent during the dip"
@@ -662,6 +748,13 @@ def judge(c: Checks) -> Verdict:
             text = f"{name} explains the dip about as well as a transit" if left < 0.5 else f"part of the dip can be explained by {name}"
             found.add(QUANTITY[name], text, severe=left < 0.5, why=remains)
             other.append(f"An effect of {name} that the comparison stars do not share.")
+
+    if c.uneven is not None and c.uneven[0] < UNEVEN_LEFT * c.depth:
+        found.add(
+            Cause.TRACKING, "the star moved over the sensor, and uneven places there explain much of the dip", severe=once and c.uneven[0] < UNEVEN_SNR * c.uneven[1],
+            why=f"stars change with their place on the sensor here; allowing for that leaves {max(c.uneven[0], 0.0):.2%} +/- {c.uneven[1]:.2%} of the {c.depth:.2%}",
+        )  # fmt: skip
+        other.append("The star drifting over a place where the sensor measures a little less light.")
 
     if c.flip_near_edge:
         found.add(Cause.FLIP, "a meridian flip or a break between runs coincides with the start or end of the dip", severe=True)
@@ -719,12 +812,15 @@ def judge(c: Checks) -> Verdict:
         found.add(Cause.BINARY, f"there is a second dip half a period later ({c.secondary_sigma:.1f} sigma)")
         other.append("An eclipsing binary, whose two eclipses differ in depth.")
 
+    # Airmass and sky brightness both follow the height of the star: one slow change of the night, not two weaknesses.
+    height = [n for n in ("airmass", "sky brightness") if 0.5 <= c.nuisance.get(n, 1.0) < 0.8]
+    weaknesses = len(minor) - max(0, len(height) - 1)
     quality = Quality.MEDIUM
     if severe:
         quality = Quality.LOW
     elif c.events >= 2 and c.snr >= 1.3 * c.threshold and len(minor) <= 1:
         quality = Quality.HIGH
-    elif c.events < 2 and len(minor) >= 3:
+    elif c.events < 2 and weaknesses >= 3:
         quality = Quality.LOW
     other += [
         "An eclipsing binary star, alone or blended with this star.",

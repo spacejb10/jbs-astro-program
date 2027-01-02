@@ -29,7 +29,7 @@ from ..core.models import Exposure
 from ..core.parent import on_parent_exit
 from ..core.settings import Settings
 from ..ingest.platesolve import plate_solution
-from ..ingest.reader import default_plane, plane_scale, read_plane
+from ..ingest.reader import default_plane, plane_scale, read_plane, read_planes
 from . import background, sources
 from .cache import DiskCache
 from .grouping import group_exposures
@@ -277,6 +277,13 @@ class ProductStore:
         frame = read_plane(exposure, plane)
         self._frame = (key, frame)
         return frame
+
+    def planes(self, exposure: Exposure, planes: Sequence[str]) -> dict[str, Frame]:
+        """Other colours of one exposure of a colour camera. Nothing is kept."""
+        self._frame = None
+        self._wait_for_memory()
+        self.check_cancelled()
+        return read_planes(exposure, planes)
 
     def _products_path(self, e: Exposure) -> Path:
         # The Bayer pattern and HDU come from header parsing, which may improve while the file stays the same.

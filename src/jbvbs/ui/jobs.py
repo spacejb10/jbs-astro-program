@@ -17,6 +17,8 @@ from ..worker.jobs import TERMINAL, AnalysisJob, EventKind, ImportJob, Job, JobE
 log = logging.getLogger("jbvbs.ui")
 
 POLL_MS = 120
+NAMED = {"variable_star", "transit", "moving_object"}  # after these modules the worker looks names up
+MODULES_SHARE = 0.85  # of the bar, when names may be looked up after the modules
 
 
 @dataclass
@@ -44,10 +46,16 @@ class JobInfo:
     payload: dict[str, Any] = field(default_factory=dict)
     handle: JobHandle | None = None
     cancelling: bool = False
+    looking_up: bool = False  # the modules are done, names are being looked up
 
     @property
     def dataset_id(self) -> int | None:
         return getattr(self.job, "dataset_id", None)
+
+    @property
+    def modules_share(self) -> float:
+        """The part of the bar that belongs to the modules."""
+        return MODULES_SHARE if NAMED & self.modules.keys() else 1.0
 
 
 class JobManager(QObject):
@@ -172,8 +180,14 @@ class JobManager(QObject):
         if e.kind in TERMINAL:
             self._finish(info, e)
         elif e.kind == EventKind.PROGRESS:
-            info.fraction = max(info.fraction, e.fraction)
+            info.fraction = max(info.fraction, e.fraction * info.modules_share)
             if e.message and not info.cancelling and not info.modules:
+                info.message = e.message
+            self.progress.emit(info)
+        elif e.kind == EventKind.LOOKUP:
+            info.looking_up = True
+            info.fraction = max(info.fraction, info.modules_share + (1 - info.modules_share) * min(e.fraction, 0.99))
+            if e.message and not info.cancelling:
                 info.message = e.message
             self.progress.emit(info)
         elif e.kind == EventKind.MEMORY:
@@ -201,7 +215,7 @@ class JobManager(QObject):
         done = sum(
             1.0 if m.status not in ("waiting", "running") else m.fraction for m in info.modules.values()
         )
-        info.fraction = max(info.fraction, done / len(info.modules))
+        info.fraction = max(info.fraction, done / len(info.modules) * info.modules_share)
         if not info.cancelling:
             info.message = state.message
         self.module_changed.emit(info, key)

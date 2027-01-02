@@ -50,7 +50,7 @@ COLUMNS = (
         "Evidence",
         lambda c: EVIDENCE_WORDS.get(c.quality, c.quality),
         lambda c: _QUALITY_ORDER.get(c.quality, 9),
-        width=110,
+        width=128,
         tip=lambda c: "\n".join(c.quality_reasons),
         icon=lambda c: evidence_pixmap(c.quality),
     ),

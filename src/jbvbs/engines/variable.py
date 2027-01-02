@@ -41,7 +41,7 @@ KEY_GRID_PX = 5  # reference positions are rounded to this, so a re-run with mor
 
 class VariableStarEngine(Engine):
     key = "variable_star"
-    version = "1.2"
+    version = "1.4"
     title = "Variable stars"
     summary = "Finds stars whose brightness changes more than that of similar stars in the same exposures."
     description = (
@@ -136,7 +136,8 @@ class VariableStarEngine(Engine):
         blurred = np.array([bool(c) and var.follows_star_width(phot, s, good[s]) for s, c in enumerate(decision.candidate)])
         decision.candidate &= ~blurred
         chosen = np.flatnonzero(decision.candidate)
-        chosen = chosen[np.argsort(-st.z_excess[chosen], kind="stable")]
+        margin = np.where(decision.smooth, st.z_slow, st.z_excess) if decision.smooth is not None and st.z_slow is not None else st.z_excess
+        chosen = chosen[np.argsort(-margin[chosen], kind="stable")]
         crowded = chosen.size > max(10, 0.05 * st.n_tested)
         if chosen.size > MAX_CANDIDATES:
             result.notes.append(
@@ -189,6 +190,15 @@ class VariableStarEngine(Engine):
             f"scaled by {scale:.2f} to match real scatter. Chance per star {st.p_excess[s]:.1e}, limit {decision.p_limit:.1e} "
             f"for {st.n_tested} stars tested."
         ))  # fmt: skip
+        slow = bool(decision.smooth is not None and decision.smooth[s] and st.z_slow is not None)
+        margin, chance_alone = float(st.z_excess[s]), float(st.p_excess[s])
+        if slow:
+            margin, chance_alone = float(st.z_slow[s]), float(st.p_slow[s])
+            reasons = [
+                f"Averaged over {st.block} exposures at a time, it changes {st.slow_ratio[s]:.1f} times as much as stars of similar brightness "
+                f"({margin:.1f} sigma above them). In single exposures the scatter of all stars hides that."
+            ]
+            evidence.append(Evidence(f"Chance per star for the averages {chance_alone:.1e}, limit {decision.p_limit:.1e}."))
         if np.isfinite(st.eta[s]):
             evidence.append(Evidence(
                 f"Von Neumann ratio {st.eta[s]:.2f} (2 = unrelated from one exposure to the next, smaller = smooth change)."
@@ -300,7 +310,7 @@ class VariableStarEngine(Engine):
             if found.note:
                 evidence.append(Evidence(f"Period search: {found.note}", Provenance.MODELLED))
 
-        quality = var.grade(severe, minor, float(st.z_excess[s]), correlated, n)
+        quality = var.grade(severe, minor, margin, correlated, n)
         reasons += [f"Lowers the rating: {t}." for t in severe] + [f"Weakness: {t}." for t in minor]
         measurements = self._measurements(phot, st, curve, found, s, n, scale)
         x, y = lcmod.raw_position(phot, phot.x_ref[s], phot.y_ref[s])
@@ -311,7 +321,7 @@ class VariableStarEngine(Engine):
         checks = variable_checks(
             against, star_facts, correlations=correlations, split=split, within=within,
             runs=int(np.unique(labels[good]).size), flips=flips, n=n, hours=float(np.ptp(used)) * 24,
-            chance=float(st.p_excess[s]), limit=decision.p_limit, fades=mid - lo, brightens=hi - mid,
+            chance=chance_alone, limit=decision.p_limit, fades=mid - lo, brightens=hi - mid,
         )  # fmt: skip
         cand = Candidate(
             category=Category.VARIABLE_STAR,

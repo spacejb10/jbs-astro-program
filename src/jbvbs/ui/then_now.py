@@ -401,11 +401,12 @@ class ThenNowDialog(QDialog):
                                              ("Two pictures in full colour (PNG)...", lambda: self._save(PNG))], icon="export",
                                     tip="Save the two as a GIF that blinks at the speed set under Blink, or as single pictures")  # fmt: skip
         self.saved = exports.SavedNote()
-        foot = row(self.credit, self.save, button("Close", self.accept), spacing=theme.S3)
+        foot = row(self.credit, None, self.save, button("Close", self.accept), spacing=theme.S3)
         foot.setStretch(0, 1)
         lay = column(self.message, self.tools, self.dates, self.stars, self.waiting, self.view, self.about, self.saved, foot,
                      spacing=theme.S2, margins=(theme.S4, theme.S3, theme.S4, theme.S3))  # fmt: skip
         lay.setStretch(5, 1)
+        lay.setStretch(4, 1)  # while there is no picture, so that the message above it stays small
         self.setLayout(lay)
         self._timer = QTimer(self, interval=1000)
         self._timer.timeout.connect(self.view.flip)

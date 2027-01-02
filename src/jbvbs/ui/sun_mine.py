@@ -20,6 +20,7 @@ from . import kit, theme
 from .background import Latest
 from .choices import Choice, Segments
 from .context import AppContext
+from .place import turn_on_lookups
 from .planet_view import PLANETS, Label, SkyView, draw_labels, place_labels
 from .planetary import PictureScroll
 from .rows import RowColumn, RowsModel
@@ -318,7 +319,7 @@ class MySun(QWidget):
     def _no_names(self, exc: Exception) -> None:
         self._show()
         if not self.ctx.settings.online_enabled:
-            self.message.show_message("info", "To name the spots, the list of that year has to be fetched once. Online lookups are off.", ("Settings", lambda: self.ctx.navigate("settings", view="catalogues")))
+            self.message.show_message("info", "To name the spots, the list of that year has to be fetched once. Online lookups are off.", ("Turn on lookups", lambda: turn_on_lookups(self, self.ctx)))
         else:
             self.message.show_message("warn", f"The list of sunspot groups could not be fetched. {exc}", ("Try again", self._name))
 

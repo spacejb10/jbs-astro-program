@@ -21,6 +21,7 @@ from . import paths
 from .errors import JbvbsError
 from .identity import recognise
 from .models import (
+    PART_OF,
     UID_PREFIX,
     Candidate,
     Category,
@@ -50,6 +51,8 @@ def largest_hits_first(candidates: list[Candidate]) -> list[Candidate]:
 
     hits = iter(sorted((c for c in candidates if c.category == Category.COSMIC_RAY), key=pixels, reverse=True))
     return [next(hits) if c.category == Category.COSMIC_RAY else c for c in candidates]
+
+_RATINGS = {"high": 0, "medium": 1}
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS datasets(
@@ -587,7 +590,9 @@ class Store:
             " ORDER BY CASE quality WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, id DESC",
             args,
         )
-        return largest_hits_first([self._candidate(r) for r in rows])
+        # Within a rating, what a known galaxy or the combined image explains comes after what nothing explains.
+        found = sorted((self._candidate(r) for r in rows), key=lambda c: (_RATINGS.get(str(c.quality), 2), PART_OF in c.extra))
+        return largest_hits_first(found)
 
     def candidate(self, candidate_id: int) -> Candidate | None:
         r = self._con.execute("SELECT * FROM candidates WHERE id=?", (candidate_id,)).fetchone()

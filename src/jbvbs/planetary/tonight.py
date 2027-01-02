@@ -100,6 +100,18 @@ def night_of(jd: float, site: Site) -> Night:
     return n
 
 
+def worth_planning(jd: float, site: Site, least: float = 1.0) -> float:
+    """The moment to plan from: ``jd``, or the sunrise after it once fewer than ``least`` hours of this night's darkness are left.
+
+    Shortly before dawn "tonight" means the evening to come. A bright summer night is not skipped before its middle.
+    """
+    n = night_of(jd, site)
+    dark = n.sun < -12.0
+    if not dark.any() or jd < n.jd[int(np.argmin(n.sun))] or float((dark & (n.jd >= jd)).sum()) * STEP * 24 >= least:
+        return jd
+    return (n.sunrise if n.sunrise is not None else float(n.jd[-1])) + STEP
+
+
 @dataclass(slots=True)
 class Tonight:
     name: str

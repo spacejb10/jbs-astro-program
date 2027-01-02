@@ -1,7 +1,9 @@
 """Arithmetic checks of the photometry formulas. No image, star field or light curve is simulated here:
 inputs are hand-worked numbers, coordinates, header values and tiny integer matrices."""
 
+import json
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -12,6 +14,8 @@ from jbvbs.core.settings import Settings
 from jbvbs.imaging.types import PhotFlag
 from jbvbs.photometry import differential as diff
 from jbvbs.photometry import measure, period, timing
+
+DATA = Path(__file__).with_name("data")
 
 
 # ---- noise model --------------------------------------------------------------------------------------
@@ -287,3 +291,12 @@ def test_period_refuses_few_points():
     r = period.search_period(t, t, np.ones(5), 0.01)
     assert not r.searched and "at least 20" in r.note
     assert period.as_lightcurve_period(r, 0.0, "JD (UTC)") is None
+
+
+def test_a_peak_that_always_stops_at_one_value_is_cut_off():
+    # Measured peaks of a real night: the brightest star stops at 131 000, although the file allows 154 000.
+    peaks = np.array(json.loads((DATA / "wasp18_peaks.json").read_text("utf8"))["peaks"], float)
+    assert measure.ceiling(peaks) == pytest.approx(131400, rel=0.01)
+    assert measure.ceiling(peaks[1:]) is None  # without it nothing is cut off
+    assert measure.ceiling(peaks[:, :15]) is None  # too few exposures to tell
+    assert measure.ceiling(peaks[:5]) is None  # too few stars to compare with

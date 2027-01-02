@@ -230,7 +230,7 @@ def net(monkeypatch):
     from jbvbs.catalogues import client
 
     n = Net()
-    monkeypatch.setattr(client, "http_transport", lambda: n)
+    monkeypatch.setattr(client, "http_transport", lambda *_: n)
     monkeypatch.setattr(client, "MIN_INTERVAL_S", 0)
     monkeypatch.setattr(online.time, "time", lambda: (NOW - 2440587.5) * 86400)
     return n

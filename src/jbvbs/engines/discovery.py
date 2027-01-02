@@ -1,4 +1,4 @@
-"""Discovery mode: a broad triage that points unusual behaviour at the right specialist module.
+"""Anything unusual: a broad triage that points unusual behaviour at the right specialist module.
 
 It works from measurements the shared products already hold (source lists, registration, photometry,
 frame statistics), so it adds little processing. Its findings are deliberately never rated above
@@ -16,6 +16,7 @@ from scipy.stats import norm, poisson
 
 from ..core.errors import InsufficientData, JbvbsError
 from ..core.models import (
+    PART_OF,
     Candidate,
     Category,
     EngineResult,
@@ -27,7 +28,7 @@ from ..core.models import (
     Sighting,
 )
 from ..imaging.registration import apply_transform
-from ..imaging.residuals import KnownSky, flux_factors, seen_elsewhere
+from ..imaging.residuals import KnownSky, SkyMap, flux_factors, seen_elsewhere
 from ..imaging.types import FrameGroup, FrameProducts, PhotFlag, PhotometrySet
 from ..photometry import variability as var
 from .base import AnalysisContext, Engine, Param
@@ -83,11 +84,11 @@ class _Unlisted:
 
 class DiscoveryEngine(Engine):
     key = "discovery"
-    version = "1.3"
-    title = "Discovery mode"
+    version = "1.4"
+    title = "Anything unusual"
     summary = "Scans everything for behaviour worth a closer look and names the module to use next."
     description = (
-        "Discovery mode compares every frame with the others taken of the same field. It looks for stars "
+        "Anything unusual compares every frame with the others taken of the same field. It looks for stars "
         "that vary more than similar stars, detections that repeat at one place in the sky but are missing "
         "from the combined image, detections fixed to the sensor while the field moves, and unusually "
         "long structures. "
@@ -108,7 +109,7 @@ class DiscoveryEngine(Engine):
     def run(self, ctx: AnalysisContext) -> EngineResult:
         out = EngineResult(
             limitations=[
-                "Discovery mode is a triage step. Its findings need the suggested specialist analysis.",
+                "Anything unusual is a triage step. Its findings need the suggested specialist analysis.",
                 "Objects that appear in one frame only are counted, not reported: most are cosmic rays, "
                 "noise or hot pixels, which the cosmic-ray and forensics modules examine properly.",
                 "Checks that compare frames need at least three registered frames of the same field.",
@@ -151,7 +152,7 @@ class DiscoveryEngine(Engine):
             out.notes.append(f"{group.label}: fewer than three frames, so frames were not compared with each other.")
         if not products:
             return 0
-        self._elongated(ctx, group, products, out)
+        self._elongated(ctx, group, products, out, lambda f, m="": progress(0.3, m))
         if not enough:
             return len(products)
         ctx.check_cancelled()
@@ -175,6 +176,7 @@ class DiscoveryEngine(Engine):
     ) -> None:  # fmt: skip
         """``found`` must already be ordered strongest first; ``total`` counts those never built, if any."""
         limit = int(ctx.params["max_per_kind"])
+        found = sorted(found, key=lambda c: PART_OF in c.extra)  # explained ones last, otherwise in the same order
         out.candidates += found[:limit]
         total = len(found) if total is None else total
         if total > limit:
@@ -435,18 +437,55 @@ class DiscoveryEngine(Engine):
                 ]
             ),
             follow_up=[
-                "Run Image forensics for a sensor-defect map."
+                "Run Camera and sharpness for a sensor-defect map."
                 if fixed
-                else "Run Transient events and Moving objects, which test these explanations directly."
+                else "Run “Flashes and new sources” and “Asteroids and comets”, which test these explanations directly."
             ],
             suggested_engine="forensics" if fixed else "transient",
         )  # fmt: skip
 
+    def _combined(self, ctx, group: FrameGroup, products: dict[int, FrameProducts], progress) -> tuple[KnownSky | None, dict]:
+        """The combined image to compare with. Without it the comparison is left out, as it costs no finding."""
+        try:
+            master = ctx.products.master(group, progress)
+        except (JbvbsError, MemoryError):
+            ctx.check_cancelled()
+            return None, {}
+        reference = next((e for e in group.exposures if e.id == master.reference_id), None)
+        return KnownSky.of(master), flux_factors(group.exposures, products, reference) if reference and reference.id in products else {}
+
+    @staticmethod
+    def _name_object(cand: Candidate, sky: SkyMap, x: np.ndarray, y: np.ndarray) -> None:
+        """Say so if the finding lies inside a known large object. ``x``, ``y``: its one end, middle and other end, px of the reference.
+
+        It stays listed: a supernova, an asteroid or a satellite in front of a galaxy is real.
+        """
+        from ..catalogues.extended import inside  # late, because it reads the list of objects
+
+        ra, dec = sky.radec(x, y)
+        if not np.isfinite([ra, dec]).all():
+            return
+        cand.ra_deg, cand.dec_deg = float(ra[1]), float(dec[1])
+        found = inside(float(ra[1]), float(dec[1]), sky.position_angle(float(x[0]), float(y[0]), float(x[2]), float(y[2])))
+        if found is None:
+            return
+        name = found.target.name
+        also = {True: " and runs the same way", False: ", but runs another way", None: ""}[found.same_way]
+        cand.title += f", inside {name}"
+        cand.evidence.append(Evidence(f"It lies inside {found.what}{also}. Size and place from OpenNGC.", Provenance.CATALOGUE))
+        cand.alternatives.insert(0, f"A part of {name}: by far the most likely explanation" if found.same_way is not False else f"A part of {name}")
+        cand.follow_up.insert(0, f"Compare it with a picture of {name}. Something that is in one exposure only is not part of it.")
+        cand.extra[PART_OF] = name
+
     # ---- long thin structures ----------------------------------------------------------------------
-    def _elongated(self, ctx, group: FrameGroup, products: dict[int, FrameProducts], out: EngineResult) -> None:
+    def _elongated(self, ctx, group: FrameGroup, products: dict[int, FrameProducts], out: EngineResult, progress) -> None:
         found: list[tuple[float, Candidate]] = []
+        sky = SkyMap(ctx.products, group.exposures, products, group.reference_id)
+        known: KnownSky | None = None
+        factors: dict = {}
+        looked = False
         ps = [products[e.id] for e in group.exposures if e.id in products]
-        n_fixed = 0
+        n_fixed = n_edge = 0
         for e in group.exposures:
             p = products.get(e.id or -1)
             if p is None or len(p.sources) == 0:
@@ -458,6 +497,10 @@ class DiscoveryEngine(Engine):
                 continue
             long_enough = s["a"] > 3 * (p.fwhm_px / 2.355 if np.isfinite(p.fwhm_px) else 1.5)
             chosen = (ratio >= ctx.params["elongation"]) & (s["snr"] >= ctx.params["min_snr"]) & long_enough
+            # The outermost rows and columns are often uneven, which makes long thin "sources" along the edge. A real trail goes on inwards.
+            edge = np.minimum.reduce([s["x"], s["y"], p.shape[1] - 1 - s["x"], p.shape[0] - 1 - s["y"]]) < 1.5
+            n_edge += int((chosen & edge).sum())
+            chosen &= ~edge
             if chosen.any():
                 # A galaxy or close pair is there in every frame; only what other frames lack is worth a look.
                 n = next(k for k, q in enumerate(ps) if q is p)
@@ -465,7 +508,18 @@ class DiscoveryEngine(Engine):
                 fixed = seen_elsewhere(p, [ps[k] for k in sorted(picks) if 0 <= k < len(ps)])
                 n_fixed += int((chosen & fixed).sum())
                 chosen &= ~fixed
-            for i in np.flatnonzero(chosen):
+            rows = np.flatnonzero(chosen)
+            if len(rows) and not looked and len(group.exposures) >= 3:
+                looked = True
+                known, factors = self._combined(ctx, group, products, progress)
+            # A faint galaxy falls into other pieces in every frame, but the combined image shows it whole.
+            lasting = np.zeros(len(rows), bool)
+            if len(rows) and known is not None and p.transform is not None:
+                level = factors[e.id].value if e.id in factors else 1.0
+                width = p.fwhm_px if np.isfinite(p.fwhm_px) else 3.0
+                mx, my = apply_transform(p.transform, s["x"][rows].astype(float), s["y"][rows].astype(float))
+                lasting = known.shines(mx, my, s["flux"][rows] * level, s["flux_err"][rows] * level, width)
+            for i, lasts in zip(rows, lasting, strict=True):
                 # A uniform line of length L has an rms semi-axis of L / sqrt(12).
                 half = float(s["a"][i]) * math.sqrt(12) / 2
                 c, sn = math.cos(float(s["theta"][i])), math.sin(float(s["theta"][i]))
@@ -474,7 +528,7 @@ class DiscoveryEngine(Engine):
                 x1, y1 = p.to_raw(x - half * c, y - half * sn)
                 x2, y2 = p.to_raw(x + half * c, y + half * sn)
                 length = 2 * half * p.scale
-                found.append((float(s["snr"][i]), Candidate(
+                cand = Candidate(
                     category=Category.ANOMALY,
                     title=f"Elongated structure near ({rx:.0f}, {ry:.0f})",
                     method=(f"Second moments of a detected source with length-to-width ratio of at least "
@@ -493,9 +547,19 @@ class DiscoveryEngine(Engine):
                                   "A long cosmic-ray track"],
                     follow_up=["Run Satellite trails for line fitting and comparison with neighbouring frames."],
                     suggested_engine="satellite",
-                )))  # fmt: skip
+                )  # fmt: skip
+                if lasts:
+                    cand.evidence.append(Evidence("The combined image shows the same light at this place, so it is there all the time."))
+                    cand.extra[PART_OF] = "the combined image"
+                if p.transform is not None or len(group.exposures) == 1:
+                    ends = np.array([[x - half * c, x, x + half * c], [y - half * sn, y, y + half * sn]])
+                    ex, ey = ends if p.transform is None else apply_transform(p.transform, *ends)
+                    self._name_object(cand, sky, ex, ey)
+                found.append((float(s["snr"][i]), cand))
         found.sort(key=lambda t: -t[0])
         self._keep(ctx, [c for _, c in found], "elongated structures", group, out)
+        if n_edge:
+            out.notes.append(f"{group.label}: {n_edge} elongated detections along the very edge of the image were not listed.")
         if n_fixed:
             out.notes.append(
                 f"{group.label}: {n_fixed} elongated detections also present in other frames were taken for galaxies, "

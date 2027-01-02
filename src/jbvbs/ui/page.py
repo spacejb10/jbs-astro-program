@@ -18,12 +18,27 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QStackedLayout, QVBoxLayout, QWidget
 
 from . import registry, theme
 from .background import Latest
 from .context import AppContext
 from .widgets import EmptyState, row
+
+
+class _Tools(QWidget):
+    """The page's part of the top row. Not an event filter: several pages have one of their own."""
+
+    def __init__(self, page: Page):
+        super().__init__()
+        self._page = page
+
+    def event(self, e: QEvent) -> bool:
+        done = super().event(e)
+        if e.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+            self._page.fit_tools()
+        return done
 
 
 class Page(QWidget):
@@ -34,9 +49,10 @@ class Page(QWidget):
         self.key, self.title, self.section, self.icon = entry.key, entry.title, entry.section, entry.icon
         self.latest = Latest(self)
         self.setProperty("surface", "bg")
-        self.tools = QWidget()  # shown in the window's top row while this page is open
+        self.tools = _Tools(self)  # shown in the window's top row while this page is open
         self.tool_row = row(spacing=theme.S2)
         self.tools.setLayout(self.tool_row)
+        self._squeezing = False
         self._stack = QStackedLayout(self)
         self.content = QWidget()
         self.body = QVBoxLayout(self.content)  # put the page's widgets in here
@@ -55,6 +71,54 @@ class Page(QWidget):
 
     def activate(self, **kwargs: Any) -> None:
         """Show the thing named by the arguments, for example ``candidate_id=12``."""
+
+    @property
+    def explained(self) -> bool:
+        """Whether what is shown now needs no line about what the page is for. ``ctx.about_changed`` says that this changed."""
+        return False
+
+    # ---- the top row ---------------------------------------------------------------------------
+    def fit_tools(self) -> None:
+        """Called when the room in the top row may have changed. Override it with ``squeeze`` where buttons can be cut off."""
+
+    def squeeze(self, *steps: Callable[[bool], Any]) -> None:
+        """Take the steps one after the other until nothing in the top row is cut off. Each is called with True to
+        save room and with False to undo that."""
+        if self._squeezing:  # a button that appears resizes the row at once, which would start this again
+            return
+        self._squeezing = True
+        try:
+            for _ in range(3):  # the window can change its size meanwhile
+                room = self._tool_room()
+                for step in steps:
+                    step(False)
+                for step in steps:
+                    self.tool_row.invalidate()
+                    if self.tool_row.minimumSize().width() <= room:
+                        break
+                    step(True)
+                if self._tool_room() == room:
+                    break
+            self.tool_row.invalidate()
+            self.tool_row.activate()  # places the buttons anew even when the row itself keeps its size
+        finally:
+            self._squeezing = False
+
+    def _tool_room(self) -> int:
+        """The width left for the tools. Worked out from the rest of the row, never from the present size of the tools,
+        which depends on what they show."""
+        stack = self.tools.parentWidget()
+        header = stack.parentWidget() if stack is not None else None
+        lay = header.layout() if header is not None else None
+        if header is None or lay is None:
+            return 1_000_000
+        m = lay.contentsMargins()
+        room = header.width() - m.left() - m.right()
+        for i in range(lay.count()):
+            w = lay.itemAt(i).widget()
+            if w is not None and w is not stack and not w.isHidden():
+                room -= lay.itemAt(i).minimumSize().width() + lay.spacing()
+        return room
 
     # ---- empty states --------------------------------------------------------------------------
     def show_empty(self, title: str, body: str, *actions: tuple[str, Callable[[], Any]]) -> None:

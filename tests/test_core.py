@@ -6,7 +6,16 @@ import pytest
 from jbvbs.core import hardware, settings
 from jbvbs.core.errors import JbvbsError
 from jbvbs.core.identity import recognise, separation
-from jbvbs.core.models import Candidate, Evidence, Exposure, Measurement, Provenance, Sighting, Status
+from jbvbs.core.models import (
+    Candidate,
+    Category,
+    Evidence,
+    Exposure,
+    Measurement,
+    Provenance,
+    Sighting,
+    Status,
+)
 from jbvbs.core.store import json_safe
 from jbvbs.engines.base import Engine, Param
 from jbvbs.engines.combine import merge_duplicates, same_thing
@@ -78,6 +87,24 @@ def test_same_thing_uses_position_and_shared_exposures():
     twin = record("anomaly", sightings=[Sighting(i, 12, 10) for i in range(10)])
     assert not same_thing(a, ray)
     assert same_thing(a, twin)
+
+
+def test_a_moving_object_at_one_of_its_places_is_the_same_thing():
+    track = record("moving_object", sightings=[Sighting(i, 100 + 5 * i, 50) for i in range(20)])
+    assert same_thing(track, record("transient", sightings=[Sighting(i, 101, 50) for i in range(2)]))
+    assert not same_thing(track, record("transient", sightings=[Sighting(i, 101, 50) for i in range(5)]))  # stays while the object moves on
+    assert not same_thing(track, record("cosmic_ray", sightings=[Sighting(0, 101, 50)]))
+    assert not same_thing(track, record("transient", sightings=[Sighting(30, 250, 50)]))  # no common exposure
+    track.extra["added_up"] = 20  # calculated places
+    assert not same_thing(track, record("transient", sightings=[Sighting(i, 101, 50) for i in range(2)]))
+
+
+def test_what_a_known_object_explains_comes_last_in_its_rating(store):
+    ds = store.create_dataset("A")
+    known, other = record(key="a"), record(key="b")
+    known.extra["part_of"] = "NGC 891"
+    store.save_candidates(ds, store.start_run(ds, "discovery", "1", {}), "discovery", [other, known])
+    assert [c.dedupe_key for c in store.candidates(ds)] == ["b", "a"]
 
 
 def test_params_are_coerced_and_clamped():
@@ -231,3 +258,23 @@ def test_picture_problems_of_older_versions_stay_stored_but_unseen(store):
     old, other = store.save_candidates(ds, run, "forensics", [record("image_quality", "a"), record("sensor_defect", "b")])
     assert [c.id for c in store.candidates(ds)] == [c.id for c in store.candidates(ds, run_id=run)] == [other]
     assert store.candidate(old).category == "image_quality"
+
+
+def test_one_asteroid_in_three_pointings_is_one_finding():
+    """Real places of 1998 OR2: the telescope was pointed anew twice during the night."""
+    import json
+    from pathlib import Path
+
+    from jbvbs.engines.combine import same_motion
+
+    tracks = json.loads((Path(__file__).with_name("data") / "or2_tracks.json").read_text("utf8"))["tracks"]
+
+    def candidate(track, n, later=0.0, extra=None):
+        rows = [Sighting(100 * n + i, 5.0, 5.0, t + later, {"ra_deg": ra, "dec_deg": dec}) for i, (t, ra, dec) in enumerate(track)]
+        return Candidate(Category.MOVING_OBJECT, "real places", "none", "high", [], rows, f"track {n}", extra=extra or {})
+
+    a, b, c = (candidate(t, n) for n, t in enumerate(tracks))
+    assert same_motion(a, b) and same_motion(b, c) and same_motion(a, c)
+    assert not same_motion(a, candidate(tracks[1], 1, later=0.01))  # a quarter of an hour late: not on the path
+    assert not same_motion(a, a)  # in the same exposures there are two objects, not one
+    assert same_motion(a, candidate(tracks[1], 1, extra={"added_up": 9}))  # also if it was too faint for single exposures

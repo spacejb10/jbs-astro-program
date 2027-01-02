@@ -21,6 +21,9 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStyle,
+    QStyleOptionButton,
+    QStylePainter,
     QTableView,
     QToolButton,
     QVBoxLayout,
@@ -190,6 +193,35 @@ class ElidedLabel(QLabel):
         p.setPen(self.palette().color(self.foregroundRole()))
         text = self.fontMetrics().elidedText(self.text(), self._mode, self.width())
         p.drawText(self.rect(), int(self.alignment() | Qt.AlignmentFlag.AlignVCenter), text)
+
+
+class ElidedButton(QPushButton):
+    """A button that shortens its text at the end rather than widening its panel. The full text is then in the tooltip."""
+
+    LEAST = 80
+
+    def __init__(self, text: str = ""):
+        super().__init__(text)
+        self.setAutoDefault(False)
+
+    def minimumSizeHint(self) -> QSize:
+        size = super().minimumSizeHint()
+        return QSize(min(size.width(), self.LEAST), size.height())
+
+    def shown_text(self) -> str:
+        fm = self.fontMetrics()
+        room = self.width() - (self.sizeHint().width() - fm.horizontalAdvance(self.text()))
+        return self.text() if room >= fm.horizontalAdvance(self.text()) else fm.elidedText(self.text(), Qt.TextElideMode.ElideRight, room)
+
+    def resizeEvent(self, event: Any) -> None:
+        super().resizeEvent(event)
+        self.setToolTip("" if self.shown_text() == self.text() else plain_tip(self.text()))
+
+    def paintEvent(self, _event: Any) -> None:
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        option.text = self.shown_text()
+        QStylePainter(self).drawControl(QStyle.ControlElement.CE_PushButton, option)
 
 
 class EmptyState(QWidget):

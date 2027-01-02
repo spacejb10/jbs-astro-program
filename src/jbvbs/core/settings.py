@@ -37,9 +37,10 @@ class Settings:
     engine_params: dict[str, dict] = field(default_factory=dict)
     last_dataset_id: int | None = None
     # Interface
-    theme: str = "dark"
+    theme: str = "instrument"
     user_name: str = ""  # for the greeting on the home screen; stays in this file
     name_asked: bool = False
+    setup_asked: bool = False  # the place and the lookups, on the home screen
     window: str = ""  # position and size, as Qt describes them
     ui: dict = field(default_factory=dict)  # small choices such as open panels: {name: plain value}
     color_close_ups: bool = False  # fill in the two missing colours of each pixel in enlarged pictures

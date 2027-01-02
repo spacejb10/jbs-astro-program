@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -29,8 +29,10 @@ from .fit_row import FitRow
 from .flow import FlowRow
 from .page import Page
 from .params import guard_wheel
+from .place import turn_on_lookups
 from .registry import PageEntry
 from .rows import RowColumn, RowsModel
+from .sky_filters import LATER, NOW, UNKNOWN, FineFilters, Times, state
 from .sky_lists import SkyLists, now_jd
 from .widgets import KeyValues, NoteList, button, column, hline, inform, label, make_table, plain_tip, row
 
@@ -129,6 +131,7 @@ class Row:
     altitude: float | None
     sun: float | None
     share: float | None  # of the light that is missing at the faintest moment
+    unsure: str = ""  # why it may be outside the hours asked for
 
     @property
     def visible(self) -> bool:
@@ -155,9 +158,23 @@ def rows_of(lists: ev.Lists, p: ev.Predicted) -> list[Row]:
 
 MOST_NAMED = 300  # objects looked up beyond the chosen days: half a name can fit thousands
 FAR_AHEAD = 1100.0  # days: longer than the period of nearly every entry
+FAR_WITH_HOURS = 60.0  # days: with hours to keep to, many events of each have to be tried
 
 
-def rows_beyond(lists: ev.Lists, words: str, have: Iterable[int], start: float, site: tuple[float, float] | None, only_visible: bool) -> list[Row]:
+def doubt(r: Row, times: Times) -> str:
+    """Why nobody can promise that the event falls inside the hours asked for, or nothing."""
+    if times.hours is None:
+        return ""
+    if ev.only_a_date(r.e.kind, r.error):
+        return "Only the day is known, so it may be outside the hours you chose"
+    if (r.error or 0) > times.length:
+        return "The uncertainty is larger than the hours you chose, so it may be outside them"
+    return ""
+
+
+def rows_beyond(
+    lists: ev.Lists, words: str, have: Iterable[int], start: float, site: tuple[float, float] | None, only_visible: bool, times: Times = Times()
+) -> list[Row]:
     """The next event of everything with this name that has none in the chosen days."""
     taken = set(have)
     found = [i for i, e in enumerate(lists.entries) if i not in taken and (words in plain(e.name) or words in plain(e.ident))]
@@ -166,9 +183,11 @@ def rows_beyond(lists: ev.Lists, words: str, have: Iterable[int], start: float, 
     if not found:
         return []
     some = ev.Lists([lists.entries[i] for i in found], lists.fetched, lists.lengths)
-    rows = rows_of(some, ev.predict(some, start, FAR_AHEAD, site, only_visible and site is not None))
+    days = FAR_AHEAD if times.hours is None else FAR_WITH_HOURS
+    accept = times.accept(some, start, start, days)
+    rows = rows_of(some, ev.predict(some, start, days, site, only_visible and site is not None, accept=accept))
     for r in rows:
-        r.index = found[r.index]
+        r.index, r.unsure = found[r.index], doubt(r, times)
     return rows
 
 
@@ -180,6 +199,11 @@ class Filter:
     mag: float = 0.0  # 0: any
     share: float = 0.0
     words: str = ""
+    low: float | None = None  # share of the light, both ends included
+    high: float | None = None
+    bright: float | None = None  # magnitudes
+    faint: float | None = None
+    started: str = ""
 
 
 def plain(text: str) -> str:
@@ -189,7 +213,16 @@ def plain(text: str) -> str:
     return _ALIASES.get(joined, joined)
 
 
-def passes(r: Row, f: Filter, skip: str = "") -> bool:
+def _between(value: float | None, least: float | None, most: float | None, lenient: bool) -> bool:
+    if least is None and most is None:
+        return True
+    if value is None:
+        return lenient
+    return (least is None or value >= least - 1e-9) and (most is None or value <= most + 1e-9)
+
+
+def passes(r: Row, f: Filter, skip: str = "", lenient: bool = False, now: float | None = None) -> bool:
+    """With ``lenient`` an entry also passes where the catalogue does not say what the filter asks for."""
     e = r.e
     if f.kind and skip != "kind" and e.kind != f.kind:
         return False
@@ -197,10 +230,14 @@ def passes(r: Row, f: Filter, skip: str = "") -> bool:
         return False
     if f.constellation and skip != "constellation" and e.constellation != f.constellation:
         return False
-    if f.mag and (e.mag is None or e.mag > f.mag):
+    if not (_between(e.mag, None, f.mag or None, lenient) and _between(e.mag, f.bright, f.faint, lenient)):
         return False
-    if f.share and (r.share is None or r.share < f.share):
+    if not (_between(r.share, f.share or None, None, lenient) and _between(r.share, f.low, f.high, lenient)):
         return False
+    if f.started:
+        s = state(e, r.jd, r.error, now_jd() if now is None else now)
+        if s != f.started and not (lenient and s == UNKNOWN):
+            return False
     return not f.words or f.words in plain(e.name) or f.words in plain(e.ident)
 
 
@@ -220,15 +257,16 @@ def wait_text(days: float) -> str:
 def happens(r: Row) -> str:
     """What happens and whether it is still to come, seen from now."""
     now, word = now_jd(), {ev.TRANSIT: "Transit", ev.ECLIPSE: "Eclipse"}.get(r.e.kind)
-    half, error = (r.e.duration or 0) / 2, r.error or 0
+    half = (r.e.duration or 0) / 2
     if ev.only_a_date(r.e.kind, r.error):
         days = round(r.jd - now)
         when = f"in {fmt.count(days, 'day')}" if days >= 1 else "about now" if days > -1 else "is over"
         return f"{word or ev.HAPPENS[r.e.kind]} {when}"
     if word is None or not half:  # one moment: the brightest, or the middle of something that lasts nobody says how long
         name = f"{word} middle" if word else ev.HAPPENS[r.e.kind]
-        return f"{name} in {wait_text(r.jd - now)}" if r.jd > now else f"{name}, just passed"
-    if error >= half and abs(now - r.jd) <= error:
+        text = f"{name} in {wait_text(r.jd - now)}" if r.jd > now else f"{name}, just passed" if now - r.jd < 1 / 24 else f"{name}, passed"
+        return f"{text}, start not known" if word and r.jd > now else text
+    if state(r.e, r.jd, r.error, now) == UNKNOWN:
         return f"{word} may be happening now"
     if now < r.jd - half:
         return f"{word} starts in {wait_text(r.jd - half - now)}"
@@ -240,6 +278,8 @@ def time_tip(r: Row, system: str) -> str:
     what = {ev.TRANSIT: "Halfway through the transit", ev.ECLIPSE: "Halfway through the eclipse"}.get(r.e.kind, "The brightest moment")
     if r.e.duration and not ev.only_a_date(r.e.kind, r.error):
         what += f". It starts {when_text(r.jd - r.e.duration / 2, system)} and ends {when_text(r.jd + r.e.duration / 2, system)}"
+    if r.unsure:
+        what = f"{r.unsure}. {what}"
     return f"{what}. {when_text(r.jd, UTC_TIME)} UTC"
 
 
@@ -274,14 +314,14 @@ def altitude_text(r: Row) -> str:
 
 def columns_for(system: str, with_site: bool) -> tuple[RowColumn, ...]:
     title = "Predicted (local time)" if system == LOCAL else "Predicted (UTC)"
-    site = (RowColumn("At your site", altitude_text, lambda r: r.altitude, width=124,
+    site = (RowColumn("At your place", altitude_text, lambda r: r.altitude, width=124,
                       tip=lambda _r: "Height above the horizon at the predicted moment, and how dark the sky is"),)  # fmt: skip
     return (
-        RowColumn(title, lambda r: when_text(r.jd, system, ev.only_a_date(r.e.kind, r.error)), lambda r: r.jd, width=176,
+        RowColumn(title, lambda r: when_text(r.jd, system, ev.only_a_date(r.e.kind, r.error)) + (" (?)" if r.unsure else ""), lambda r: r.jd, width=176,
                   tip=lambda r: time_tip(r, system)),
         RowColumn("Uncertainty", error_text, lambda r: r.error, width=112, tip=lambda r: ABOUT_STARS if r.e.rounded_only else ""),
         RowColumn("Name", lambda r: r.e.name, lambda r: r.e.name.casefold(), width=150),
-        RowColumn("What happens", happens, lambda r: f"{r.e.kind} {r.jd:.5f}", width=206),
+        RowColumn("What happens", happens, lambda r: f"{r.e.kind} {r.jd:.5f}", width=224),
         RowColumn("Lasts", lambda r: lasts_text(r.e), lambda r: ev.lasts(r.e)[0], width=132, tip=lambda r: ABOUT_LENGTH[ev.lasts(r.e)[1]]),
         *(site if with_site else ()),
         RowColumn("Constellation", lambda r: r.e.constellation, width=118),
@@ -322,6 +362,7 @@ class Prediction:
     rows: list[Row]
     left_out: int
     site: tuple[float, float] | None
+    times: Times
 
 
 def rough(site: Any) -> tuple[float, float] | None:
@@ -336,6 +377,7 @@ class SkyEventsPage(Page):
         self.rows: list[Row] = []
         self.site: tuple[float, float] | None = None
         self._left_out, self._made, self._chosen = 0, 0.0, -1
+        self._times = Times()  # those the rows were searched with
         self._beyond: tuple[Any, list[Row]] = (None, [])  # for which name, and its events after the chosen days
         self._drawn_from: ev.Lists | None = None
 
@@ -355,8 +397,11 @@ class SkyEventsPage(Page):
         self.body.addWidget(self.host, 1)
 
         self.when.changed.connect(self._predict)
-        self.system.changed.connect(self._new_columns)
+        self.system.changed.connect(self._system_changed)
         self.hemisphere.changed.connect(self._filter)
+        self.fine.changed.connect(self._filter)
+        self.fine.times_changed.connect(self._times_changed)
+        self._name_fine()
         self.sky.changed.connect(self._lists_changed)
         ctx.settings_changed.connect(self._settings_changed)
         self._clock = QTimer(self, interval=60_000)
@@ -451,14 +496,19 @@ class SkyEventsPage(Page):
             (0.0, "Any change"), (0.01, "Changes by 1 % or more"), (0.05, "Changes by 5 % or more"), (0.1, "Changes by 10 % or more"),
             (0.5, "Changes by half or more"),
         ), "sky.change", 0.0)  # fmt: skip
-        self.visible = QCheckBox("Up in the dark at my site")
+        self.visible = QCheckBox("Up in the dark at my place")
         self.visible.setChecked(bool(kit.recall("sky.visible", False)))
         self.visible.toggled.connect(self._visible_toggled)
         self.halves = Segments(self.hemisphere)
         self.halves.setToolTip("Which half of the sky the star is in: north or south of the celestial equator")
-        chosen = FlowRow(self.halves, self.constellation, self.mag, self.change, self.visible, spacing=theme.S2)
+        self.fine = FineFilters(lambda: self.system.key)
+        self.fine.setVisible(bool(kit.recall("sky.more", False)))
+        self.fine_button = button("More filters", self._toggle_fine, "quiet", "adjust", "Dates, time of day, dip, magnitude, and started or not")
+        self.fine_button.setCheckable(True)
+        self.fine_button.setChecked(not self.fine.isHidden())
+        self.chosen_row = FlowRow(self.halves, self.constellation, self.mag, self.change, self.visible, self.fine_button, spacing=theme.S2)
         self.filters = QWidget()
-        self.filters.setLayout(column(self.kinds, chosen, spacing=theme.S2, margins=(theme.S4, theme.S3, theme.S4, theme.S3)))
+        self.filters.setLayout(column(self.kinds, self.chosen_row, self.fine, spacing=theme.S2, margins=(theme.S4, theme.S3, theme.S4, theme.S3)))
 
     def _build_table(self) -> None:
         self.model = RowsModel(columns_for(self.system.key, False))
@@ -521,6 +571,12 @@ class SkyEventsPage(Page):
         if time.monotonic() - self._made > OLD_AFTER:
             self._predict()
             return
+        now, wanted = now_jd(), self.fine.limits()["started"]
+        if wanted == LATER and any(state(r.e, r.jd, r.error, now) == NOW for r in self.model.rows):
+            self._predict()  # one of them has begun: its star has another event to come
+            return
+        if wanted:
+            self._filter()
         self.table.viewport().update()  # "starts in 5 min" is worked out anew when it is drawn
         if self.chosen is not None:
             self.what.setText(happens(self.chosen))
@@ -531,7 +587,7 @@ class SkyEventsPage(Page):
         else:
             self._lists_changed()
             self.message.show_message("info", "Online lookups are switched off, so the lists cannot be fetched.",
-                                      ("Open settings", lambda: self.ctx.navigate("settings")))  # fmt: skip
+                                      ("Turn on lookups", lambda: turn_on_lookups(self, self.ctx)))  # fmt: skip
 
     def _lists_changed(self) -> None:
         sky = self.sky
@@ -545,7 +601,7 @@ class SkyEventsPage(Page):
                 self.show_empty(
                     "Known variable stars and planet transits",
                     "This page needs public lists. Online lookups are switched off, so they cannot be fetched yet.",
-                    ("Open settings", lambda: self.ctx.navigate("settings")))  # fmt: skip
+                    ("Turn on lookups", lambda: turn_on_lookups(self, self.ctx)))  # fmt: skip
             else:
                 problem = f"That did not work: {sky.problem}\n\n" if sky.problem else ""
                 self.show_empty(
@@ -571,7 +627,8 @@ class SkyEventsPage(Page):
         if lists is None:
             return
         self._drawn_from, self._made = lists, time.monotonic()
-        days, only, start = self.when.key, self.visible.isChecked(), now_jd()
+        only, now, times = self.visible.isChecked(), now_jd(), self.fine.times
+        start, days = times.span(now, self.when.key)
         store, ds, settings = self.ctx.store, self.ctx.dataset_id, self.ctx.settings
         if not self.rows:
             self.veil.show_text("Working out the times")
@@ -581,8 +638,11 @@ class SkyEventsPage(Page):
 
             found = observer_site(store.exposures(ds) if ds is not None else [], settings)
             site = rough(found)
-            p = ev.predict(lists, start, days, site, only and site is not None, wanted)
-            return Prediction(rows_of(lists, p), ev.unpredictable(lists, start), site)
+            p = ev.predict(lists, start, days, site, only and site is not None, wanted, times.accept(lists, now, start, days))
+            rows = rows_of(lists, p)
+            for r in rows:
+                r.unsure = doubt(r, times)
+            return Prediction(rows, ev.unpredictable(lists, start), site, times)
 
         self.latest.run(work, self._predicted, self._failed)
 
@@ -594,13 +654,13 @@ class SkyEventsPage(Page):
         self.veil.lift()
         had_site = self.site is not None
         self.rows, self.site, self._left_out = p.rows, p.site, p.left_out
-        self._beyond = (None, [])
+        self._beyond, self._times = (None, []), p.times
         known = p.site is not None
         self.visible.setEnabled(known)
         self.visible.setToolTip(
             f"At least {ev.MIN_ALTITUDE:.0f}° high, with the Sun at least {-ev.MAX_SUN:.0f}° below the horizon, at the predicted moment. "
             "Worked out on this computer." if known
-            else "Your observing site is not known. Enter it in Settings, or choose a dataset whose files name it.")  # fmt: skip
+            else "Your place is not known. Enter it in Settings, or choose a dataset whose files name it.")  # fmt: skip
         if known != had_site or len(self.model.columns) != len(columns_for(self.system.key, known)):
             self._new_columns()
         self._filter()
@@ -609,7 +669,27 @@ class SkyEventsPage(Page):
     @property
     def filter(self) -> Filter:
         return Filter(self.kinds.key or "", self.hemisphere.key, self.constellation.currentData() or "", self.mag.currentData(),
-                      self.change.currentData(), plain(self.search.text()))  # fmt: skip
+                      self.change.currentData(), plain(self.search.text()), **self.fine.limits())  # fmt: skip
+
+    def _toggle_fine(self) -> None:
+        self.fine.setVisible(self.fine_button.isChecked())
+        kit.remember("sky.more", self.fine_button.isChecked())
+
+    def _name_fine(self) -> None:
+        n, dates = self.fine.active, self.fine.use_dates.isChecked()
+        self.fine_button.setText(f"More filters ({n} in use)" if n else "More filters")
+        self.chosen_row.arrange()  # the button needs more or less room now
+        for w in (self.when_buttons, self.when_menu):
+            w.setEnabled(not dates)
+            w.setToolTip("The dates chosen under More filters are used instead" if dates else "")
+
+    def _times_changed(self) -> None:
+        self._name_fine()
+        self._predict()
+
+    def _narrowed(self, f: Filter) -> bool:
+        """Whether anything besides the name leaves objects out."""
+        return f != Filter(words=f.words) or self.visible.isChecked() or self.fine.active > 0
 
     def activate(self, kind: str | None = None, **_: Any) -> None:
         """``kind`` is a key of events.KINDS."""
@@ -630,7 +710,7 @@ class SkyEventsPage(Page):
 
     def clear_filters(self) -> None:
         """Everything but the name typed in, unless that is what finds nothing."""
-        if self.filter == Filter(words=self.filter.words) and not self.visible.isChecked():
+        if not self._narrowed(self.filter):
             self.search.clear()
         for box in (self.constellation, self.mag, self.change):
             box.setCurrentIndex(0)
@@ -638,25 +718,28 @@ class SkyEventsPage(Page):
         kit.remember("sky.kind", "")
         self.hemisphere.pick("")
         self.visible.setChecked(False)
+        if self.fine.clear():
+            self._times_changed()
         self._filter()
 
     def _rows_for(self, words: str) -> list[Row]:
         """The rows of the chosen days. Whoever asks for a name wants its next event, however far away that is."""
         lists = self.sky.lists
-        if len(words) < 2 or lists is None:
+        if len(words) < 2 or lists is None or self._times.first is not None:  # whoever gives dates means those
             return self.rows
         if self._beyond[0] != words:
             only = self.visible.isChecked() and self.site is not None
-            self._beyond = (words, rows_beyond(lists, words, (r.index for r in self.rows), now_jd(), self.site, only))
+            self._beyond = (words, rows_beyond(lists, words, (r.index for r in self.rows), now_jd(), self.site, only, self._times))
         return sorted([*self.rows, *self._beyond[1]], key=lambda r: r.jd)
 
     def _filter(self) -> None:
-        f = self.filter
+        self._name_fine()
+        f, now = self.filter, now_jd()
         rows = self._rows_for(f.words)
-        per_kind = Counter(r.e.kind for r in rows if passes(r, f, "kind"))
+        per_kind = Counter(r.e.kind for r in rows if passes(r, f, "kind", now=now))
         chips = [("", "All", per_kind.total()), *((k, t, per_kind[k]) for k, t in ev.KINDS.items())]
         self.kinds.set_chips(chips, f.kind)
-        per_place = Counter(r.e.constellation for r in rows if passes(r, f, "constellation"))
+        per_place = Counter(r.e.constellation for r in rows if passes(r, f, "constellation", now=now))
         box = self.constellation
         box.blockSignals(True)
         box.clear()
@@ -665,14 +748,17 @@ class SkyEventsPage(Page):
             box.addItem(f"{name}  {per_place[name]:,}", name)
         box.setCurrentIndex(max(0, box.findData(f.constellation)))
         box.blockSignals(False)
-        shown = [r for r in rows if passes(r, f)]
+        shown = [r for r in rows if passes(r, f, now=now)]
+        always = replace(f, started="")
+        missing = sum(passes(r, always, lenient=True) and not passes(r, always) for r in rows)
+        unknown = sum(passes(r, f, lenient=True, now=now) for r in rows) - len(shown) - missing if f.started else 0
         if f.words:  # the very name first, then the others by time
             shown.sort(key=lambda r: plain(r.e.name) != f.words)
         self.model.set_rows(shown)
         self._select()
         self.none.setVisible(not shown)
         self.none.setGeometry(self.table.rect())
-        by_name = f.words and (f != Filter(words=f.words) or self.visible.isChecked())
+        by_name = f.words and self._narrowed(f)
         self.none_text.setText(
             "Nothing with this name matches the other filters." if by_name
             else "Nothing with this name is in the lists, or its period is too uncertain to predict from." if f.words
@@ -680,23 +766,31 @@ class SkyEventsPage(Page):
         self.clear.setText("Clear the other filters" if by_name else "Clear the name" if f.words else "Clear the filters")
         self.export.setEnabled(bool(shown))
         self.export.setToolTip("Save the rows of this list as a table (CSV)" if shown else "There is nothing in the list")
-        self._say(len(shown), len(f.words) > 1)
+        self._say(len(shown), len(f.words) > 1 and self._times.first is None, missing, max(unknown, 0))
 
-    def _say(self, n: int, by_name: bool = False) -> None:
+    def _say(self, n: int, by_name: bool = False, missing: int = 0, unknown: int = 0) -> None:
         lists = self.sky.lists
         if lists is None:
             return
         then = fmt.parse_time(lists.fetched)
         old = then is not None and (datetime.now(UTC) - then).days > STALE_AFTER
-        span = "with this name" if by_name else f"with an event in the next {self.when.text}"
+        t = self._times
+        ahead_of = f"between {t.first:%d %b %Y} and {t.last:%d %b %Y}" if t.first and t.last else f"in the next {self.when.text}"
+        span = "with this name" if by_name else f"with an event {ahead_of}"
         ahead = "each with its next event, however far ahead" if by_name else "each with its next one"
-        text = f"{fmt.count(n, 'object')} {span}, {ahead}. Predicted from catalogues, not measured."
+        left = [f"{missing:,} left out: magnitude or change not stated."] if missing else []
+        left += [f"{unknown:,} left out: start not known."] if unknown else []
+        text = f"{fmt.count(n, 'object')} {span}, {ahead}. {' '.join([*left, ''])}Predicted from catalogues, not measured."
         self.status.setText(f"{text} Lists from {fmt.date(lists.fetched)}{', update them in the menu' if old else ''}.")
         self.status.setToolTip(plain_tip(self.status.text()))
 
     def resizeEvent(self, event: Any) -> None:
         super().resizeEvent(event)
         self.none.setGeometry(self.table.rect())
+
+    def _system_changed(self) -> None:
+        self._new_columns()
+        self.fine.system_changed()
 
     def _new_columns(self) -> None:
         self.model.beginResetModel()
@@ -755,10 +849,10 @@ class SkyEventsPage(Page):
             facts.append(("Lasts", lasts_text(e) + (", half an orbit" if basis == ev.HALF_ORBIT else "")))
         facts.append(("Uncertainty", f"± {error_text(r)}" if r.error is not None else "Not stated"))
         if r.altitude is not None:
-            facts.append(("At your site", altitude_text(r)))
+            facts.append(("At your place", altitude_text(r)))
         self.next.set_rows(facts)
         self.dip.show_entry(e)
-        self.warnings.set_texts([e.notes] if e.notes else [], "warn")
+        self.warnings.set_texts([t for t in (f"{r.unsure}." if r.unsure else "", e.notes) if t], "warn")
         later = [x for x in ev.coming(lists, r.index, r.jd + 1e-3 + (e.duration or 0) / 2, NUMBER_COMING, self.site)]
         self.coming.set_rows([
             (when_text(x.jd, first, ev.only_a_date(e.kind, x.error)),

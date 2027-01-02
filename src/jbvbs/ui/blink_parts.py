@@ -51,10 +51,10 @@ COLUMNS = (  # what helps to spot a bad one first, so that it shows without scro
     em.Column("used", "", lambda e, x: "", lambda e, x: None, width=38, tip="Ticked: used in analysis"),
     em.Column("number", "No.", lambda e, x: f"{x.number.get(e.id or 0, 0):,}", lambda e, x: None, True, 62),
     em.Column("start", "Time (UTC)", lambda e, x: clock(e, False), lambda e, x: None, width=84),
-    em.Column("note", "Note", _note, lambda e, x: None, width=170),
     em.Column("star_size", "Star size", _STARS.text, _STARS.sort, True, 106, tip=_STARS.tip),
     em.Column("sky", "Sky", _sky, lambda e, x: None, True, 106,
-              tip="Sky brightness: typical stored value of the empty sky (ADU), measured by Image forensics. Clouds, moonlight and dawn raise it."),
+              tip="Sky brightness: typical stored value of the empty sky (ADU), measured by Camera and sharpness. Clouds, moonlight and dawn raise it."),
+    em.Column("note", "Note", _note, lambda e, x: None, width=170),
     em.Column("filter", "Filter", _FILTER.text, _FILTER.sort, width=100),
     em.Column("exposure", "Exposure", _EXPOSURE.text, _EXPOSURE.sort, True, 86, tip=_EXPOSURE.tip),
 )  # fmt: skip

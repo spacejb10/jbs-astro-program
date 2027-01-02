@@ -9,7 +9,7 @@ from astropy.wcs import WCS
 from scipy.stats import poisson
 
 from jbvbs.core.errors import InsufficientData
-from jbvbs.core.models import Dataset, Exposure, Quality
+from jbvbs.core.models import Candidate, Dataset, Exposure, Quality
 from jbvbs.core.settings import Settings
 from jbvbs.engines import moving as mov
 from jbvbs.engines.base import AnalysisContext
@@ -49,23 +49,9 @@ def test_pair_steps():
     assert mov.pair_steps(2) == [1] and mov.pair_steps(14) == [1, 2, 3, 5, 8, 13]
 
 
-def test_mpc_line_matches_published_example():
-    # Sample line of the Minor Planet Center's own tutorial (docs.minorplanetcenter.net, ADES conversion).
-    example = "     K18Q99B  C2016 08 19.53259 13 57 33.13 -09 12 14.3          18.4 R      310"
-    jd = 2457619.5 + 0.53259  # 2016-08-19T00:00 is JD 2457619.5
-    ra = 15 * (13 + 57 / 60 + 33.13 / 3600)
-    dec = -(9 + 12 / 60 + 14.3 / 3600)
-    line = mov.mpc_line(jd, ra, dec, "K18Q99B", "C", 18.4, "R", "310")
-    assert line == example and len(line) == 80
-    draft = mov.mpc_line(jd, ra, dec, "JB00001")
-    assert len(draft) == 80 and draft[14] == "B" and draft[65:71].strip() == "" and draft.endswith("XXX")
-
-
 def test_rounding_carries_over():
     assert mov.calendar(2451544.5) == "2000 01 01.00000"
     assert mov.calendar(2451909.499999) == "2000 12 31.00000"  # 0.09 s before midnight rounds up to it
-    assert mov.sexagesimal(359.99999999, -0.00000001) == ("00 00 00.00", "-00 00 00.0")
-    assert mov.sexagesimal(15.0, 59.9999999) == ("01 00 00.00", "+60 00 00.0")
 
 
 def test_sessions_split_at_gaps():
@@ -260,3 +246,72 @@ def test_light_of_the_combined_image_explains_a_detection():
     assert known.shines(*at, flux, large, 4.0).tolist() == [True, True, True, False]  # 1.1 left is only 2 sigma
     known.image = None
     assert not known.shines(*at, flux, small, 4.0).any()
+
+
+def test_a_second_track_within_a_wide_object_is_the_object():
+    t = np.arange(11.0)
+    x, y = 100 + 0.5 * t, 50 - 1.6 * t
+    beside = (x - 3, y - 5)  # 5.8 px away all the time, the stars are 3 px wide
+    assert mov.stays_inside(*beside, x, y, 3.0, 3.4)
+    assert not mov.stays_inside(*beside, x, y, 3.0, 1.0)  # a point of light has no such pieces
+    assert not mov.stays_inside(x + t * 2, y, x, y, 3.0, 3.4)  # moves away from it
+
+
+def test_a_tail_excuses_the_width_but_nothing_else():
+    def found(*weak):
+        c = Candidate("moving_object", "pattern of numbers", "none", "medium", ["Seen.", *weak], [], "k")
+        mov.excuse_width(c)
+        return c
+
+    wide = "Weakness: its width is 3.40 times that of the stars where 1.03 is expected."
+    assert found(wide).quality == "high" and not any("Weakness" in r for r in found(wide).quality_reasons)
+    assert found(wide, "Weakness: its brightness jumps from frame to frame.").quality == "medium"
+    assert found("Weakness: its brightness jumps from frame to frame.").quality == "medium"
+
+
+def real_rows(name):
+    import json
+    from pathlib import Path
+
+    return json.loads((Path(__file__).with_name("data") / name).read_text("utf8"))
+
+
+def test_an_object_the_telescope_followed_is_no_sensor_fault():
+    """Real places of Eros, which stayed in the middle of the picture for six hours while the stars went by."""
+    data = real_rows("eros_followed.json")
+    t, sx, sy, x, y = np.array(data["rows"]).T
+    sensor, sky = np.column_stack([sx, sy]), np.column_stack([x, y])
+    assert res.was_followed(sensor, sky, t, data["width"])
+    assert not res.was_followed(sensor, sky, t, 0.3)  # as sharp as a hot pixel
+    pixel = np.tile(np.median(sensor, axis=0), (len(t), 1))  # a fault would have kept its pixel, and the guiding would show in the sky
+    assert not res.was_followed(pixel, sky + pixel - sensor, t, data["width"])
+    assert not res.was_followed(sensor[:10], sky[:10], t[:10], data["width"])  # too few to tell
+    defect, width = np.ones(len(t), bool), np.full(len(t), data["width"])
+    assert res._followed(defect, sensor, sky, t, width, 4.0).mean() > 0.8
+    c = mov.Checks(60, 4, 0.5, 280, 3.9, 4.0, 60, 60, 0.05, 0.05, 1.1, 1.0, False, True, followed=True)
+    assert not mov.is_sensor_fixed(c) and mov.grade(c)[0] == Quality.HIGH
+
+
+def test_turning_glare_goes_and_the_asteroid_stays():
+    """Real: 18 pieces of the glare of bright stars, and the asteroid 2009 KO42, in pictures of WASP-43."""
+    from jbvbs.engines import faint_movers as faint
+
+    data = real_rows("glare_wasp43.json")
+    movers = [faint.Mover(*row, np.ones(3)) for row in data["movers"]]
+    stars = np.zeros(len(data["stars"]), SOURCE_DTYPE)
+    stars["x"], stars["y"], stars["flux"] = np.array(data["stars"]).T
+    left = [m for m, g in zip(movers, faint.turning_glare(movers, stars, data["arc_min"]), strict=True) if not g]
+    assert len(left) == 1 and left[0].snr == pytest.approx(12.1, abs=0.1)
+    assert not any(faint.turning_glare(movers[:3], stars, data["arc_min"]))  # three alone prove nothing
+
+
+def test_light_from_a_spot_of_the_sensor():
+    from jbvbs.engines import faint_movers as faint
+
+    places = np.column_stack([np.concatenate([np.linspace(0, 18, 20), np.full(20, 20.0)]), np.zeros(40)])  # one drift, then it holds still
+    flicker = np.tile([-0.5, 0.5], 20)
+    spot = np.where(places[:, 0] == 20, 2.0, 0.5) + flicker
+    assert faint.from_a_spot(places, spot, 6.0)
+    assert not faint.from_a_spot(places, 2.0 + flicker, 6.0)  # as bright everywhere
+    assert not faint.from_a_spot(places * 10, spot, 6.0)  # far too long a way
+    assert not faint.from_a_spot(places[:8], spot[:8], 6.0)  # too few to compare

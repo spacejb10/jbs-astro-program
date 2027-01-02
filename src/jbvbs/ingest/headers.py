@@ -579,6 +579,27 @@ def shift_pattern(pattern: str, dx: int, dy: int) -> str:
     return "".join(pattern[((y + dy) % 2) * 2 + (x + dx) % 2] for y in range(2) for x in range(2))
 
 
+_SECTION = re.compile(r"\[\s*(\d+)\s*:\s*(\d+)\s*,\s*(\d+)\s*:\s*(\d+)\s*\]")
+
+
+def light_area(h: Mapping[str, Any]) -> tuple[int, int, int, int] | None:
+    """(x0, y0, x1, y1), end excluded, of the part of an untouched file that saw light. None if that is all of it or not known.
+
+    Cameras of observatories store a border that never saw light, and say in TRIMSEC what to keep. Programs that cut it off often leave the
+    entry, so it only counts if it fits into the image and is smaller. With a colour matrix, cutting could swap the colours: then left alone.
+    """
+    found = _SECTION.fullmatch(str(h.get("TRIMSEC") or "").strip())
+    w, height = (int(number(h.get(k)) or 0) for k in ("NAXIS1", "NAXIS2"))
+    if not found or number(h.get("NAXIS")) != 2 or h.get("BAYERPAT"):
+        return None
+    x0, x1, y0, y1 = (int(v) for v in found.groups())
+    if not (1 <= x0 < x1 <= w and 1 <= y0 < y1 <= height):
+        return None
+    area = x0 - 1, y0 - 1, x1, y1
+    size = (x1 - x0 + 1) * (y1 - y0 + 1)
+    return area if 0.5 * w * height < size < w * height else None
+
+
 # ---- entry point -----------------------------------------------------------------------------------
 def parse_header(header: Mapping, path: str) -> Exposure:
     """Read everything useful from a header. Never raises for bad metadata; see ``Exposure.issues``."""

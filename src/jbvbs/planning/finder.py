@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -98,8 +98,9 @@ def suits(t: tn.Target, w: Wanted, rig: Rig | None) -> bool:
     return True
 
 
-def search(now: float, site: tn.Site, w: Wanted, rig: Rig | None, wanted: Callable[[], bool] = lambda: True) -> Night:
-    """For the night that is going on at ``now`` (JD, UTC), or the next one. Best first."""
+def search(now: float, site: tn.Site, w: Wanted, rig: Rig | None, wanted: Callable[[], bool] = lambda: True, among: Sequence[tn.Target] | None = None) -> Night:
+    """For the night that is going on at ``now`` (JD, UTC), or the next one. Best first. ``among``: these instead of all targets."""
+    now = planets.worth_planning(now, site, tn.LEAST_HOURS)
     night = planets.night_of(now, site)
     begin = end = None
     twilight = False
@@ -114,7 +115,7 @@ def search(now: float, site: tn.Site, w: Wanted, rig: Rig | None, wanted: Callab
     t = np.linspace(begin, end, max(int((end - begin) * 288) + 1, 8))
     moon_at = views.direction("moon", t)
     moon_up = planets.height_of(moon_at, t, site) > dark.MOON_GONE
-    pool = [g for g in tn.targets() if suits(g, w, rig)]
+    pool = [g for g in (tn.targets() if among is None else among) if suits(g, w, rig)]
     judged = tn.judge(pool, t, site, rig.field if rig else None, moon_up, moon_at, lit, w.height, w.hours, THROUGH[w.filter])
     found = [Found(g, kind_of(g), p, words(g.size, g.width, rig) if rig else "") for g, p in judged]
     found.sort(key=lambda f: -f.pick.points)

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from ..core.models import Candidate, Category
+from ..core.models import Candidate, Category, Provenance
 from ..reporting import identity as idn
 from . import format as fmt
 
@@ -53,6 +53,17 @@ def asteroid_name(candidate: Candidate) -> str:
     return found.pop() if len(found) == 1 else ""
 
 
+def _long(km: float) -> str:
+    if km < 1:
+        return f"{float(f'{km * 1000:.2g}'):.0f} m"
+    return f"{km:.1f} km" if km < 10 else f"{km:,.0f} km"
+
+
+def _far(au: float) -> str:
+    """Million km."""
+    return f"{au * 149.598:,.0f}" if au * 149.598 >= 10 else f"{au * 149.598:.1f}"
+
+
 def about_asteroid(candidate: Candidate) -> str:
     """How large the matching asteroid is and how far away it was, in a sentence. Empty if nothing is known."""
     name = asteroid_name(candidate)
@@ -60,22 +71,51 @@ def about_asteroid(candidate: Candidate) -> str:
         return ""
     value = {m.name: m.value for m in candidate.measurements if isinstance(m.value, (int, float))}
 
-    def long(km: float) -> str:
-        if km < 1:
-            return f"{float(f'{km * 1000:.2g}'):.0f} m"
-        return f"{km:.1f} km" if km < 10 else f"{km:,.0f} km"
-
     parts, note = [], ""
     size, low, high = (value.get(f"{w} of {name}") for w in ("Diameter", "Smallest likely diameter", "Largest likely diameter"))
     if size is not None:
-        parts.append(f"it is about {long(size)} across")
+        parts.append(f"it is about {_long(size)} across")
     elif low is not None and high is not None:
-        parts.append(f"it is roughly {long(low)} to {long(high)} across")
+        parts.append(f"it is roughly {_long(low)} to {_long(high)} across")
         note = " Its size has not been measured; this is an estimate from its brightness."
     if (au := value.get(f"Distance of {name} from the Earth")) is not None:
-        far = f"{au * 149.598:,.0f}" if au * 149.598 >= 10 else f"{au * 149.598:.1f}"
-        parts.append(f"{'it ' if not parts else ''}was {far} million km from the Earth when you photographed it ({au:.2g} times as far as the Sun)")
+        parts.append(f"{'it ' if not parts else ''}was {_far(au)} million km from the Earth when you photographed it ({au:.2g} times as far as the Sun)")
     return f"If this is {name}, {' and '.join(parts)}.{note}" if parts else ""
+
+
+def asteroid_facts(candidate: Candidate) -> list[tuple[str, str]]:
+    """(what, value) for the box about the matching asteroid. Empty without a match, or if it was looked up before this was kept."""
+    name = asteroid_name(candidate)
+    value = {m.name: m.value for m in candidate.measurements if m.provenance == Provenance.CATALOGUE} if name else {}
+    if f"Type of {name}" not in value:
+        return []
+
+    def number(title: str) -> float | None:
+        v = value.get(title)
+        return float(v) if isinstance(v, (int, float)) else None
+
+    rows = [("Type", str(value[f"Type of {name}"]))]
+    if (mag := number(f"Predicted magnitude of {name}")) is not None:
+        rows.append(("Magnitude that night", f"{mag:.1f} (calculated)"))
+    size, low, high = (number(f"{w} of {name}") for w in ("Diameter", "Smallest likely diameter", "Largest likely diameter"))
+    if size is not None:
+        rows.append(("Size", f"{_long(size)} across (measured)"))
+    elif low is not None and high is not None:
+        rows.append(("Size", f"{_long(low)} to {_long(high)} across (estimated from its brightness)"))
+    else:
+        rows.append(("Size", "not known"))
+    for of in ("Earth", "Sun"):
+        if (au := number(f"Distance of {name} from the {of}")) is not None:
+            rows.append((f"Distance from the {of}", f"{_far(au)} million km"))
+    if (year := number(f"Time {name} takes to go round the Sun")) is not None:
+        rows.append(("Once round the Sun", f"{year / 365.25:,.1f} years"))
+    day = number(f"Time {name} takes to turn once")
+    rows.append(("Length of its day", "not known" if day is None else f"{day:.3g} hours" if day < 100 else f"{day:,.0f} hours"))
+    rows.append(("Discovered", str(value.get(f"Discovery of {name}", "not known"))))
+    for title, entry in (("Comes near the Earth's path", f"{name} is a near-Earth object"), ("Listed as potentially hazardous", f"{name} is listed as potentially hazardous")):
+        if entry in value:
+            rows.append((title, str(value[entry])))
+    return rows
 
 
 def display_title(candidate: Candidate) -> str:
@@ -140,14 +180,14 @@ def split_file(title: str) -> tuple[str, str]:
 
 # As the modules call themselves. Asking them would load the numerical libraries, see engine_info.py; a test compares.
 _MODULES: dict[str, str] = {
-    "forensics": "Image forensics",
+    "forensics": "Camera and sharpness",
     "cosmic_ray": "Cosmic rays",
     "satellite": "Satellite trails",
     "variable_star": "Variable stars",
-    "transit": "Exoplanet transits",
-    "moving_object": "Moving objects",
-    "transient": "Transient events",
-    "discovery": "Discovery mode",
+    "transit": "Planets of other stars",
+    "moving_object": "Asteroids and comets",
+    "transient": "Flashes and new sources",
+    "discovery": "Anything unusual",
     "combined": "Combined analysis",
 }
 

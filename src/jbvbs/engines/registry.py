@@ -10,13 +10,17 @@ from .base import Engine
 ENGINES: dict[str, str] = {
     "forensics": "forensics:ForensicsEngine",
     "cosmic_ray": "cosmic:CosmicRayEngine",
-    "satellite": "satellite:SatelliteEngine",
     "variable_star": "variable:VariableStarEngine",
     "transit": "transit:TransitEngine",
     "moving_object": "moving:MovingObjectEngine",
     "transient": "transient:TransientEngine",
     "discovery": "discovery:DiscoveryEngine",
+    "satellite": "satellite:SatelliteEngine",
 }
+
+# Only run when the user ticks them. The text stands beside the name.
+OPTIONAL: dict[str, str] = {"satellite": "Takes a long time"}
+REGULAR: tuple[str, ...] = tuple(k for k in ENGINES if k not in OPTIONAL)
 
 
 def get_engine(key: str) -> type[Engine]:

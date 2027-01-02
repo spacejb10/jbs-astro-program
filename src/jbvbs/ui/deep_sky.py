@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QEvent, Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QDragEnterEvent, QDropEvent, QKeySequence, QResizeEvent, QShortcut
+from PySide6.QtGui import QDesktopServices, QDragEnterEvent, QDropEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import QFileDialog, QFrame, QMenu, QSplitter, QWidget
 
 from ..catalogues import deepsky as ds
@@ -32,18 +32,20 @@ from .deep_sky_wall import (
     pick,
     sort_targets,
 )
+from .messier import AddDialog, MessierView, add_from
 from .page import Page
+from .place import turn_on_lookups
 from .registry import PageEntry
 from .target_picker import TargetPicker
-from .widgets import ElidedLabel, KeyValues, button, column, confirm, inform, label, row, tool
+from .widgets import ElidedLabel, KeyValues, button, column, inform, label, row, tool
 
 FILES = (
     "Pictures (*.fit *.fits *.fts *.fit.gz *.fits.gz *.fits.fz *.xisf *.tif *.tiff *.png *.jpg *.jpeg "
     "*.cr2 *.cr3 *.nef *.nrw *.arw *.dng *.pef *.orf *.rw2 *.raf);;All files (*)"
 )
 KINDS = "deepsky.kinds"
-IMAGE, TARGETS = "image", "targets"
-VIEWS = ((IMAGE, "My image"), (TARGETS, "Pick a target"))
+IMAGE, TARGETS, MESSIER = "image", "targets", "messier"
+VIEWS = ((IMAGE, "My image"), (TARGETS, "Pick a target"), (MESSIER, "Messier"))
 WIDE = 980  # from here on the filters fit beside the sorting
 WHAT_IS_SENT = (
     "Online lookups are switched off in Settings, so the catalogues cannot be asked what is in this image, or how far away it is."
@@ -117,6 +119,10 @@ class DeepSkyPage(Page):
         self._build_details()
         self.message = kit.Banner()
         self.message.dismissed.connect(self._banner_closed)
+        self.offer = kit.Banner()
+        self.offer.dismissed.connect(self._offer_closed)
+        self._offered: Any = None  # the image whose offer was closed
+        self._inside: tuple[Any, list[Any]] = (None, [])
         self.split = QSplitter(Qt.Orientation.Vertical)
         self.split.setChildrenCollapsible(False)
         self.split.addWidget(self.scene)
@@ -127,13 +133,18 @@ class DeepSkyPage(Page):
         self.saved = exports.SavedNote()
         self.saved.hide()
         main = QWidget()
-        main.setLayout(column(self.message, self.split, self.saved, spacing=0))
-        main.layout().setStretch(1, 1)
+        main.setLayout(column(self.message, self.offer, self.split, self.saved, spacing=0))
+        main.layout().setStretch(2, 1)
         self.host = kit.PanelHost(main, self.panel, replace_below=700)
         self.picker = TargetPicker(ctx, self.state.client, self._turn_on)
         self.picker.hide()
+        self.messier = MessierView(ctx, self.state)
+        self.messier.framing.connect(self._frame_it)
+        self.messier.changed.connect(self._say_messier)
+        self.messier.hide()
         self.body.addWidget(self.host, 1)
         self.body.addWidget(self.picker, 1)
+        self.body.addWidget(self.messier, 1)
         self.setAcceptDrops(True)
         QShortcut(QKeySequence("Ctrl+O"), self, self.choose_file, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.state.opened.connect(self._opened)
@@ -149,9 +160,11 @@ class DeepSkyPage(Page):
         self.view_buttons = Segments(self.view)
         self.view_buttons.setMinimumWidth(self.view_buttons.sizeHint().width())
         self.open_button = button("Open image", self.choose_file, "quiet", "folder", "Open your stacked or processed image: FITS, XISF, TIFF, PNG or JPEG (Ctrl+O)")
+        self.open_button.setAccessibleName("Open image")  # also where there is only room for its icon
         self.file_name = ElidedLabel()
         self.file_name.setProperty("role", "dim")
         self.labels = kit.menu_button("Labels", icon="tag", kind="quiet", tip="Which kinds of object are marked and named")
+        self.labels.setAccessibleName("Labels")
         menu: QMenu = self.labels.menu()
         self.kind_actions = {}
         for k, text in KIND_NAMES.items():
@@ -165,10 +178,11 @@ class DeepSkyPage(Page):
         self.zoom_fit = tool("fit", "Show the whole image", lambda: self.scene.fit())
         self.export = button("Export PNG", self._export, "quiet", "export", "Save the image with its labels and the targets shown below it as one picture")
         self.then = button("Then and now", self.show_then_now, "quiet", "blink", "Compare your image with a photo of the same place from the 1950s")
+        self.fly = button("Fly through", self.show_flight, "quiet", "play", "Fly into your image, past its stars at their real distances, and save it as a video")
         self.dark = button("Dark hours", self.show_dark_hours, "quiet", "moon", "A calendar of the hours that are dark and free of the Moon")
         self.more = kit.more_button()
         self.more.menu().aboutToShow.connect(self._fill_more)
-        self.image_tools = (self.open_button, self.file_name, self.labels, self.zoom_out, self.zoom_fit, self.zoom_in, self.export, self.then, self.dark)
+        self.image_tools = (self.open_button, self.file_name, self.labels, self.zoom_out, self.zoom_fit, self.zoom_in, self.export, self.then, self.fly, self.dark)
         self.tool_row.addWidget(self.view_buttons)
         for w in self.image_tools:
             self.tool_row.addWidget(w)
@@ -237,20 +251,24 @@ class DeepSkyPage(Page):
         self.panel.changed.connect(self._panel_changed)
 
     # ---- the two parts of the page ---------------------------------------------------------------
-    def activate(self, view: str | None = None, **_: Any) -> None:
+    def activate(self, view: str | None = None, find: str = "", **_: Any) -> None:
         if view in dict(VIEWS):
             self.view.pick(view)
+        if find:
+            self.picker.find(find)
 
     def _view_changed(self) -> None:
-        """Either an image of the user, or the choice of a target. The image stays open meanwhile."""
-        targets = self.view.key == TARGETS
-        self.host.setVisible(not targets)
-        self.picker.setVisible(targets)
-        self.gap.setVisible(targets)
+        """An image of the user, the choice of a target, or the collection. The image stays open meanwhile."""
+        image = self.view.key == IMAGE
+        self.host.setVisible(image)
+        self.picker.setVisible(self.view.key == TARGETS)
+        self.messier.setVisible(self.view.key == MESSIER)
+        self.gap.setVisible(not image)
         for w in self.image_tools:
-            w.setVisible(not targets)
-        self._fit_tools()
-        if targets:
+            w.setVisible(image)
+        self.fit_tools()
+        self.ctx.about_changed.emit()
+        if not image:
             self.show_content()
         elif self.state.now is None:
             self._opened()
@@ -269,17 +287,18 @@ class DeepSkyPage(Page):
         self.view.pick(IMAGE)
         self.state.open(path)
 
-    def resizeEvent(self, event: QResizeEvent) -> None:
-        super().resizeEvent(event)
-        self._fit_tools()
-
-    def _fit_tools(self) -> None:
+    def fit_tools(self) -> None:
         """What has no room in the top row is still in the menu, and the mouse wheel zooms."""
-        shown, w = self.view.key == IMAGE, self.width()
-        self.dark.setVisible(shown and w > 1300)
-        self.then.setVisible(shown and w > 960)
-        for b in (self.zoom_out, self.zoom_fit, self.zoom_in):
-            b.setVisible(shown and w > 860)
+        shown = self.view.key == IMAGE
+        self.squeeze(
+            lambda on: self.dark.setVisible(shown and not on),
+            lambda on: [b.setVisible(shown and not on) for b in (self.zoom_out, self.zoom_fit, self.zoom_in)],
+            lambda on: self.fly.setVisible(shown and not on),
+            lambda on: self.then.setVisible(shown and not on),
+            lambda on: self.export.setVisible(shown and not on),
+            lambda on: self.labels.setText("" if on else "Labels"),
+            lambda on: self.open_button.setText("" if on else "Open image"),
+        )
 
     def show_dark_hours(self) -> None:
         from .dark_calendar import DarkDialog
@@ -292,6 +311,12 @@ class DeepSkyPage(Page):
         if self.state.now is not None and self.state.now.picture.wcs is not None:
             ThenNowDialog(self, self.state, self._turn_on).exec()
 
+    def show_flight(self) -> None:
+        from .flight import FlightDialog
+
+        if self.state.now is not None and self.state.now.picture.wcs is not None:
+            FlightDialog(self, self.state, self._turn_on).exec()
+
     def _fill_more(self) -> None:
         menu = self.more.menu()
         menu.clear()
@@ -301,7 +326,11 @@ class DeepSkyPage(Page):
             items += ["Opened before", *((Path(r).name, lambda r=r: self.open(r)) for r in recent), None]
         o = self.state.now
         if o is not None and o.picture.wcs is not None and not self.state.busy:
-            items += [("Then and now", self.show_then_now), ("Ask the catalogues again", self._ask_again)]
+            if self.messier_inside():
+                items.append(("Add to the Messier collection", self._add_messier))
+            items += [("Then and now", self.show_then_now), ("Fly through", self.show_flight), ("Ask the catalogues again", self._ask_again)]
+        if self.export.isEnabled():
+            items.append(("Export PNG", self._export))
         items += [("Dark hours", self.show_dark_hours), ("About this page", self._about)]
         kit.fill_menu(menu, items)
 
@@ -318,6 +347,7 @@ class DeepSkyPage(Page):
 
     def _opened(self) -> None:
         s, o = self.state, self.state.now
+        self.ctx.about_changed.emit()
         self.file_name.setText(s.name)
         if o is None:
             self.scene.clear_image()
@@ -326,7 +356,7 @@ class DeepSkyPage(Page):
             self.wall.cards.set_source(None)
             self.panel.close_panel()
             self._tools(False)
-            if self.view.key == TARGETS:
+            if self.view.key != IMAGE:
                 return
             if s.busy:
                 self.show_loading(s.busy)
@@ -335,7 +365,7 @@ class DeepSkyPage(Page):
                 self.show_empty(title, s.problem or (
                     "Open your stacked and processed image: FITS, XISF, TIFF, PNG or JPEG. You do not need the single exposures. Every catalogued galaxy, nebula and star cluster in it is marked and cut out, with its "
                     "distance and brightness.\n\nThe file is only read, never changed. Images opened here stay apart from the exposures in "
-                    "Variables & Transits and are never used to measure changes in brightness."), ("Open image", self.choose_file), ("Pick a target", lambda: self.view.pick(TARGETS)))  # fmt: skip
+                    "Variables & Transits and are never used to measure changes in brightness."), ("Open image", self.choose_file), ("Pick a target", lambda: self.view.pick(TARGETS)), ("Messier collection", lambda: self.view.pick(MESSIER)))  # fmt: skip
             return
         self.show_content()
         self._tools(True)
@@ -349,10 +379,16 @@ class DeepSkyPage(Page):
         if s.chosen is not None:
             self._select(s.chosen)
 
+    @property
+    def explained(self) -> bool:
+        """The line about this page is about opening an image, so it goes once that is done or something else is shown."""
+        return self.view.key != IMAGE or self.state.now is not None
+
     def _tools(self, on: bool) -> None:
         for w in (self.labels, self.zoom_in, self.zoom_out, self.zoom_fit):
             w.setEnabled(on)
         self.then.setEnabled(on and self.state.now is not None and self.state.now.picture.wcs is not None)
+        self.fly.setEnabled(self.then.isEnabled())
         self.export.setEnabled(on and self.state.now is not None and self.state.now.picture.wcs is not None and bool(self.state.now.found.things))
 
     # ---- what is known -------------------------------------------------------------------------
@@ -376,6 +412,7 @@ class DeepSkyPage(Page):
                                if key == ALL or counts[key] or (key == SEEN and counts[ds.GALAXY])])  # fmt: skip
         self._fill_wall()
         self._say()
+        self._say_messier()
         self._tools(True)
         if self.state.chosen is not None and self.panel.open_key:
             self._select(self.state.chosen)
@@ -403,7 +440,7 @@ class DeepSkyPage(Page):
             return "None of the catalogued galaxies can be made out in this image. A deeper image, such as a stack, may show some."
         if o.found.galaxies_known:
             return f"{' and '.join(s.name for s in ds.GALAXY_SOURCES if s.name in o.found.answered)} list no galaxy in this image, and no other catalogue that answered lists a nebula, cluster or quasar."
-        return "The targets in this image have not been looked up yet."
+        return "The targets in this image have not been looked up yet." if self.state.online else "Turn on lookups to see every galaxy, nebula and cluster in this image."
 
     def _say(self) -> None:
         """At most one message, the most important one."""
@@ -445,6 +482,65 @@ class DeepSkyPage(Page):
         else:
             self.message.hide()
 
+    # ---- the Messier collection ------------------------------------------------------------------
+    def messier_inside(self) -> list[Any]:
+        """The Messier objects in the open image, once the stars have confirmed where it points."""
+        from ..planning import messier as ms
+
+        s, o = self.state, self.state.now
+        if o is None or o.picture.wcs is None or o.picture.doubtful or not (s.looked_up or s.lookup_problem):
+            return []
+        if self._inside[0] is not o.picture:
+            self._inside = (o.picture, ms.inside(o.picture))
+        return self._inside[1]
+
+    def _say_messier(self) -> None:
+        from ..planning import messier as ms
+
+        found = self.messier_inside()
+        new = [f for f in found if ms.number(f[0]) not in self.messier.have]
+        if not new or self._offered is self._inside[0]:
+            self.offer.hide()
+            return
+        names = [f[0].title if len(new) < 3 else f[0].name for f in new]
+        several = len(new) > 1
+        text = f"{' and '.join((', '.join(names[:-1]), names[-1])) if several else names[0]} {'are' if several else 'is'} in this image and not in your Messier collection yet."
+        actions: list[Any] = [("Add them" if several else "Add it", lambda: self._add(new))]
+        if len(found) > 1:
+            actions.append(("Choose", self._add_messier))
+        self.offer.show_message("info", text, *actions)
+
+    def _offer_closed(self) -> None:
+        self._offered = self._inside[0]
+
+    def _add_messier(self) -> None:
+        d = AddDialog(self, self.messier_inside(), self.messier.have)
+        if d.exec():
+            self._add(d.chosen())
+
+    def _add(self, chosen: list[Any]) -> None:
+        o = self.state.now
+        if o is None or not chosen:
+            return
+        self.offer.show_message("info", "Adding to your Messier collection", closable=False)
+
+        def done(n: int) -> None:
+            self.messier.reload()
+            self._offered = self._inside[0]
+            self.offer.show_message("info", f"Added. Your Messier collection now has {len(self.messier.have)} of 110." if n == 1 else
+                                    f"Added {n}. Your Messier collection now has {len(self.messier.have)} of 110.",
+                                    ("Show it", lambda: self.view.pick(MESSIER)))  # fmt: skip
+
+        def failed(exc: Exception) -> None:
+            self.messier.reload()  # some may have been stored
+            self.offer.show_message("error", f"Not everything could be added. {exc}", ("Try again", lambda: self._add(chosen)))
+
+        run(self, lambda: add_from(o, chosen), done, failed)
+
+    def _frame_it(self, name: str) -> None:
+        self.picker.search.setText(name)
+        self.view.pick(TARGETS)
+
     def _say_no_position(self, o: Any) -> None:
         from ..catalogues import solver
         from ..ingest import pictures, platesolve
@@ -480,17 +576,7 @@ class DeepSkyPage(Page):
             self._turn_on()
 
     def _turn_on(self) -> None:
-        if not confirm(self, "Turn on online lookups?", CONSENT, "Turn on lookups"):
-            return
-        cfg = self.ctx.settings
-        cfg.online_enabled = True
-        try:
-            cfg.save()
-        except OSError as exc:
-            cfg.online_enabled = False
-            inform(self, "The setting could not be saved", f"{exc.strerror}. Check that the data folder is writable.")
-            return
-        self.ctx.settings_changed.emit()  # which also starts the lookup, see below
+        turn_on_lookups(self, self.ctx, CONSENT)  # which also starts the lookup, see below
 
     def _settings_changed(self) -> None:
         if self._online == self.ctx.settings.online_enabled:

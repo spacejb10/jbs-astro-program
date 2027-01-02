@@ -27,7 +27,7 @@ from ..core.models import Provenance
 from ..core.settings import Settings
 from . import icons, theme
 from .flow import FlowRow
-from .widgets import Scroll, button, clear_layout, column, label, row, set_prop, tool
+from .widgets import ElidedButton, Scroll, button, clear_layout, column, label, row, set_prop, tool
 
 # ---- what the user last chose ----------------------------------------------------------------
 _settings: Settings | None = None
@@ -50,6 +50,9 @@ def remember(key: str, value: Any) -> None:
 
 
 # ---- layout ------------------------------------------------------------------------------------
+MAX_TILES_W = 1760  # pages of tiles may be wider than others: tiles stay readable
+
+
 def reading_column(
     *items: Any, max_width: int = theme.MAX_CONTENT, spacing: int = theme.S5, margin: int = theme.S5
 ) -> Scroll:
@@ -199,7 +202,10 @@ class Fold(QWidget):
     def __init__(self, title: str, summary: str = "", is_open: bool = False, memory: str = ""):
         super().__init__()
         self._memory = f"fold.{memory}" if memory else ""
-        self.head = button(title, self.toggle, "fold")
+        self.head = ElidedButton(title)
+        self.head.setProperty("kind", "fold")
+        self.head.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.head.clicked.connect(lambda _checked=False: self.toggle())
         self.head.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.summary = label(summary, "faint")
         self.summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)

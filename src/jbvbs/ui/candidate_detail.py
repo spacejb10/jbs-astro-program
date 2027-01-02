@@ -19,14 +19,15 @@ from ..reporting import identity as idn
 from ..reporting import text as tx
 from ..reporting.content import seen_in
 from . import format as fmt
-from . import kit, names, theme
+from . import kit, mpc_form, names, theme
 from .candidates_table import first_position
 from .context import AppContext
 from .curve_plot import CurvePlot, Options
 from .cutouts import CutoutStrip, centre_and_half, line_of, pick
 from .figure_strip import measurement_tip
 from .moving_clip import MovingClip, can_move
-from .names import about_asteroid
+from .names import about_asteroid, asteroid_facts, asteroid_name
+from .place import turn_on_lookups
 from .rows import RowColumn, RowsModel
 from .widgets import (
     NoteList,
@@ -148,6 +149,7 @@ class MeasurementGrid(QWidget):
 
     NAME_W = 210  # longer names wrap
     VALUE_W = 190
+    LEAST_NAME, LEAST_VALUE = 84, 60  # in a narrow panel, where both wrap
 
     def __init__(self, items: Sequence[Measurement], notes: bool = True):
         super().__init__()
@@ -160,11 +162,15 @@ class MeasurementGrid(QWidget):
         grid.setColumnStretch(3, 1)
         top = Qt.AlignmentFlag.AlignTop
         metrics = self.fontMetrics()
-        name_w = min(self.NAME_W, max((metrics.horizontalAdvance(m.name) + 12 for m in items), default=0))
+        self._name_w = name_w = min(self.NAME_W, max((metrics.horizontalAdvance(m.name) + 12 for m in items), default=0))
+        self._names: list[QLabel] = []
+        self._values: list[tuple[QLabel, int]] = []  # with the width each would like
+        self._tag_w = 0
         for r, m in enumerate(items):
             value = label(fmt.measurement(m), "missing" if fmt.missing(m.value) else None, wrap=True, selectable=True)
             value.setFont(theme.ui_font(13, tabular=True))
-            value.setMinimumWidth(min(self.VALUE_W, value.fontMetrics().horizontalAdvance(value.text()) + 4))
+            wish = min(self.VALUE_W, value.fontMetrics().horizontalAdvance(value.text()) + 4)
+            value.setMinimumWidth(wish)
             name = label(m.name, "dim", wrap=True)
             name.setFixedWidth(name_w)
             name.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
@@ -172,10 +178,29 @@ class MeasurementGrid(QWidget):
                 w.setToolTip(plain_tip(measurement_tip(m)))
             grid.addWidget(name, 2 * r, 0, top)
             grid.addWidget(value, 2 * r, 1, top)
-            grid.addWidget(kit.origin_tag(m.provenance), 2 * r, 2, top)
+            tag = kit.origin_tag(m.provenance)
+            grid.addWidget(tag, 2 * r, 2, top)
+            self._names.append(name)
+            self._values.append((value, wish))
+            self._tag_w = max(self._tag_w, tag.sizeHint().width())
             if m.note and notes:
                 grid.addWidget(label(m.note, "faint", wrap=True), 2 * r + 1, 0, 1, 4)
         grid.setRowStretch(2 * len(items), 1)
+
+    def minimumSizeHint(self) -> QSize:
+        least = self.LEAST_NAME + self.LEAST_VALUE + self._tag_w + 3 * theme.S3
+        return QSize(min(least, super().minimumSizeHint().width()), super().minimumSizeHint().height())
+
+    def resizeEvent(self, event: Any) -> None:
+        """Share a narrow panel between names and values instead of reaching past its edge."""
+        super().resizeEvent(event)
+        room = self.width() - self._tag_w - 3 * theme.S3
+        widest = max((wish for _, wish in self._values), default=0)
+        name_w = min(self._name_w, max(self.LEAST_NAME, room - widest, room // 2))
+        for name in self._names:
+            name.setFixedWidth(name_w)
+        for value, wish in self._values:
+            value.setMinimumWidth(min(wish, max(self.LEAST_VALUE, room - name_w)))
 
 
 def bullets(texts: Sequence[str]) -> QWidget:
@@ -219,7 +244,7 @@ class DetailView(Scroll):
         self._lay.setSpacing(theme.S5)
 
     def minimumSizeHint(self) -> QSize:
-        return QSize(260, 80)
+        return QSize(420, 80)  # what its tables need: the divider stops here instead of cutting text off
 
     def say(self, title: str, text: str) -> None:
         self.detail = None
@@ -261,7 +286,7 @@ class DetailView(Scroll):
         if d.curve is not None:
             plot = CurvePlot(compact=True)
             plot.set_data([d.curve], c, Options())
-            plot.setFixedHeight(max(230, 190 * len(plot.nights)))
+            plot.graphics.setFixedHeight(max(190, 180 * len(plot.nights)))  # the legend comes on top, however many lines it needs
             plot.setToolTip("Open this light curve")
             plot.opened.connect(self.open_curve)
             parts.append(plot)
@@ -272,6 +297,10 @@ class DetailView(Scroll):
         lines: list[Any] = [label(line, "dim", wrap=True, selectable=True)]
         if about := about_asteroid(c):
             lines.insert(0, label(about, wrap=True, selectable=True))
+        if known := asteroid_facts(c):
+            lines.append(label(f"About {asteroid_name(c)}", "heading"))
+            lines.append(TextGrid(known))
+            lines.append(label("From the catalogues of IMCCE and NASA/JPL, not measured in your pictures. It is a possible match and does not change the rating.", "faint", wrap=True))
         if (stack := stack_picture(c)) is not None:
             shown = QLabel()
             shown.setPixmap(stack)
@@ -363,6 +392,10 @@ class DetailView(Scroll):
         else:
             s.add(label("The catalogues have not been asked about this candidate.", "dim", wrap=True))
         self._check_row(c, s, again=i is not None)
+        if c.category == Category.MOVING_OBJECT and "added_up" not in c.extra:
+            tell = button("Report to the Minor Planet Center", lambda: mpc_form.report(self.ctx, self, tell, c, self.exposures))
+            tell.setToolTip("Measures its exact places and saves a file that you can upload there. JBAP sends nothing.")
+            s.box.addLayout(row(tell, None))
         self._links(c, s)
         return s
 
@@ -403,7 +436,7 @@ class DetailView(Scroll):
         blocker = catalogue_blocker(c, self.ctx.settings.online_enabled)
         check = button("Check catalogues again" if again else "Check catalogues", self._check)
         check.setEnabled(blocker is None)
-        settings = button("Open settings", lambda: self.ctx.navigate("settings"), "link")
+        settings = button("Turn on lookups", lambda: turn_on_lookups(self, self.ctx), "link")
         settings.setVisible(blocker is not None and sky_position(c) is not None and self.ctx.has_page("settings"))
         s.box.addLayout(row(check, settings, None))
         if blocker:
@@ -419,8 +452,10 @@ class DetailView(Scroll):
             return
         f = kit.Fold("Look it up by hand", fmt.count(len(links), "website"), memory="candidate.links")
         f.add(label("A link opens your browser and sends the sky coordinates to that site.", "faint", wrap=True))
-        for name, url in links:
+        for name, url, enter in links:
             f.add(self._link(name, url))
+            if enter:  # a line of its own, because it must be readable in full and can be copied
+                f.add(label(f"Enter there: {enter}", "faint", wrap=True, selectable=True))
         s.add(f)
 
     @staticmethod

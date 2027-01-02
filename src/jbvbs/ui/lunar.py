@@ -243,7 +243,7 @@ class LunarPage(Page):
         self.kind_menu = kit.menu_button(self.kind.text, kind="quiet", tip=self.kind.title)
         self.kind_menu.setMenu(ChoiceMenu(self.kind, self.kind_menu))
         self.kind.updated.connect(lambda: self.kind_menu.setText(self.kind.text))
-        self.only = QCheckBox("Only what I can see from my site")
+        self.only = QCheckBox("Only what I can see from my place")
         self.only.setChecked(bool(kit.recall("lunar.only", True)))
         self.only.toggled.connect(lambda on: (kit.remember("lunar.only", on), self._fill_events()))
         self.more = kit.more_button()
@@ -257,7 +257,7 @@ class LunarPage(Page):
     def _small(self, on: bool) -> None:
         self.span_pick.small(on)
         self.find.setMinimumWidth(150 if on else 240)
-        self.only.setText("Only what I can see" if on else "Only what I can see from my site")
+        self.only.setText("Only what I can see" if on else "Only what I can see from my place")
 
     def _build_tonight(self) -> QWidget:
         self.small = MoonView("The Moon tonight", still=True)
@@ -300,7 +300,7 @@ class LunarPage(Page):
         columns = (
             RowColumn("When", lambda e: when_text(e.jd, zone()), lambda e: e.jd, width=176, tip=lambda _e: "Of the event itself"),
             RowColumn("What", lambda e: e.what, width=250),
-            RowColumn("Best seen from my site", lambda e: f"{day(e.best[0], zone())}, {clock(e.best[0], zone())}" if e.best else "Not visible", lambda e: e.best and e.best[0], width=170),
+            RowColumn("Best seen from my place", lambda e: f"{day(e.best[0], zone())}, {clock(e.best[0], zone())}" if e.best else "Not visible", lambda e: e.best and e.best[0], width=170),
             RowColumn("Moon's height", lambda e: f"{e.best[1]:.0f}°" if e.best else "", lambda e: e.best and e.best[1], right=True, width=104, tip=lambda _e: "Above the horizon at that time"),
             RowColumn("What to expect", lambda e: e.about, width=470, tip=lambda e: e.about),
         )
@@ -669,7 +669,7 @@ class LunarPage(Page):
             rows.append(("Comes back", stamp(e.end)))
         elif e.begin and e.end:
             rows.append(("Look between", f"{clock(e.begin, zone)} and {clock(e.end, zone)}"))
-        rows.append(("From my site", f"Best {when_text(e.best[0], zone)}, the Moon {e.best[1]:.0f}° high" if e.best else self._why_not(e)))
+        rows.append(("From my place", f"Best {when_text(e.best[0], zone)}, the Moon {e.best[1]:.0f}° high" if e.best else self._why_not(e)))
         rows.append(("What to expect", f"{e.about}."))
         if e.note:
             rows.append(("How sure", e.note))
@@ -708,7 +708,7 @@ class LunarPage(Page):
         relief.forget()
 
     def edit_place(self) -> None:
-        self.ctx.navigate("settings")
+        self.ctx.navigate("settings", view="analysis")
 
     def _say(self) -> None:
         zone = "UTC" if self.system.key == UTC_TIME else "local time of this computer"

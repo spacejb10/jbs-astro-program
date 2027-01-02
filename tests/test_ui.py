@@ -12,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pytest
 from PySide6.QtCore import QEvent, QRectF, Qt
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from jbvbs.core import paths, settings
 from jbvbs.core.models import Exposure, Measurement
@@ -519,6 +519,25 @@ def test_jobs_run_one_at_a_time_and_track_modules(app, monkeypatch):
     jobs.shutdown()
 
 
+def test_looking_up_names_has_its_own_part_of_the_bar(app, monkeypatch):
+    monkeypatch.setattr("jbvbs.ui.jobs.JobHandle", NoProcess)
+    jobs = JobManager()
+    info = jobs.submit(AnalysisJob(1, ["transit"], combined=True), "x")
+    info.handle.events = [
+        JobEvent(EventKind.PROGRESS, 1.0, "Module 1 of 1"),
+        JobEvent(EventKind.MODULE_FINISHED, 1.0, "", "transit", {"status": "completed"}),
+    ]
+    jobs._poll()
+    before = info.fraction
+    info.handle.events = [JobEvent(EventKind.LOOKUP, 0.5, "Looking up names online, 3 of 4")]
+    jobs._poll()
+    assert before < info.fraction < 1 and info.message == "Looking up names online, 3 of 4"
+    info.handle.events = [JobEvent(EventKind.DONE)]
+    jobs._poll()
+    assert info.fraction == 1.0
+    jobs.shutdown()
+
+
 def test_unavailable_module_is_shown_with_its_reason(window, app):
     filled(window, app)
     window.navigate("analysis")
@@ -581,3 +600,13 @@ def test_unexpected_errors_are_shown_once_and_logged(app, monkeypatch):
         report(ValueError, error, None)
         app.processEvents()
     assert len(shown) == 1 and "test failure" in shown[0][1]
+
+
+@pytest.mark.parametrize("width", [1300, 1366, 1480, 1700])
+def test_no_button_of_the_light_curves_is_cut_off(window, app, width):
+    filled(window, app)
+    window.navigate("lightcurves")
+    window.resize(width, 768)
+    settle(app)
+    buttons = window.pages["lightcurves"].tools.findChildren(QPushButton)
+    assert [b.text() for b in buttons if b.isVisible() and b.width() < b.minimumSizeHint().width()] == []

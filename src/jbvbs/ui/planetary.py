@@ -26,6 +26,7 @@ from .choices import Choice, ChoiceMenu, Segments
 from .context import AppContext
 from .fit_row import FitRow
 from .page import Page
+from .place import UNKNOWN, TownField
 from .registry import PageEntry
 from .rows import RowColumn, RowsModel
 from .sky_events import LOCAL, UTC_TIME, moment, when_text
@@ -192,9 +193,14 @@ def work_out(site: Site | None, days: int, now: float, spot: redspot.Spot, wante
     start, end, planets, night = now, now + days, [], None
     if site:
         night = tonight.night_of(now, site)
-        planets = tonight.tonight(now, site)[1] if days == 1 else tonight.best_nights(now, site, days)
         if days == 1:
+            night, planets = tonight.tonight(tonight.worth_planning(now, site), site)
             end = float(night.jd[-1])
+            for p in planets:
+                if p.visible and p.up and p.up[-1][1] < now:
+                    p.verdict, p.reason = tonight.NO, "Already over for tonight."
+        else:
+            planets = tonight.best_nights(now, site, days)
     if not wanted():
         return Result(site, days, start, end, planets, night, [], [], th.THEORY)
     source = jup.source_for(start, end)
@@ -211,7 +217,9 @@ class PlaceForm(QWidget):
     def __init__(self, ctx: AppContext, why: str = "When a planet is up depends on where you are."):
         super().__init__()
         self.ctx = ctx
-        self.lat, self.lon = QLineEdit(), QLineEdit()
+        self.town, self.lat, self.lon = TownField(), QLineEdit(), QLineEdit()
+        self.town.found.connect(self._found)
+        self.town.returnPressed.connect(self.save)
         for w, name, hint in ((self.lat, "Latitude", "Latitude, south is minus"), (self.lon, "Longitude", "Longitude, west is minus")):
             w.setAccessibleName(name)
             w.setPlaceholderText(hint)
@@ -221,17 +229,30 @@ class PlaceForm(QWidget):
         self.problem.hide()
         self.setLayout(column(
             label("Where do you observe from?", "title", wrap=True),
-            label(why + " Enter your place in degrees, for example 51.5 and -0.1 for London. Any map "
-                  "application shows these two numbers. One decimal is enough. They stay on this computer.", "dim", wrap=True),
+            label(why + " Type a town near you and choose it. Within some 50 km is close enough. It stays on this computer.", "dim", wrap=True),
+            row(self.town, None),
+            label("Not in the list? Enter your place in degrees, for example 51.5 and -0.1 for London. Any map application shows these two numbers.", "dim", wrap=True),
             row(self.lat, self.lon, None), self.problem, row(button("Save my place", self.save, "primary"), None), None,
             spacing=theme.S3, margins=(theme.S5, theme.S5, theme.S5, theme.S5)))  # fmt: skip
+
+    def _found(self, lat: float, lon: float) -> None:
+        self.lat.setText(f"{lat:g}")
+        self.lon.setText(f"{lon:g}")
+        self.problem.hide()
 
     def save(self) -> None:
         from .settings_page import parse_site
 
+        if self.town.text().strip():
+            at = self.town.place()
+            if at is None:
+                self.problem.setText(UNKNOWN)
+                self.problem.show()
+                return
+            self._found(*at)
         (lat, lon, _), problem = parse_site(self.lat.text().replace(",", "."), self.lon.text().replace(",", "."), "")
         if problem is None and lat is None:
-            problem = "Enter both numbers."
+            problem = "Type a town, or enter both numbers."
         if problem is None:
             cfg = self.ctx.settings
             before = cfg.site_lat_deg, cfg.site_lon_deg
@@ -460,7 +481,7 @@ class PlanetaryPage(Page):
         self.chips = kit.ChipRow("Planet")
         self.chips.set_chips([(k, t, None) for k, t in CHIPS], kit.recall("planets.page", PLANETS))
         self.chips.chosen.connect(self._show_view)
-        self.visible = QCheckBox("Only what I can see from my site")
+        self.visible = QCheckBox("Only what I can see from my place")
         self.visible.setChecked(bool(kit.recall("planets.visible", False)))
         self.visible.toggled.connect(self._visible_toggled)
         self.top.layout().insertWidget(1, self.visible)
@@ -564,7 +585,7 @@ class PlanetaryPage(Page):
             RowColumn("Begins", lambda r: self._edge(r, True), lambda r: r.e.begin, width=176, tip=lambda r: self._edge_tip(r, True)),
             RowColumn("Ends", lambda r: self._edge(r, False), lambda r: r.e.end, width=176, tip=lambda r: self._edge_tip(r, False)),
             RowColumn("What happens", lambda r: r.what, width=270),
-            RowColumn("At your site", lambda r: "" if r.altitude is None else sky(r.altitude, r.sun), lambda r: r.altitude, width=170,
+            RowColumn("At your place", lambda r: "" if r.altitude is None else sky(r.altitude, r.sun), lambda r: r.altitude, width=170,
                       tip=lambda _r: "Jupiter's height and the state of the sky at the best moment of the event"),
         )  # fmt: skip
         self.event_table, self.event_model = self._table("Events at Jupiter", self.event_columns)
@@ -608,7 +629,7 @@ class PlanetaryPage(Page):
             RowColumn("When", lambda r: when_text(r.c.jd, self.system.key), lambda r: r.c.jd, width=176),
             RowColumn("What happens", lambda r: r.what, width=250),
             RowColumn("Details", lambda r: r.about, width=250),
-            RowColumn("Best seen from your site", seen, lambda r: r.good[1] if r.good else None, width=250),
+            RowColumn("Best seen from your place", seen, lambda r: r.good[1] if r.good else None, width=250),
         ))  # fmt: skip
         self.coming_none = label("Nothing in this time. Choose a longer one above.", "dim", wrap=True)
         self.coming_table.setMinimumHeight(190)
@@ -821,7 +842,7 @@ class PlanetaryPage(Page):
             second = [("In the middle", f"{abs(lon):.1f}° {'east' if lon > 0 else 'west'}, {abs(a.tilt):.1f}° {'north' if a.tilt > 0 else 'south'}",
                        "The Moon seems to nod and rock a little (libration), so more than half of it can be seen over a month"),
                       ("Best for craters", "Along the edge of the shadow, where they stand out most"),
-                      ("Seen from", "The centre of the Earth. From your site it is turned by up to 1°")]  # fmt: skip
+                      ("Seen from", "The centre of the Earth. From your place it is turned by up to 1°")]  # fmt: skip
         elif key == MARS:
             head, second = "Next in the middle of the disc", self._mars(jd, a, first)
         elif key == SATURN:
@@ -910,7 +931,7 @@ class PlanetaryPage(Page):
             self._work()
 
     def edit_place(self) -> None:
-        self.ctx.navigate("settings")
+        self.ctx.navigate("settings", view="analysis")
 
     def _say(self) -> None:
         r, key = self.result, self.chips.key

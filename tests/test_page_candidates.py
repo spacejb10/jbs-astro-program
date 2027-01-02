@@ -2,12 +2,13 @@
 """The candidates page. All records are bookkeeping rows without any image or measurement behind them. The one star is a
 real one with its real catalogue entries, see test_identity_pages.py."""
 
-from test_identity_pages import NSV_2175, record
+from test_identity_pages import NSV_2175, record, show, words
 from test_ui import app, modules, settle, window  # noqa: F401  (fixtures)
 from test_ui_results import open_page, store_bare
 
 from jbvbs.catalogues.identity import CLASSES
 from jbvbs.core.models import CATEGORY_LABELS
+from jbvbs.ui import kit
 from jbvbs.ui.names import display_title, kind_name, split_file
 
 
@@ -111,6 +112,50 @@ def test_close_ups_never_widen_the_details(window, app):
         strip._line.addWidget(w)
     strip._area.show()
     assert strip.layout().minimumSize().width() < 2 * SIDE
+
+
+def test_long_names_never_widen_the_details(window, app):
+    """One long line used to push the whole column past the edge, where the text was cut off."""
+    from PySide6.QtWidgets import QPushButton
+
+    from jbvbs.ui.widgets import ElidedButton
+
+    def named_match(name, **extra):
+        return record(identity={**NSV_2175, "matches": [{**NSV_2175["matches"][0], "name": name}]}, **extra)
+
+    _ds, ids, page = show(window, app, named_match("NSV 2175"), named_match("NSV 2175 " * 30, other=1))
+    view, widths = page.detail, []
+    for i in ids:  # compared with each other: letters are wider here than on a real screen
+        window.navigate("candidates", candidate_id=i)
+        settle(app, lambda i=i: view.detail is not None and view.detail.candidate.id == i)
+        for f in view.findChildren(kit.Fold):
+            f.set_open(True)
+        settle(app)
+        widths.append(view.inner.minimumSizeHint().width())
+    assert widths[0] == widths[1]
+    head = next(b for b in view.findChildren(ElidedButton) if b.text().startswith("NSV 2175 NSV"))
+    head.resize(200, head.height())
+    assert head.shown_text().endswith("…") and "NSV 2175" in head.toolTip()
+    head.resize(head.sizeHint())
+    assert head.shown_text() == head.text() and not head.toolTip()
+    assert any(b.text() == "Minor Planet Center checker" for b in view.findChildren(QPushButton))
+    assert "Enter there: 83.67636 +22.17628" in words(view)
+
+
+def test_measurements_fit_a_narrow_panel(app):
+    from jbvbs.core.models import Measurement
+    from jbvbs.ui.candidate_detail import MeasurementGrid
+    from jbvbs.ui.widgets import Scroll
+
+    grid = MeasurementGrid([Measurement("A long name of a test row", 123456789, "a long unit"), Measurement("Pixels", 3, "px")])
+    needed = grid.layout().minimumSize().width()
+    least = grid.minimumSizeHint().width()
+    assert least < needed
+    panel = Scroll(grid)
+    panel.resize(least + 20, 400)
+    panel.show()
+    app.processEvents()
+    assert grid.width() <= panel.viewport().width() and grid.layout().minimumSize().width() <= grid.width()
 
 
 def test_one_picture_can_be_picked_from_many_places():

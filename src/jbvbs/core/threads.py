@@ -7,7 +7,7 @@ Threads share the image, so this needs hardly more memory, unlike more worker pr
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -65,6 +65,22 @@ def each[T, R](work: Callable[[T], R], items: Iterable[T]) -> list[R]:
     if error is not None:
         raise error
     return out
+
+
+def ahead[R](read: Callable[[int], R], n: int, wait: bool = False) -> Iterator[R]:
+    """``read(0)``, ``read(1)``, ... in this order. The next one is read while the caller works on the last; with ``wait`` it is not."""
+    if wait or n < 2 or count() == 1:
+        for i in range(n):
+            yield read(i)
+        return
+    with ThreadPoolExecutor(1, thread_name_prefix="jbvbs-ahead") as reader:
+        coming = reader.submit(read, 0)
+        for i in range(n):
+            now = coming.result()
+            if i + 1 < n:
+                coming = reader.submit(read, i + 1)
+            yield now
+            del now  # so that no more than two are held
 
 
 def pieces(n: int, size: int) -> list[slice]:

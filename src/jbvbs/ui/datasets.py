@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import itertools
+import os
+import re
+import time
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -22,6 +26,7 @@ from PySide6.QtWidgets import (
 
 from ..core.models import Dataset, Exposure, Session
 from ..ingest.raw import is_raw_name
+from ..ingest.scanner import find_files
 from ..worker.jobs import ImportJob
 from . import dataset_manager, icons, run_facts, theme
 from . import exposure_model as em
@@ -92,6 +97,39 @@ def settings_text(exposures: list[Exposure]) -> tuple[str, str]:
             parts.append(kinds[0] if name == "exposure times" else f"{name} {kinds[0]}")
     text = ", ".join(parts)
     return camera, text[:1].upper() + text[1:]
+
+
+GENERIC = frozenset("light lights sub subs lightframes frames raw raws fits fit images exposures data new".split())
+LOOK_S = 2.0  # how long to look for a first usable file before the import is started anyway
+
+
+def name_for(paths: list[str]) -> str:
+    """For a new dataset: the target in the file names, as capture programs write it, else the folder that says something."""
+    folder = common_folder(paths)
+    try:
+        files = [p.name for p in itertools.islice(folder.iterdir(), 200)]
+    except OSError:
+        files = []
+    targets = Counter(m[1].strip() for f in files if (m := re.match(r"lights?[_ ]([A-Za-z][^_]*?)_", f, re.I)))
+    if len(targets) == 1:
+        return next(iter(targets))
+    return next((p.name for p in (folder, *folder.parents) if p.name and p.name.casefold() not in GENERIC), "New dataset")
+
+
+def nothing_usable(paths: list[str]) -> bool:
+    """Whether no file in there can be imported. Gives up after a moment in a very large folder, and then says False."""
+    end, failed = time.monotonic() + LOOK_S, []  # type: ignore[var-annotated]
+    for path in paths:
+        if not Path(path).is_dir():
+            if next(find_files([path], False, failed), None):
+                return False
+            continue
+        for folder, _subfolders, _names in os.walk(path):
+            if next(find_files([folder], False, failed), None):
+                return False
+            if time.monotonic() > end:
+                return False
+    return True
 
 
 def common_folder(paths: list[str]) -> Path:
@@ -648,6 +686,10 @@ class DatasetsPage(Page):
             self.import_paths(files)
 
     def import_paths(self, paths: list[str]) -> None:
+        if nothing_usable(paths):
+            inform(self, "There is nothing to import here", "No FITS files, XISF files or raw photos were found in what you chose. Nothing was changed.\n\n"
+                   "A finished picture (TIFF, PNG or JPG) opens under Deep Sky.")  # fmt: skip
+            return
         form = CalibrationForm(self, FITS_FILTER)
         if not form.exec():
             return
@@ -685,8 +727,10 @@ class DatasetsPage(Page):
     def _import_target(self, paths: list[str]) -> int | None:
         """Which dataset the files go into. Asks when there is a choice; None when the user backs out."""
         store, folder = self.ctx.store, common_folder(paths)
-        suggestion = folder.name or "New dataset"
+        suggestion = name_for(paths)
         current = store.dataset(self.ctx.dataset_id) if self.ctx.dataset_id is not None else None
+        if current is None and not store.datasets():  # the very first one: no question, Manage renames it
+            return self._use_new(store.create_dataset(suggestion))
         if current is None:
             return self._create_dataset(suggestion, "Create and import")
         if current.n_exposures == 0:

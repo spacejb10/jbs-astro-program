@@ -5,6 +5,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #ifdef _WIN32
 #define API __declspec(dllexport)
@@ -14,7 +15,7 @@
 
 typedef int64_t i64;
 
-API int jb_version(void) { return 1; }
+API int jb_version(void) { return 2; }
 
 /* ---- imaging/warp.py: rows top..bottom of the image on the reference grid, bilinear ---- */
 API void jb_warp(const float *in, i64 h, i64 w, const double *m, const double *off, i64 top, i64 bottom, i64 out_w,
@@ -226,5 +227,60 @@ API void jb_any_near(const uint8_t *mask, i64 h, i64 w, i64 stars, const double 
             }
         }
         out[s] = hit;
+    }
+}
+
+/* One row of int16 sums: out[i] += in[i]. Whole numbers, so every version gives the same. */
+static void add_row(int16_t *restrict out, const int16_t *restrict in, i64 n) {
+    for (i64 i = 0; i < n; i++) out[i] = (int16_t)(out[i] + in[i]);
+}
+static int beyond(const int16_t *v, i64 n, int16_t limit) {
+    int16_t low = 0, high = 0;
+    for (i64 i = 0; i < n; i++) {
+        low = v[i] < low ? v[i] : low;
+        high = v[i] > high ? v[i] : high;
+    }
+    return high >= limit || low <= -limit;
+}
+
+/* Adds up images shifted by dx, dy (out[y, x] is the sum of in[y + dy, x + dx], where that exists) and lists, row by row,
+   the places that reach limit or -limit. A row stays in the fast memory of the processor while it is added up.
+   Returns how many there are. Only the first `room` of them are written. */
+API i64 jb_shifted_sum(const int16_t *const *in, i64 images, i64 h, i64 w, const i64 *dx, const i64 *dy, int16_t limit,
+                       int16_t *row, i64 room, int32_t *ys, int32_t *xs, int16_t *values) {
+    i64 found = 0;
+    for (i64 y = 0; y < h; y++) {
+        memset(row, 0, (size_t)w * sizeof(int16_t));
+        for (i64 k = 0; k < images; k++) {
+            i64 from = y + dy[k], a = dx[k] < 0 ? -dx[k] : 0, b = dx[k] > 0 ? w - dx[k] : w;
+            if (from < 0 || from >= h || a >= b) continue;
+            add_row(row + a, in[k] + from * w + a + dx[k], b - a);
+        }
+        if (!beyond(row, w, limit)) continue;
+        for (i64 x = 0; x < w; x++) {
+            if (row[x] < limit && row[x] > -limit) continue;
+            if (found < room) {
+                ys[found] = (int32_t)y;
+                xs[found] = (int32_t)x;
+                values[found] = row[x];
+            }
+            found++;
+        }
+    }
+    return found;
+}
+
+/* The value of each image at its own place x, y, between the pixels. Beyond the edge everything is 0. */
+API void jb_along(const int16_t *const *in, i64 images, i64 h, i64 w, const double *x, const double *y, double *out) {
+    for (i64 k = 0; k < images; k++) {
+        const double x0 = floor(x[k]), y0 = floor(y[k]), fx = x[k] - x0, fy = y[k] - y0;
+        double p[2][2] = {{0, 0}, {0, 0}};
+        if (x0 >= -1 && y0 >= -1 && x0 < (double)w && y0 < (double)h)
+            for (i64 j = 0; j < 2; j++)
+                for (i64 i = 0; i < 2; i++) {
+                    const i64 a = (i64)y0 + j, b = (i64)x0 + i;
+                    if (a >= 0 && a < h && b >= 0 && b < w) p[j][i] = in[k][a * w + b];
+                }
+        out[k] = (p[0][0] * (1 - fx) + p[0][1] * fx) * (1 - fy) + (p[1][0] * (1 - fx) + p[1][1] * fx) * fy;
     }
 }

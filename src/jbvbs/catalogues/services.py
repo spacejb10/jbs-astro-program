@@ -349,28 +349,39 @@ def parse_skybot(text: str) -> list[dict[str, Any]]:
                 "rate_ra": _num(r.get("dRA (arcsec/h)")),
                 "rate_dec": _num(r.get("dDEC (arcsec/h)")),
                 "distance_au": _num(r.get("dg (ua)")),
+                "sun_au": _num(r.get("dh (ua)")),
             }
         )
     return rows
 
 
-def parse_sbdb(text: str) -> dict[str, float]:
-    """Measured diameter in km with its error, and the absolute magnitude H, as far as they are known."""
+def parse_sbdb(text: str) -> dict[str, Any]:
+    """What is known of: measured diameter in km with its error, absolute magnitude H, hours of a day, days of a year, type, discovery
+    and the two official labels. What the database does not know is left out."""
     doc = json.loads(text)
     if not isinstance(doc, dict):
         raise ValueError("not a description of an object")
-    out: dict[str, float] = {}
+    out: dict[str, Any] = {}
     for p in doc.get("phys_par") or []:
-        if p.get("name") in ("H", "diameter") and (value := _num(p.get("value"))) is not None:
+        if p.get("name") in ("H", "diameter", "rot_per") and (value := _num(p.get("value"))) is not None:
             out[p["name"]] = value
             if p["name"] == "diameter" and (error := _num(p.get("sigma"))) is not None:
                 out["diameter_error"] = error
+    for p in (doc.get("orbit") or {}).get("elements") or []:
+        if p.get("name") == "per" and (value := _num(p.get("value"))) is not None and value > 0:
+            out["year_d"] = value
+    thing = doc.get("object") or {}
+    if kind := (thing.get("orbit_class") or {}).get("name"):
+        out["type"] = str(kind)
+    out |= {k: thing[k] for k in ("neo", "pha") if isinstance(thing.get(k), bool)}
+    found = doc.get("discovery") or {}
+    out |= {f"found_{k}": str(found[k]) for k in ("date", "who", "location") if found.get(k)}
     return out
 
 
 def small_body(client: Client, name: str) -> Answer:
-    """What NASA knows about the size of an asteroid. Only its number or name is sent."""
-    return client.fetch(SBDB, {"sstr": name, "phys-par": "1"}, parse_sbdb)
+    """What NASA knows about an asteroid or comet. Only its number or name is sent."""
+    return client.fetch(SBDB, {"sstr": name, "phys-par": "1", "discovery": "1"}, parse_sbdb)
 
 
 def size_from_brightness(h: float) -> tuple[float, float]:

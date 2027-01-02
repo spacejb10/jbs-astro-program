@@ -195,6 +195,8 @@ class MainWindow(QMainWindow):
         section = None
         shortcuts = {e.key: keys for e, keys in self._shortcuts()}
         for entry in self._entries():
+            if not entry.in_menu:
+                continue
             if entry.section == registry.BOTTOM:
                 if section != registry.BOTTOM:
                     lay.addStretch(1)
@@ -257,6 +259,7 @@ class MainWindow(QMainWindow):
 
     def _build_about(self) -> QWidget:
         """One line below the title that says what the page is for, until the user closes it."""
+        self.ctx.about_changed.connect(self._show_about)
         self._about = QWidget()
         self._about_text = ElidedLabel()
         self._about_text.setProperty("role", "dim")
@@ -276,7 +279,9 @@ class MainWindow(QMainWindow):
         self._about_text.setText(text)
         self._title.setToolTip(plain_tip(text))
         on = bool(kit.recall("nav.about", True))
-        self._about.setVisible(bool(text) and on and self.current_key != registry.HOME)  # Home explains itself
+        page = self.pages.get(self.current_key or "")
+        done = page is not None and getattr(page, "explained", False)
+        self._about.setVisible(bool(text) and on and not done and self.current_key != registry.HOME)  # Home explains itself
         self._what.setVisible(bool(text) and not on and self.current_key != registry.HOME)
 
     def _build_header(self) -> QWidget:
@@ -303,6 +308,13 @@ class MainWindow(QMainWindow):
         )  # fmt: skip
         return header
 
+    def _fit_dataset_box(self) -> None:
+        """Room for the whole name where the window is wide enough; the tooltip always has it."""
+        box, name = self.dataset_box, self.dataset_box.currentText()
+        needs = box.fontMetrics().horizontalAdvance(name) + 42  # the padding and the arrow of the style
+        box.setMinimumWidth(max(110, min(240, needs)) if self.width() >= 1280 else 110)
+        box.setToolTip(plain_tip(f"{name}\nThe dataset all pages show" if name else "The dataset all pages show"))
+
     def _show_dataset_box(self) -> None:
         wanted = self.current_key is None or registry.uses_dataset(self.current_key)
         self.dataset_box.setVisible(wanted and self.dataset_box.count() > 0)
@@ -317,6 +329,7 @@ class MainWindow(QMainWindow):
         i = self.dataset_box.findData(self.ctx.dataset_id)
         self.dataset_box.setCurrentIndex(i)
         self.dataset_box.blockSignals(False)
+        self._fit_dataset_box()
         self._show_dataset_box()
         if self.ctx.dataset_id is not None and i < 0:  # the chosen dataset was removed
             self.ctx.set_dataset(datasets[0].id if datasets else None)
@@ -333,6 +346,7 @@ class MainWindow(QMainWindow):
 
     def _dataset_changed(self, dataset_id: int | None) -> None:
         self.dataset_box.setCurrentIndex(self.dataset_box.findData(dataset_id))
+        self._fit_dataset_box()
         self._count_new()
         self._sync_current()
 
@@ -383,7 +397,7 @@ class MainWindow(QMainWindow):
         self.current_key = page_key
         self._title.setText(entry.title)
         self._back.setEnabled(bool(self._history))
-        self._nav_buttons[page_key].setChecked(True)
+        self._nav_buttons[page_key if entry.in_menu else registry.HOME].setChecked(True)
         self._show_groups()
         self._show_about()
         self._show_dataset_box()
@@ -419,6 +433,7 @@ class MainWindow(QMainWindow):
         wide = self._nav_fits(event.size())
         if wide != self._nav_wide:
             self._set_nav_wide(wide)
+        self._fit_dataset_box()
         super().resizeEvent(event)
 
     def bring_to_front(self) -> None:

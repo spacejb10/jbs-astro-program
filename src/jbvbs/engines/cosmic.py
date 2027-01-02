@@ -816,5 +816,5 @@ class CosmicRayEngine(Engine):
             out.notes.append(f"{omitted} smaller or weaker non-repeating events are counted but left out of the table.")
         if defects:
             out.notes.append(
-                f"The table shows the {len(defects)} strongest repeating pixels, each once. Image forensics maps them all."
+                f"The table shows the {len(defects)} strongest repeating pixels, each once. Camera and sharpness maps them all."
             )

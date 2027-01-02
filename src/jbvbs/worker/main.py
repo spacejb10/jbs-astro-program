@@ -42,11 +42,11 @@ class Reporter:
     def send(self, kind: str, fraction: float = 0.0, message: str = "", module: str | None = None, **payload: Any):
         self._queue.put(JobEvent(kind, fraction, message, module, payload))
 
-    def progress(self, fraction: float, message: str = "", module: str | None = None) -> None:
+    def progress(self, fraction: float, message: str = "", module: str | None = None, kind: str | None = None) -> None:
         if self.cancelled():
             raise Cancelled("Cancelled by the user.")
         t = time.monotonic()
-        kind = EventKind.MODULE_PROGRESS if module else EventKind.PROGRESS
+        kind = kind or (EventKind.MODULE_PROGRESS if module else EventKind.PROGRESS)
         if t - self._last.get(kind, 0.0) >= 0.1 or fraction >= 1.0:
             self._last[kind] = t
             self.send(kind, fraction, message, module)
@@ -268,8 +268,15 @@ def _identify(
         found = {i: c for i, c in found.items() if c.extra.get("identity")}
     if not found:
         return {}
+    n = len(found)
+
+    def progress(done: float, message: str) -> None:
+        cfg.online_enabled = cfg.online_enabled and settings.load().online_enabled
+        say = "Looking up names online" if cfg.online_enabled and cfg.auto_identify else "Comparing with stored catalogue answers"
+        rep.progress(done, f"{say}, {min(n, round(done * n) + 1)} of {n}", None, EventKind.LOOKUP)
+
     try:
-        return crossmatch_candidates(store, [i for i in found if i is not None], cfg, watched(rep, cfg))
+        return crossmatch_candidates(store, [i for i in found if i is not None], cfg, progress)
     except Cancelled:  # a kind of JbvbsError, so it must come first
         raise
     except JbvbsError as exc:

@@ -9,6 +9,7 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QHeaderView, QSizePolicy, QVBoxLayout, QWidget
 
 from ..core.models import Candidate, Run
+from ..engines.registry import OPTIONAL
 from ..reporting.text import column_title
 from . import format as fmt
 from . import icons, run_facts, theme
@@ -106,6 +107,8 @@ class RunView(Scroll):
             add(found)
         if children:
             add(self._children(children, counts))
+            if left := self._left_out(run, children):
+                add(NoteList([left], "info"))
         folds = [f for f in (
             self._summary(run) if not children else None,
             self._texts("Notes", [] if children else run.notes),
@@ -159,6 +162,14 @@ class RunView(Scroll):
         listing.fit_height()
         s.add(listing)
         return s
+
+    def _left_out(self, run: Run, children: Sequence[Run]) -> str:
+        """A slow module that was not ticked, so that nobody takes its silence for a result."""
+        asked = run.params.get("modules") or [r.engine for r in children]
+        names = [self.title_of(k) for k in OPTIONAL if k not in asked]
+        if not names:
+            return ""
+        return f"Not searched in this run: {', '.join(names).lower()}. It takes a long time, so it only runs when you tick it on the Analysis page."
 
     def _summary(self, run: Run) -> Fold | None:
         if not run.summary:

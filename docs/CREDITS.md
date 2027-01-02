@@ -124,6 +124,7 @@ None of them is part of the app: each is fetched when it is needed and kept on t
   [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The file `src/jbvbs/planning/data/targets.json` is under the same licence.
 - Changed: a selection of 474 objects, made by `tools/pack_targets.py`, with fewer columns, rounded positions and four names added or replaced.
 - Transits and eclipses: the same lists as on the Sky events page.
+- The towns in the place forms: GeoNames (cities15000, 2 January 2027), <https://www.geonames.org>, under CC BY 4.0, shortened to name, country and place; a few more from the time zone table of the tz database, public domain.
 - The same objects are used by "Pick a target" on the Deep Sky page, with the direction in which they lie, also from OpenNGC.
 - Clouds: weather data by [Open-Meteo.com](https://open-meteo.com), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Averages and words are ours.
   Its free service is for non-commercial use, which this application is.

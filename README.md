@@ -16,7 +16,7 @@ the average of 4 exposures, and the whole clip covers under two hours.
 
 ## Download
 
-Get `JBAP.Setup.2.3.0.exe` from the [latest release](../../releases/latest) and double-click it. You need Windows 11, or Windows 10
+Get `JBAP.Setup.3.0.0.exe` from the [latest release](../../releases/latest) and double-click it. You need Windows 11, or Windows 10
 version 1809 or newer, 64-bit, and about 340 MB. Nothing else: no Python and no administrator password.
 
 Windows may show a blue "Windows protected your PC" window, because the program has no paid signature. If you downloaded it from this
@@ -26,10 +26,10 @@ page, choose **More info**, then **Run anyway**. The release lists a SHA-256 che
 
 | | |
 |---|---|
-| **Your images** | Import FITS exposures or raw photos from a DSLR, look at them at full size, flick through them to spot clouds, trails and poor tracking (Blink), and leave bad ones out. Open a stacked picture and see which galaxies, nebulae, clusters and stars are in it, and how far away. Compare a picture with a photo of the same place from the 1950s, and see which stars moved (Then and now) |
-| **Find what changed** | Variable stars, exoplanet transits, satellites, moving objects (save a found asteroid as a moving GIF), flashes, cosmic rays and faults in the images, each with its evidence and its ordinary explanations. Join several nights of one star, and write a report for the AAVSO. Reports as a web page, PDF or tables |
+| **Your images** | Import FITS exposures or raw photos from a DSLR, look at them at full size, flick through them to spot clouds, trails and poor tracking (Blink), and leave bad ones out. Open a stacked picture and see which galaxies, nebulae, clusters and stars are in it, and how far away. Compare a picture with a photo of the same place from the 1950s, and see which stars moved (Then and now). Fill a Messier collection with your own pictures, and fly through a picture with its stars at their real distances |
+| **Find what changed** | Variable stars, planets of other stars, asteroids and comets (save a found one as a moving GIF, or as a report for the Minor Planet Center), flashes, cosmic rays and faults in the images, and satellites if you switch them on (that takes long), each with its evidence and its ordinary explanations. Join several nights of one star, and write a report for the AAVSO. Reports as a web page, PDF or tables |
 | **Tonight** | What is worth pointing your telescope at tonight, best first and why: galaxies, nebulae, clusters, planets and stars that change. With a forecast of the clouds if you want one. Or pick a target yourself by height, type and filter, and see it in the frame of your own camera |
-| **Sky events** | When known variable stars and planet transits are predicted |
+| **Sky events** | When known variable stars and planet transits are predicted. Filter by date, time of day, dip, magnitude, and whether it has started |
 | **Planetary** | Which planets are worth a look, Jupiter's moons, shadows and Red Spot, Saturn's rings, every planet as a globe |
 | **Lunar** | Tonight's Moon and its best craters, a large map with real shadows, eclipses, and nights without moonlight. Open your own Moon photo to name its craters and measure heights from the shadows |
 | **Solar** | The latest pictures of the Sun, sunspots, flares, aurora chance, eclipses and space station transits. Open your own Sun photo to name its sunspots |
@@ -44,7 +44,7 @@ Press **Ctrl+K** anywhere and type what you want in plain words, such as "crater
 | ![Tonight](docs/screenshots/tonight.png) | ![Meteor showers and what is up](docs/screenshots/radio-on.png) |
 | ![Lunar](docs/screenshots/lunar.png) | ![Planetary](docs/screenshots/planetary.png) |
 | ![Solar](docs/screenshots/solar.png) | ![Radio](docs/screenshots/radio.png) |
-| ![Search](docs/screenshots/search.png) | |
+| ![Search](docs/screenshots/search.png) | ![Messier collection](docs/screenshots/messier.png) |
 
 ## Tested on a real planet
 
@@ -64,11 +64,24 @@ It says "moderate" because the application never rates a dip higher when it has 
 
 ## How far you can trust it
 
-**It has found real planets in real data.** Given public exposures and no hints, it picked out the right star for both known planets it was
-tried on, WASP-12 b and HAT-P-32 b. For WASP-12 b the depth, length and time of the dip match the published values (see above).
+**It has found real planets in real data.** Given public exposures and no hints, it picked out WASP-12 b and HAT-P-32 b. For WASP-12 b the depth,
+length and time of the dip match the published values (see above). These nights also helped to set its limits.
 
-**What is not known yet:** both planets make deep, clear dips. Smaller dips are harder, and how many it misses has not been measured. It has not
-yet been shown to find a known variable star. The new search for fainter asteroids is part of Moving objects: in one set of exposures
+**The test for 3.0.0: 4 of 6 right.** It ran once on six public nights that were kept apart until then, and nothing was adjusted afterwards:
+
+| Night | Result |
+|---|---|
+| GJ 436 b (planet) | found |
+| WASP-52 b (planet) | found |
+| Eros (asteroid) | found |
+| TrES-3, a night without a dip | stayed quiet, as it should |
+| GJ 1214 b (planet) | missed: the dip was noticed but left out, because the star's brightness followed its width |
+| Didymos (asteroid) | missed: it passed over an overexposed star. Only its tail was listed |
+
+It also gave two false alarms. The exposures are from the [Las Cumbres Observatory](https://lco.global) archive.
+
+**What is not known yet:** six nights are few, so how much it misses in general is not known. Another planet, TrES-3 b, was missed while its limits were being set. It has not
+yet been shown to find a known variable star. The new search for fainter asteroids is part of Asteroids and comets: in one set of exposures
 nearly all it found were known asteroids, in another it found nothing. So treat a candidate as a good lead to check, not as a discovery.
 
 **It is made for all FITS exposures and for most raw photos** from DSLR and mirrorless cameras; First steps below lists the file types. So far it has
@@ -88,9 +101,9 @@ It has only been run on the computer it was built on, with Windows 11.
    into folders called Darks, Flats and Bias. Fujifilm X-Trans sensors and JPEG are not supported. Single subs are best: a finished
    stack has lost the changes over time that most searches need.
    **Darks, flats and bias frames are optional:** the import asks for them, and you can just go on without. If you add some (at least 3 of a
-   kind), the app picks those that fit and cleans a copy in memory. This is new and has not been tried on real calibration frames yet.
+   kind), the app picks those that fit and cleans a copy in memory. This has been tried on one public set of bias frames and flats only.
 2. **Blink** (optional): flick through the exposures and press X to leave a bad one out. This only marks it: no file is moved, changed or deleted.
-3. **Analysis, Run combined analysis.**
+3. **Analysis, Run combined analysis.** Satellite trails are left out unless you tick them: that search takes a long time.
 4. **Candidates:** look at the evidence of each, then mark it for follow-up or dismiss it.
 5. **Reports:** save the result.
 
@@ -100,9 +113,9 @@ Or skip your own images and open Lunar, Planetary, Solar or Radio.
 |---|---|
 | Image faults, cosmic rays, satellites, anything unusual | 1 |
 | Flashes | 2 |
-| Moving objects | 4 |
+| Asteroids and comets | 4 |
 | Variable stars | 8 |
-| Exoplanet transits | 15 |
+| Planets of other stars | 15 |
 
 These are the numbers needed to run at all. Useful transit or variable star results need hours of exposures.
 

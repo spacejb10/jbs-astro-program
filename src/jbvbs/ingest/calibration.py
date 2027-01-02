@@ -225,7 +225,7 @@ def _prepare(
     use = s.members
     if len(use) > MAX_FRAMES:  # evenly spread over the set
         use = [use[round(i * (len(use) - 1) / (MAX_FRAMES - 1))] for i in range(MAX_FRAMES)]
-    ids = [VERSION, s.kind, under_name, mosaic, TRIM, FLAT_RANGE, sorted(e.content_id for e in use)]
+    ids = [VERSION, s.kind, under_name, mosaic, TRIM, FLAT_RANGE, sorted(e.content_id for e in use), use[0].width, use[0].height]
     s.name = f"{s.kind}-{hashlib.blake2b(json.dumps(ids).encode(), digest_size=10).hexdigest()}"
     target, facts = folder() / f"{s.name}.npy", folder() / f"{s.name}.json"
     try:

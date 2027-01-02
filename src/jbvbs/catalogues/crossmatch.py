@@ -378,13 +378,14 @@ def match_skybot(client: Client, t: Target) -> Finding:
         out.number(f"Separation from {s.name}", round(s.separation, 2), "arcsec", note, services._num(v.get("error_arcsec")))
         out.number(f"Predicted magnitude of {s.name}", services._num(v.get("vmag")), "mag (V)", note)
         out.number(f"Distance of {s.name} from the Earth", services._num(v.get("distance_au")), "au", note)
+        out.number(f"Distance of {s.name} from the Sun", services._num(v.get("sun_au")), "au", note)
         if len(near) == 1:
-            _size(client, out, s.name, str(v.get("number") or s.name))
+            _facts(client, out, s.name, str(v.get("number") or s.name))
     return out
 
 
-def _size(client: Client, out: Finding, name: str, ask: str) -> None:
-    """How large a known asteroid is: measured, or else estimated from its brightness. Without an answer the match stays as it is."""
+def _facts(client: Client, out: Finding, name: str, ask: str) -> None:
+    """What is known about an asteroid. Its size is measured, or else estimated from its brightness. Without an answer the match stays as it is."""
     try:
         answer = services.small_body(client, ask)
     except CatalogueError:
@@ -397,6 +398,15 @@ def _size(client: Client, out: Finding, name: str, ask: str) -> None:
         note = f"Estimated from its absolute magnitude H = {known['H']:g} ({source}), for a surface that reflects 5 % to 25 % of the light."
         out.number(f"Smallest likely diameter of {name}", float(f"{low:.2g}"), "km", note)
         out.number(f"Largest likely diameter of {name}", float(f"{high:.2g}"), "km", note)
+    out.number(f"Type of {name}", known.get("type"), "", f"{source}.")
+    out.number(f"Time {name} takes to go round the Sun", known.get("year_d"), "d", f"{source}.")
+    out.number(f"Time {name} takes to turn once", known.get("rot_per"), "h", f"{source}.")
+    if found := known.get("found_date"):
+        text = found + (f" by {known['found_who']}" if known.get("found_who") else "") + (f", {known['found_location']}" if known.get("found_location") else "")
+        out.number(f"Discovery of {name}", text, "", f"{source}.")
+    for key, title in (("neo", f"{name} is a near-Earth object"), ("pha", f"{name} is listed as potentially hazardous")):
+        if key in known:
+            out.number(title, "yes" if known[key] else "no", "", f"{source}.")
 
 
 # ---- transits ---------------------------------------------------------------------------------------------------

@@ -91,7 +91,7 @@ def net(monkeypatch, tmp_path):
     from jbvbs.catalogues import client
 
     n = Net(tmp_path)
-    monkeypatch.setattr(client, "http_transport", lambda: n)
+    monkeypatch.setattr(client, "http_transport", lambda *_: n)
     monkeypatch.setattr(client, "MIN_INTERVAL_S", 0)
     monkeypatch.setattr(client, "RETRY_WAIT_S", 0)
     monkeypatch.setattr(online, "now", lambda: NOW)

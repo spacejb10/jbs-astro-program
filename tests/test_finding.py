@@ -89,6 +89,10 @@ def test_empty_it_lists_everything_in_groups(window, app):  # noqa: F811
     assert heads == [registry.IMAGES, registry.CHANGES, registry.SKY, "Settings"]
     assert f.list.count() == len(features.FEATURES) + 4 and f.list.currentItem().data(FEATURE).page == "home"
     QTest.keyClick(f.field, Qt.Key.Key_Down)
+    assert f.list.currentItem().data(FEATURE).page == "variables"
+    QTest.keyClick(f.field, Qt.Key.Key_Down)
+    assert f.list.currentItem().data(FEATURE).page == "earlier"
+    QTest.keyClick(f.field, Qt.Key.Key_Down)
     assert f.list.currentItem().data(FEATURE).title == "Dashboard"  # the heading between them is stepped over
     f.field.setText("xyzzy")
     assert f.none.isVisible() and f.list.count() == 0

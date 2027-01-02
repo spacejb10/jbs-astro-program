@@ -26,7 +26,7 @@ from jbvbs.core.settings import Settings
 from jbvbs.imaging import visible
 from jbvbs.imaging.types import FrameGroup
 from jbvbs.ingest import pictures, platesolve
-from jbvbs.ui import deep_sky, deep_sky_state, deep_sky_wall
+from jbvbs.ui import deep_sky, deep_sky_state, deep_sky_wall, place
 from jbvbs.ui.deep_sky_scene import place_labels
 
 DATA = Path(__file__).parent / "data"
@@ -103,7 +103,13 @@ def test_the_catalogues_are_put_together():
     names = [t.name for t in things]
     assert len(names) == len(set(names))
     crab = named(ds.merge(rows("m1")), "NGC 1952")
-    assert crab.kind == ds.NEBULA and crab.name == "M 1" and crab.distance is None and "uncertain" in crab.no_distance
+    assert crab.kind == ds.NEBULA and crab.name == "M 1"
+    assert 6150 < crab.distance.years < 6250 and "Lin" in crab.distance.how  # the one in the list of remnants is too uncertain
+
+
+def test_known_distances_are_plausible_and_have_a_source():
+    for name, (pc, low, high, how) in ds._KNOWN.items():
+        assert low < pc < high and (high - low) / 2 / pc < 0.15 and "20" in how, name
 
 
 def test_nebulae_of_every_kind_are_found_once():
@@ -326,10 +332,10 @@ def test_lookups_off_is_explained_and_can_be_turned_on(window, app, tmp_path, mo
     page = opened(window, app, picture_file(tmp_path))
     assert "switched off" in page.message.text.text() and not page.targets
     asked = []
-    monkeypatch.setattr(deep_sky, "confirm", lambda *a: asked.append(a[2]) or False)
+    monkeypatch.setattr(place, "confirm", lambda *a: asked.append(a[2]) or False)
     page._turn_on()
     assert "never sent" in asked[0] and not window.ctx.settings.online_enabled
-    monkeypatch.setattr(deep_sky, "confirm", lambda *a: True)
+    monkeypatch.setattr(place, "confirm", lambda *a: True)
     monkeypatch.setattr(page.state, "look_up", lambda: asked.append("looked up"))
     page._turn_on()
     assert window.ctx.settings.online_enabled and asked[-1] == "looked up"

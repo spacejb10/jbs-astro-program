@@ -128,6 +128,28 @@ def _auto_levels(channel: np.ndarray) -> tuple[float, float, float]:
     return black, white, sky
 
 
+def _spread_above(channel: np.ndarray, sky: float) -> float:
+    """How far the brighter half of the values typically lies above the sky: noise, where a cut has left none below."""
+    values = channel[np.isfinite(channel)]
+    values = values[:: max(1, values.size // 200_000)]
+    above = values[values > sky]
+    return 1.4826 * float(np.median(above - sky)) if above.size else 0.0
+
+
+def _brightened_together(planes: np.ndarray, found: list[tuple[float, float, float]]) -> list[tuple[float, float, float]]:
+    """Levels for a colour picture in which the sky of a colour was cut to black, as some programs do when stacking.
+
+    Such a colour has its sky at its black level, and the automatic stretch would brighten it far more than the others:
+    a pink galaxy on a green sky. So all colours then start at their own sky and share one range and one balance.
+    """
+    spread = [_spread_above(planes[..., c], sky) for c, (_, _, sky) in enumerate(found)]
+    if all(sky - lo >= 0.5 * s for (lo, _, sky), s in zip(found, spread, strict=True)):
+        return found
+    span = max(hi - sky for _, hi, sky in found)
+    lift = max(sky - lo for lo, _, sky in found) or min(max(spread), 0.2 * span)
+    return [(sky, sky + span, sky + lift) for _, _, sky in found]
+
+
 def _planes(linear: np.ndarray) -> np.ndarray:
     return linear[..., None] if linear.ndim == 2 else linear
 
@@ -137,11 +159,13 @@ def levels_of(linear: np.ndarray, black: float | None = None, white: float | Non
     found = []
     planes = _planes(linear)
     for c in range(planes.shape[-1]):
-        # Channels are stretched separately, which also neutralises the colour of the sky background.
+        # Channels are stretched separately where nothing was cut off, which also neutralises the colour of the sky background.
         lo, hi, sky = _auto_levels(planes[..., c])
         lo = lo if black is None else float(black)
         hi = hi if white is None else float(white)
         found.append((lo, hi if hi > lo else lo + 1.0, sky))
+    if len(found) == 3 and black is None and white is None:
+        found = _brightened_together(planes, found)
     blacks, whites, skies = zip(*found, strict=True)
     return Levels(blacks, whites, skies)
 

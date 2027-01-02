@@ -79,6 +79,7 @@ class TargetPicker(QWidget):
         self.own: list[fr.Rig] = []
         self.rig = kept_rig()
         self._chosen = ""
+        self._only = ""  # asked for by name from the search
         self._asked = False
         self._latest, self._sky = Latest(self), Latest(self)
         self._picture_of: tuple[str, float] | None = None
@@ -100,11 +101,13 @@ class TargetPicker(QWidget):
         self.kinds = kit.ChipRow("Type of object")
         self.kinds.set_chips([("", "All types", None), *((k, k, None) for k in fi.KINDS)], kit.recall("targets.kind", ""))
         self.head = label(role="strong", wrap=True)
-        self.camera = label(role="dim")
+        self.camera = label(role="dim", wrap=True)
         self.choose_camera = button("Choose camera", self._choose_camera, "link")
+        camera = row(self.choose_camera, self.camera, spacing=theme.S3)
+        camera.setStretch(1, 1)
         controls = FlowRow(self.search, self.height_, self.hours, self.light, self.fit)
         top = QWidget()
-        top.setLayout(column(self.head, controls, self.kinds, FlowRow(self.camera, self.choose_camera),
+        top.setLayout(column(self.head, controls, self.kinds, camera,
                              spacing=theme.S2, margins=(theme.S4, theme.S3, theme.S4, theme.S3)))  # fmt: skip
         self.model = RowsModel(COLUMNS)
         self.table = make_table(self.model)
@@ -177,6 +180,16 @@ class TargetPicker(QWidget):
         kit.remember("targets.kind", key)
         self.refresh()
 
+    def find(self, name: str) -> None:
+        """Show one object, whatever was chosen in the boxes before."""
+        self._only = name
+        for box in (self.height_, self.hours, self.light, self.fit):
+            box.setCurrentIndex(0)
+        if self.kinds.key:
+            self.kinds.go_to("")
+        self.search.setText(name)
+        self.refresh()
+
     def wanted(self) -> fi.Wanted:
         return fi.Wanted(float(self.height_.currentData()), float(self.hours.currentData()), frozenset({self.kinds.key} if self.kinds.key else ()),
                          self.light.currentData(), self.fit.currentData(), self.search.text())  # fmt: skip
@@ -220,6 +233,10 @@ class TargetPicker(QWidget):
         if night.hidden:
             text += f" {night.hidden} more {'does' if night.hidden == 1 else 'do'} not get that high for long enough in the dark."
         self.count.setText(text)
+        if self._only and night.found:
+            self._chosen = next((f.title for f in night.found if f.target.name == self._only), self._chosen)
+            self.panel.open("frame")
+        self._only = ""
         at = next((i for i, f in enumerate(self.model.rows) if f.title == self._chosen), None)
         if at is None:
             self.table.clearSelection()

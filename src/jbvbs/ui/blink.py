@@ -784,6 +784,7 @@ class BlinkPage(Page):
     def toggle_excluded(self) -> None:
         e = self.current
         if e is not None and e.id is not None:
+            self.pause()  # the question for the reason is about the picture in sight
             self._change_ids([e.id], not e.excluded, None)
 
     def _change_ids(self, ids: list[int], excluded: bool, reason: str | None) -> None:

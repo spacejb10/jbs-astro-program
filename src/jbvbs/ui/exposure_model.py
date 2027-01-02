@@ -22,7 +22,7 @@ class Extra:
     """What the table shows beside the exposure records themselves."""
 
     sessions: dict[int, str] = field(default_factory=dict)
-    star_size: dict[int, float] = field(default_factory=dict)  # exposure id -> pixels, from the latest Image forensics
+    star_size: dict[int, float] = field(default_factory=dict)  # exposure id -> pixels, from the latest Camera and sharpness
     rating: dict[int, str] = field(default_factory=dict)  # exposure id -> good, check or poor, as stored
     sky: dict[int, float] = field(default_factory=dict)  # exposure id -> stored value of the empty sky, from the same run
     number: dict[int, int] = field(default_factory=dict)  # exposure id -> its place in a run, from 1
@@ -30,7 +30,7 @@ class Extra:
 
 
 def measured_by(runs: Iterable[Run], extra: Extra) -> None:
-    """Fill in what the latest finished Image forensics measured. ``runs`` are newest first."""
+    """Fill in what the latest finished Camera and sharpness measured. ``runs`` are newest first."""
     checked = next((r for r in runs if r.engine == "forensics" and r.status == "completed"), None)
     for r in checked.tables.get("frames", []) if checked else []:
         for key, into in (("fwhm_px", extra.star_size), ("sky_adu", extra.sky)):
@@ -83,11 +83,11 @@ COLUMNS: tuple[Column, ...] = (
     Column("exposure", "Exposure", lambda e, x: fmt.with_unit(e.exposure_s, "s"), lambda e, x: e.exposure_s, True, 96, True,
            "Exposure time"),
     Column("status", "Status", lambda e, x: status(e), lambda e, x: status(e), width=210, shown=True),
-    Column("star_size", "Star size", _star_size, lambda e, x: x.star_size.get(e.id or 0), True, 100, True,
-           "Typical width of the stars (FWHM) in pixels, measured by Image forensics. Smaller is sharper."),
+    Column("star_size", "Star size", _star_size, lambda e, x: x.star_size.get(e.id or 0), True, 124, True,
+           "Typical width of the stars (FWHM) in pixels, measured by Camera and sharpness. Smaller is sharper."),
     Column("rating", "Rating", lambda e, x: RATINGS.get(x.rating.get(e.id or 0, ""), "Not measured"),
-           lambda e, x: {"good": 0, "check": 1, "poor": 2}.get(x.rating.get(e.id or 0, "")), width=110,
-           tip="As rated by Image forensics"),
+           lambda e, x: {"good": 0, "check": 1, "poor": 2}.get(x.rating.get(e.id or 0, "")), width=128,
+           tip="As rated by Camera and sharpness"),
     Column("filter", "Filter", lambda e, x: e.filter or fmt.NOT_RECORDED, lambda e, x: e.filter),
     Column("type", "Type", lambda e, x: fmt.IMAGE_TYPE_LABELS.get(e.image_type, e.image_type), lambda e, x: e.image_type,
            width=100),

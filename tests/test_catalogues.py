@@ -11,6 +11,8 @@ import pytest
 
 from jbvbs.catalogues import crossmatch, services
 from jbvbs.catalogues.client import (
+    HURRY_TIMEOUT_S,
+    READ_TIMEOUT_S,
     USER_AGENT,
     CatalogueError,
     Client,
@@ -32,7 +34,7 @@ from jbvbs.catalogues.matching import (
 from jbvbs.core.errors import JbvbsError
 from jbvbs.core.models import Candidate, Category, Evidence, Provenance, Sighting
 from jbvbs.core.settings import Settings
-from jbvbs.ui.names import about_asteroid
+from jbvbs.ui.names import about_asteroid, asteroid_facts
 
 VSX_TEXT = (
     "#Table\tB_vsx_vsx:\n"
@@ -152,6 +154,39 @@ def test_a_match_tells_size_and_distance(store):
     )
 
 
+# The same question for 433 and 633277 on 2027-01-02, shortened
+EROS = {
+    "object": {"fullname": "433 Eros (A898 PA)", "orbit_class": {"code": "AMO", "name": "Amor"}, "neo": True, "pha": False},
+    "phys_par": [{"name": "H", "value": "10.40"}, {"name": "diameter", "value": "16.84", "sigma": "0.06"}, {"name": "rot_per", "value": "5.27"}],
+    "discovery": {"who": "Witt, G.", "location": "Berlin", "date": "1898-Aug-13"},
+    "orbit": {"elements": [{"name": "per", "value": "643"}]},
+}
+KO42 = {
+    "object": {"orbit_class": {"code": "MBA", "name": "Main-belt Asteroid"}, "neo": False, "pha": False},
+    "phys_par": [{"name": "H", "value": "17.31", "sigma": ".30419"}],
+    "discovery": {"who": "Mount Lemmon Survey", "location": "Mount Lemmon", "date": "2009-May-27"},
+    "orbit": {"elements": [{"name": "per", "value": "1530"}]},
+}
+
+
+@pytest.mark.parametrize("known, size, day, year, near", [
+    (EROS, "17 km across (measured)", "5.27 hours", "1.8 years", "yes"),
+    (KO42, "920 m to 2.1 km across (estimated from its brightness)", "not known", "4.2 years", "no"),
+])  # fmt: skip
+def test_the_box_about_a_known_asteroid(store, known, size, day, year, near):
+    c, _ = client(store, [Reply(200, json.dumps([{**SKYBOT_ROW, "dh (ua)": 2.0}])), Reply(200, json.dumps(known))])
+    row = services.parse_skybot(json.dumps([SKYBOT_ROW]))[0]
+    found = crossmatch.match_skybot(c, crossmatch.Target(row["ra"], row["dec"], [2461000.5], 2461000.5, 5.0, None))
+    cand = Candidate(Category.MOVING_OBJECT, "t", "m", "medium", [], [], "k", measurements=found.measurements)
+    facts = dict(asteroid_facts(cand))
+    assert (facts["Size"], facts["Length of its day"], facts["Once round the Sun"], facts["Comes near the Earth's path"]) == (size, day, year, near)
+    assert facts["Magnitude that night"] == "22.1 (calculated)" and facts["Distance from the Sun"] == "299 million km"
+    assert facts["Listed as potentially hazardous"] == "no" and facts["Discovered"].startswith(known["discovery"]["date"])
+    assert all(m.provenance == "catalogue" for m in found.measurements) and cand.quality == "medium"
+    cand.category = Category.TRANSIENT
+    assert asteroid_facts(cand) == []
+
+
 def test_without_a_size_the_match_stays(store):
     c, _ = client(store, [Reply(200, json.dumps([SKYBOT_ROW])), Reply(404, "")])
     row = services.parse_skybot(json.dumps([SKYBOT_ROW]))[0]
@@ -229,15 +264,38 @@ def test_stale_answer_is_used_and_named(store):
 
 
 def test_retry_mirror_and_giving_up(store):
-    c, asked = client(store, [Reply(503, ""), Reply(503, ""), Reply(200, "[2]")])
+    c, asked = client(store, [Reply(503, ""), Reply(200, "[2]")])
     assert c.fetch(SERVICE, {"p": "1"}, json.loads).payload == [2]
-    assert asked == ["https://a.example/q"] * 2 + ["https://b.example/q"]
+    assert asked == ["https://a.example/q", "https://b.example/q"]  # no second try while another copy is left
+    store._con.execute("DELETE FROM catalogue_cache")
     c, asked = client(store, [TransportError("t")] * 4)
     with pytest.raises(CatalogueError):
         c.fetch(SERVICE, {"p": "2"}, json.loads)
     with pytest.raises(CatalogueError):  # both hosts are known to be down now
         c.fetch(SERVICE, {"p": "3"}, json.loads)
     assert len(asked) == 4
+
+
+def test_the_copy_that_answered_is_asked_first_for_a_day(store):
+    c, _ = client(store, [Reply(404, ""), Reply(200, "[1]")])
+    c.fetch(SERVICE, {"p": "1"}, json.loads)
+    c, asked = client(store, [Reply(200, "[2]")])  # a new analysis
+    c.fetch(SERVICE, {"p": "2"}, json.loads)
+    assert asked == ["https://b.example/q"]
+    store._con.execute("UPDATE catalogue_cache SET fetched='2020-01-01T00:00:00Z' WHERE service='copy'")
+    c, asked = client(store, [Reply(200, "[3]")])
+    c.fetch(SERVICE, {"p": "3"}, json.loads)
+    assert asked == ["https://a.example/q"]
+
+
+def test_a_passing_failure_is_asked_again_with_patience_when_no_other_answers(store):
+    waits = []
+    c, asked = client(store, [TransportError("t"), Reply(503, ""), Reply(200, "[1]")])
+    inner = c.transport
+    c.transport = lambda url, params: waits.append(c._patience) or inner(url, params)
+    assert c.fetch(SERVICE, {"p": "1"}, json.loads).payload == [1]
+    assert asked == ["https://a.example/q", "https://b.example/q", "https://a.example/q"]
+    assert waits == [HURRY_TIMEOUT_S, HURRY_TIMEOUT_S, READ_TIMEOUT_S]
 
 
 def test_a_refusal_is_final(store):
@@ -255,8 +313,8 @@ def test_error_page_is_not_cached_as_nothing_found(store):
 
 
 def test_a_busy_service_is_asked_again_and_then_its_mirror(store):
-    c, asked = client(store, [Reply(200, BUSY_TEXT), Reply(200, BUSY_TEXT), Reply(200, '{"metadata":[],"data":[]}')])
-    assert c.fetch(SERVICE, {"p": "1"}, services.parse_tap_json).payload == [] and len(asked) == 3
+    c, asked = client(store, [Reply(200, BUSY_TEXT), Reply(200, '{"metadata":[],"data":[]}')])
+    assert c.fetch(SERVICE, {"p": "1"}, services.parse_tap_json).payload == [] and len(asked) == 2
     c, asked = client(store, [Reply(200, BUSY_TEXT)] * 4)
     with pytest.raises(CatalogueError, match="too busy"):
         c.fetch(SERVICE, {"p": "2"}, services.parse_tap_json)
@@ -328,8 +386,9 @@ def test_satellites_are_explained(store):
 # ---- links
 def test_links():
     links = links_for(291.3663, -2.5, 2461400.5)
-    assert len(links) == 7 and all(u.startswith("https://") and " " not in u for _, u in links)
+    assert len(links) == 7 and all(u.startswith("https://") and " " not in u for _, u, _ in links)
     assert "Coord=291.36630%20-2.50000" in links[0][1]
+    assert [enter for _, _, enter in links if enter] == ["291.36630 -2.50000", "291.36630 -2.50000, JD 2461400.5000"]
     assert "%2B42.78440" in links_for(291.3663, 42.7844, None)[0][1]
     assert links_for(None, None, None) == [] and links_for(float("nan"), 1.0, None) == []
 

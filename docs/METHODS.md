@@ -22,6 +22,9 @@ Causes of false findings that were fixed:
 
 - **Pixels.** Mono cameras: raw pixels. Colour cameras: the mean of the two real green pixels of each 2 x 2 cell, so half the
   resolution. Colours are never interpolated. Cosmic rays and sensor defects are searched on the raw pixels.
+- **Blank border.** Cameras of observatories store a border that never saw light. If the header says which part to keep (TRIMSEC), the rest is left out on import, for
+  calibration frames too, and a note says so. An entry that reaches outside the image, covers all of it or less than half is ignored, and so are files with a colour matrix. Files imported
+  before version 3 keep their border until they are imported again.
 - **Alignment.** Frames are matched by triangles of stars, including across a meridian flip. Brightness is always measured on the
   original, unaligned pixels. Aligned copies are used only for combined images and night-to-night differences.
 - **Noise.** Photon noise, sky noise and, when the telescope aperture is known, scintillation. The camera gain comes from the header,
@@ -63,7 +66,7 @@ independent program had written as XISF: pixels, times and settings were the sam
 
 ## Darks, flats and bias frames (optional)
 
-Nothing needs them. **Not tried on real calibration frames yet**, only on files with number patterns that show whether the arithmetic is right.
+Nothing needs them. Tried on one set of real bias and flat frames, of an observatory (TrES-3, January 2027); its darks had another exposure time and were refused. Real darks have not been tried, only files with number patterns that show whether the arithmetic is right.
 
 - **What is done:** cleaned = (stored - dark) / flat + level of the dark. The level is added back so that values keep the scale of the file.
   This happens in memory whenever an exposure is measured or averaged. No file is changed, and no cleaned file is written.
@@ -80,7 +83,7 @@ Nothing needs them. **Not tried on real calibration frames yet**, only on files 
   the sensor also look at the stored pixels, because they recognise sensor defects by comparing exposures.
 - Clipped pixels are found before cleaning. The noise added by the calibration frames themselves is not part of the error bars.
 
-## Image forensics (version 1.4)
+## Camera and sharpness (version 1.4)
 
 Each frame is measured for sky level and gradient, star size and shape, saturation, dimming, position and rotation, and is rated against the others of its group in the table of frames. The raw pixels of all frames from one camera are compared at fixed sensor positions: a pixel that is brighter or darker than its surroundings in frame after frame is a sensor defect, not a star. Only sensor defects are reported as findings; problems with the pictures themselves, such as poor focus or a bright sky, are not.
 
@@ -113,6 +116,8 @@ Checked against SatChecker's own predictions for Greenwich on two evenings: 24 o
 
 ## Satellite trails (version 1.2)
 
+Not part of the combined analysis unless it is ticked, because it takes a long time. A combined run says when it was left out.
+
 Known stars are hidden and the light along every possible straight line is added up, so trails too faint to see in single pixels are found as well. The threshold takes the very large number of lines tried into account. Each trail is then followed to both ends on the original pixels and its width, brightness, fading and flashing are measured. The same place is checked in up to seven other frames, near and far in time, which separates a passing object from sensor defects, diffraction spikes, nebulae and galaxies. Weak lines that stay undecided are counted but not listed. Width, shape and parallel lines help to tell satellites, aircraft, meteors and cosmic-ray tracks apart.
 
 Needs at least 1 exposure.
@@ -125,9 +130,9 @@ Needs at least 1 exposure.
 | Most trails per frame | 8 |
 | Fine search (slower) | off |
 
-## Variable stars (version 1.2)
+## Variable stars (version 1.4)
 
-Every star is measured in every exposure with a circular aperture on the original pixels. Its brightness is divided by a weighted average of steady comparison stars, never including itself. A star is reported when it scatters clearly more than other stars of similar brightness and the changes follow a pattern in time, or are very large. Each report is then checked against ordinary causes: airmass, focus, sky brightness, clouds, position on the sensor, neighbours, saturation and the choice of comparison stars.
+Every star is measured in every exposure with a circular aperture on the original pixels. Its brightness is divided by a weighted average of steady comparison stars, never including itself. A star is reported when it scatters clearly more than other stars of similar brightness and the changes follow a pattern in time, or are very large. Under thin cloud the scatter of all stars from one exposure to the next hides a slow change. So averages of a twentieth of the exposures (at least 5) are compared in the same way. A star that stands out only there must also change smoothly from one exposure to the next, and both must pass the limit that allows for the number of stars. Chosen on fourteen sets of exposures, where it added one star: SW Andromedae, which really varies. Each report is then checked against ordinary causes: airmass, focus, sky brightness, clouds, position on the sensor, neighbours, saturation and the choice of comparison stars.
 
 Needs at least 8 exposures.
 
@@ -139,9 +144,23 @@ Needs at least 8 exposures.
 | Fewest measurements per star | 8 |
 | Search for periods | on |
 
-## Exoplanet transits (version 1.2)
+## Planets of other stars (version 1.6)
 
-Uses the same comparison-star photometry as the variable-star module. Boxes of many lengths are slid along every light curve while the star's normal brightness around the box is fitted at the same time. The depth is judged against the real, time-correlated noise, and the limit allows for the number of places tried. The same search for brightenings shows how often noise alone makes such shapes. Data covering several possible orbits are also searched for repeating dips. Each dip is checked against clouds, comparison stars, position, focus, airmass, sky, gaps, neighbours and saturation, and its shape is measured with a trapezoid. A dip is not a planet: eclipsing binaries and artefacts look alike and are always listed as alternatives.
+Uses the same comparison-star photometry as the variable-star module. Boxes of many lengths are slid along every light curve while the star's normal brightness around the box is fitted at the same time. The depth is judged against the real, time-correlated noise, and the limit allows for the number of places tried. The same search for brightenings shows how often noise alone makes such shapes. Data covering several possible orbits are also searched for repeating dips. Each dip is checked against clouds, comparison stars, position, focus, airmass, sky, gaps, neighbours and saturation, and its shape is measured with a trapezoid. A dip is not a planet: eclipsing binaries and artefacts look alike and are always listed as alternatives. Other stars that dip at the same time count against a dip only if they are measured well enough to show one half as deep, and do so; with fewer than 10 such stars, all stars count. Airmass and sky brightness, which both follow the height of the star, count as one weakness and not two when each explains only part of the dip.
+
+**Long dips.** A dip may fill up to three quarters of the longest unbroken observations. From 60 % on, little normal brightness is left to compare with, so that counts as a weakness.
+
+**Uneven places on the sensor.** When the field drifts, each star crosses places where a little less light is measured, at its own time, so comparison stars cannot correct it. Pairs of exposures less
+than 40 minutes apart are compared for the 100 best stars: if they differ more the further the field moved between them, the size and reach of that are fitted, and the depth is measured again with an error
+that near places share. If less than 60 % of the depth is left, that is a weakness, and the rating is low when what is left is also below 5 times its error and the dip was seen only once. Differences of 0.5 % or more,
+if larger than the scatter at one place, are said in the result. The reason was one real night (HAT-P-32, 2021-10-21, drift 25 x 50 px): four false dips of 2 to 4.5 %, two of them rated medium, kept 32 to 58 %. Known planets on
+four other nights kept 91 % or more, or had too little drift to be tested. The limits were chosen on these nights. The planet of that night could not be found: at its calculated time nothing is seen, and a real dip on such a night would be rated low too.
+Why the places differ is not known: the background of the sky shows only 0.2 % of it.
+
+**Overexposed stars.** A star that is cut off at the limit of the camera cannot show a dip. Besides the limit in the files, the program looks for a peak that stops: if the brightest pixel
+of the brightest star stays within 3 % in nine of ten exposures (20 or more), while the peaks of the next five stars change at least five times as much, that value is taken as the limit, and every star
+that comes within 2 % of it counts as saturated. In very steady seeing, or when every star is cut off, this cannot be told. If the brightest star is overexposed, the result says so. This holds for variable stars too.
+It was needed for one real night, in which the star stopped at 131 000 while the file named 154 000. Without that star among the comparison stars, two false dips in other stars were gone too.
 
 Needs at least 15 exposures.
 
@@ -155,7 +174,7 @@ Needs at least 15 exposures.
 | Search for repeating dips | on |
 | Shortest period (days) | 0.4 |
 
-## Moving objects (version 1.5)
+## Asteroids and comets (version 1.7)
 
 Every star that belongs to the fixed sky is removed from the list of detections in each exposure, together with sensor defects and the surroundings of saturated stars. The module then looks for detections in different exposures that lie on one straight path at one constant speed, using the exposure times. How many are needed depends on how many unexplained detections there are, so that chance alignments are unlikely. Each track is checked for sensor drift, missing detections, brightness and shape.
 
@@ -166,12 +185,32 @@ limit follows from their number, and must also be 0.3 sigma above the best resul
 be there throughout the night, look like a point and not be fixed to the sensor. Its marks in the single exposures are calculated places, not detections, and there are no MPC lines for it.
 Tried on two sets of exposures: in one nearly all findings were known asteroids, the other gave none, where an earlier version without the control for dark spots gave only false ones. Take those near the limit as noise until seen again.
 
+Bright and dark spots are looked for in the same sums, and the exposures are prepared by several threads. On six nights this gave exactly the same findings as the slower way before it, in a sixth to two fifths of the time.
+
 With little free memory the sums are made in strips from a temporary file of some hundred MB, which is deleted afterwards. They are the same sums. Only when the disk is
 nearly full as well is the grid made coarser, and the result says so.
 
+**Wide objects and tails.** Detection cuts a comet, or an asteroid with dust, into pieces now and then. A track that stays within the width of an object found already is not listed again. A fainter finding
+joins a wide object (1.7 star widths or more) as a part of its tail if it moves with it to within a tenth of the speed, and if, with the exposures added up along that motion, light of 4 sigma or more
+fills the way between them. Both are needed, since two asteroids can share their motion by chance. The object then says how far the tail reaches, and its width no longer lowers the rating. Tried on one
+night only: Didymos after the impact of DART, where four pieces of the tail had been listed as objects of their own.
+
 **Hot pixels.** A defect stays at one place on the sensor and only seems to move because the field drifts. A track is rejected if it stays within 2 px on the sensor, or within a tenth
 of its apparent path up to 5 px, because a blurred defect is not measured at quite the same place every time. In both cases the path must be more than three times as long.
-An asteroid that moves exactly as the field drifts would be lost with them.
+
+**Objects the telescope followed.** If a telescope tracks an asteroid or comet, the object keeps its place on the sensor like a defect, and the stars drift. It is told from a defect by three things: at least 15 exposures
+show it, it is 0.6 to 1.7 times as wide as the stars, and it lies at least 1.5 times closer to a straight path in the sky than to one place on the sensor, since guiding is never perfect. Tried on Eros, which had been lost
+before. With perfect guiding, few exposures, or too faint for single exposures, such an object is still lost.
+
+**Leftovers among the fainter objects.** Two kinds are thrown out, and the result says how many:
+- A weak spot of the sensor draws a track when the field drifts slowly or stops. Rejected if the track covers at most 10 star widths of the sensor and is at least 1.5 times brighter within half a star width of
+  one place than elsewhere, by at least 3.5 sigma. On the two TrES-3 nights this caught all 26 such tracks. None of the 22 other faint findings of four nights, real ones as far as they were looked up, was lost.
+- The glare of bright stars has arms, and these turn during the night on some mounts. Pieces of them go round the star. If at least four findings went round one of the 40 brightest stars, by 30 degrees or more and by the same angle
+  to within 12, they are glare, and so is whatever went round such a star the same way closer in. In the night that showed this, 71 of 75 findings were glare; the other four were one known asteroid of magnitude 21.4, in four colours.
+  A real asteroid passing that close to a bright star in such a night could be lost.
+
+**One object, several pointings or filters.** Tracks in different exposures of one night become one finding if their speed and direction agree to within a tenth and each leads to the place of the other, to within 10 arcsec and a
+twentieth of the way between them.
 
 **Show it moving.** The Candidates page plays a found object with the stars held still, and saves it as a GIF. The pictures show measured pixels on one brightness scale, with hot pixels filled in from their neighbours: a pixel four times higher than the brightest one around it, which a star never makes. If the object
 is fainter than 5 sigma in one exposure, neighbouring ones are averaged, and each picture says how many. From four exposures on, a value far above all others at its place is left out
@@ -191,9 +230,9 @@ Needs at least 4 exposures, for fainter objects 10.
 | Fastest motion for fainter objects (arcsec/min) | 1.2 |
 | Most tracks to list per session | 50 |
 
-## Transient events (version 1.1)
+## Flashes and new sources (version 1.2)
 
-Within a night, every source is followed from exposure to exposure. One that is seen in a single block of frames and missing in the others, although it should have been visible, is measured again on the pixels of every frame. Between nights, the exposures of each night are averaged, aligned, brought to the same star width and brightness scale and subtracted. Star-like remains that are not explained by a star at the same place are reported. Sources of the opposite sign show how many of them could be false.
+Within a night, every source is followed from exposure to exposure. One that is seen in a single block of frames and missing in the others, although it should have been visible, is measured again on the pixels of every frame. Between nights, the exposures of each night are averaged, aligned, brought to the same star width and brightness scale and subtracted. Star-like remains that are not explained by a star at the same place are reported. Sources of the opposite sign show how many of them could be false. Within a night, a source less than half as wide as the stars is left out and counted: real light is blurred as much as a star, hot pixels are not, and they seem to come and go when the telescope shifts once.
 
 Needs at least 2 exposures.
 
@@ -205,9 +244,14 @@ Needs at least 2 exposures.
 | Compare nights | on |
 | Most findings to list per field | 30 |
 
-## Discovery mode (version 1.3)
+## Anything unusual (version 1.4)
 
-Discovery mode compares every frame with the others taken of the same field. It looks for stars that vary more than similar stars, detections that repeat at one place in the sky but are missing from the combined image, detections fixed to the sensor while the field moves, and unusually long structures. Each finding is a prompt for a specialist module, not a result in itself.
+This module compares every frame with the others taken of the same field. It looks for stars that vary more than similar stars, detections that repeat at one place in the sky but are missing from the combined image, detections fixed to the sensor while the field moves, and unusually long structures. Each finding is a prompt for a specialist module, not a result in itself.
+
+**Large galaxies and nebulae.** In single exposures a faint galaxy falls into long pieces that differ from one to the next. A long structure is therefore also compared with the combined image, and its place with the
+outline (size, shape and angle from OpenNGC, inside the program, nothing is sent) of large known objects, a fifth larger than listed. The finding then says, for example, that it lies inside NGC 891 and whether it runs
+the same way. It stays in the list, after those that nothing explains, because a supernova, an asteroid or a satellite in front of a galaxy is real. Smaller galaxies that are not in the list are only caught by the combined image.
+Long detections whose centre lies in the outermost row or column are not listed, because those are often uneven; a note says how many.
 
 Needs at least 1 exposure.
 
@@ -390,8 +434,8 @@ A time in the file is checked against the tilt (within 2 degrees) and the Sun (w
   "Show uncertain ones" on the Candidates page shows them.
 - **Cosmic rays:** a hit on or right beside a saturated star is not reported. In a single exposure, or without alignment, a bright
   star that is not quite saturated can still look like a hit, because nothing can be compared.
-- **Moving objects:** only straight paths at constant speed. The search for fainter objects misses what is slower than about 3 star widths in a night, or behind bright stars and nebulae. MPC lines are drafts to check, not submissions.
-- **Transients:** events shorter than three frames are not reported. One night alone cannot reveal a supernova. Different filters or
+- **Asteroids and comets:** only straight paths at constant speed. The search for fainter objects misses what is slower than about 3 star widths in a night, or behind bright stars and nebulae. MPC lines are drafts to check, not submissions.
+- **Transients:** a source that lies on the path of a moving object found in the same analysis is merged with it. Events shorter than three frames are not reported. One night alone cannot reveal a supernova. Different filters or
   cameras are never compared with each other.
 - **Few frames:** below about four frames, hot pixels cannot be recognised by their sensor position.
 - **Hot pixels under a star** stay unseen when the telescope never moves between frames.
@@ -400,6 +444,12 @@ A time in the file is checked against the tilt (within 2 degrees) and the Sun (w
   neither in common it may be listed under a new number.
 - **Memory:** combining 26-megapixel mono frames needs about 1 GB of free memory, colour frames about 0.3 GB.
 - **Graphics card:** not used. There is no measured benefit yet.
+- **A dip in other colours:** the same star is measured over the same box in exposures through other filters taken at the same time, or in the red and blue pixels of a colour camera (up to 200 exposures, up to five dips rated above low). A colour does not show the dip if its depth plus
+  3 errors stays below half of it. It is different if the depths differ by more than 4 errors and by more than 35 %. Either lowers the rating to low. The same dip in all colours does not raise it, because two alike stars do that too. The errors are never smaller than the scatter of the other stars in the same box.
+- **Report to the Minor Planet Center:** up to five exposures a night, the clearest of each fifth. The stars within 0.25 degrees are fitted to Gaia DR3, moved to the date, with a shift, turn and scale; at least eight are needed, with a scatter below 1 arcsec. The stated error is that scatter and the error of the centre
+  (width / 2.355 / signal-to-noise) together. Magnitudes are in Gaia's G next to the same stars, without a colour correction; their scatter is in the error. Objects seen only in added-up exposures are not reported. The file is ADES PSV, version 2022.
+- **About a known asteroid:** if a moving object fits exactly one known one, a box on the Candidates page shows its type, the calculated magnitude and distances of that night, size, once round the Sun, length of its day, discovery, and
+  whether NASA/JPL lists it as near-Earth or potentially hazardous. All of it is from SkyBoT and the Small-Body Database, and none of it changes the rating. Finds looked up before version 3 show the box after a new lookup.
 - **Size of a known asteroid:** the measured diameter in the NASA/JPL Small-Body Database, or else D = 1329 km / sqrt(p) x 10^(-H/5) from its absolute
   magnitude H, for reflecting p = 5 % to 25 % of the light. The distance is the one SkyBoT calculates for the time of the exposure.
 - **Catalogues:** Gaia, VSX, SkyBoT and the lists of the NASA Exoplanet Archive were tried against the live services. SIMBAD answered

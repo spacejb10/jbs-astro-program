@@ -28,6 +28,8 @@ ARCSEC_PER_RADIAN = 206264.806
 MIN_POSITION_ERROR = 0.1  # px: pixel-to-pixel sensitivity and optics limit centroids whatever the signal
 EDGE = 5  # px: apertures and centroids are cut off closer to the border than this
 EXPLAINED_SHARE = 0.5  # a catalogue star with at least half the light explains a detection
+FOLLOWED_FRAMES = 15  # with fewer, chance can make one path fit better than the other
+FOLLOWED_BETTER = 1.5  # times: how much closer to a straight path in the sky than to one place on the sensor
 MAX_ROWS = 400_000  # detections held for one group (about 40 MB)
 
 
@@ -270,17 +272,63 @@ def fixed_on_sensor(
     return (n_sensor - n_both) >= chance_partners(len(everything_sensor), area, 2 * radius / math.sqrt(math.pi))
 
 
+def _spread(points: np.ndarray) -> float:
+    return 1.4826 * float(np.median(np.hypot(*points.T)))
+
+
+def was_followed(sensor: np.ndarray, sky: np.ndarray, t: np.ndarray, width: float) -> bool:
+    """Whether something that keeps its place on the sensor is an object the telescope followed, and not a fault of the sensor.
+
+    Guiding is never perfect. A fault keeps its pixel whatever the telescope does, so its place in the sky jitters. An object keeps to its
+    straight path in the sky, so its place on the sensor jitters. ``width`` relative to the stars: an object is about as wide as they are.
+    """
+    if len(t) < FOLLOWED_FRAMES or np.ptp(t) <= 0 or not 0.6 <= width <= 1.7:
+        return False
+    a = np.column_stack([np.ones(len(t)), t - np.mean(t)])
+    use = np.ones(len(t), bool)
+    for _ in range(3):  # a few unrelated detections must not bend the path
+        off = sky - a @ np.linalg.lstsq(a[use], sky[use], rcond=None)[0]
+        use = np.hypot(*off.T) <= 4 * max(_spread(off[use]), 0.1)
+        if use.sum() < FOLLOWED_FRAMES:
+            return False
+    return _spread(sensor[use] - np.median(sensor[use], axis=0)) >= FOLLOWED_BETTER * max(_spread(off[use]), 0.1)
+
+
+def _followed(defect: np.ndarray, sensor: np.ndarray, sky: np.ndarray, t: np.ndarray, width: np.ndarray, reach: float) -> np.ndarray:
+    """Which of the supposed faults are an object the telescope followed. One uninterrupted run of exposures at a time."""
+    out = np.zeros(len(defect), bool)
+    at = np.flatnonzero(defect & np.isfinite(t) & np.isfinite(width))
+    times = np.unique(t[at])
+    for run in np.split(times, np.flatnonzero(np.diff(times) > 0.25) + 1):
+        if len(run) < FOLLOWED_FRAMES:
+            continue
+        here = at[(t[at] >= run[0]) & (t[at] <= run[-1])]
+        near = cKDTree(sensor[here]).query_ball_point(sensor[here], reach)
+        free = np.ones(len(here), bool)
+        for j in sorted(range(len(here)), key=lambda j: -len(near[j])):
+            members = [k for k in near[j] if free[k]]
+            if len(members) < FOLLOWED_FRAMES:
+                break
+            free[members] = False
+            m = here[members]
+            if was_followed(sensor[m], sky[m], t[m], float(np.median(width[m]))):
+                out[m] = True
+    return out
+
+
 def leftovers(
     exposures: Sequence[Exposure],
     frames: dict[int, FrameProducts],
     factors: dict[int, Factor],
     known: KnownSky | None,
     min_snr: float,
+    spare_followed: bool = False,
 ) -> Leftovers | None:
     """Compare every aligned frame with the fixed sky. None if fewer than three frames are aligned.
 
     Without a combined image (``known`` None) a position counts as fixed sky when at least 30 % of the frames, and no
     fewer than four, have a detection there; that leaves more false detections from stars near the limit.
+    ``spare_followed``: keep an object that stayed at one place on the sensor because the telescope followed it.
     """
     use = [e for e in exposures if e.id in frames and frames[e.id].transform is not None and e.id in factors]
     if len(use) < 3:
@@ -347,6 +395,10 @@ def leftovers(
     defect = np.zeros(len(good), bool)
     # Hot pixels that look like single pixels vote as well: the same defect may pass the shape test in one frame only.
     defect[good] = fixed_on_sensor(sensor[good], sky[good], sensor, sky, 1.0, float(shape[0] * shape[1]))
+    if spare_followed and defect.any():
+        t = np.array([np.nan if e.jd_utc_mid is None else e.jd_utc_mid for e in use], float)[merged["frame"]]
+        star = np.array([p.fwhm_px for p in products], float)[merged["frame"]]
+        defect &= ~_followed(defect, sensor, sky, t, merged["rows"]["fwhm"] / star, fwhm)
     removed["fixed to the sensor while the field moved"] = int(defect.sum())
     keep = good & ~defect
     return Leftovers(use, products, scale, fwhm, removed=removed, **{k: v[keep] for k, v in merged.items()})

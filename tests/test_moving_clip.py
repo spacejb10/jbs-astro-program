@@ -63,7 +63,7 @@ def test_a_value_seen_once_is_left_out_of_the_average_and_one_seen_twice_is_not(
 
 def test_without_the_alignment_it_says_what_to_do():
     s = [Sighting(exposure_id=i, x=1.0, y=1.0, jd_utc_mid=2460000.0 + i) for i in range(5)]
-    with pytest.raises(InsufficientData, match="Run Moving objects again"):
+    with pytest.raises(InsufficientData, match="Run Asteroids and comets again"):
         mc.make([], s, {}, lambda: True)
 
 

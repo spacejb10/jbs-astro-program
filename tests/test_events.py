@@ -2,6 +2,8 @@
 
 import csv
 import io
+from dataclasses import replace
+from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +17,8 @@ from jbvbs.catalogues.client import Client, OfflineMiss, Reply
 from jbvbs.core import settings
 from jbvbs.photometry import timing
 from jbvbs.ui import sky_events as page_mod
+from jbvbs.ui import sky_events as se
+from jbvbs.ui import sky_filters as sf
 from jbvbs.ui.sky_lists import SkyLists, now_jd
 
 DATA = Path(__file__).parent / "data"
@@ -504,3 +508,110 @@ def test_a_name_shows_its_next_event_beyond_the_chosen_days(page, app):  # noqa:
     p.search.clear()
     p._filter()
     assert absent[0] not in {r.e.name for r in p.model.rows}
+
+
+# ---- the finer filters -------------------------------------------------------------------------
+def minutes_of(jd):
+    t = se.moment(jd + 30 / 86400)
+    return t.hour * 60 + t.minute
+
+
+@pytest.mark.parametrize("hours", [(22 * 60, 3 * 60), (9 * 60, 11 * 60)])
+def test_the_search_goes_on_to_an_event_inside_the_hours(lists, hours):
+    times = sf.Times(se.UTC_TIME, hours=hours)
+    first, p = ev.predict(lists, AT, 60), ev.predict(lists, AT, 60, accept=times.accept(lists, AT, AT, 60))
+    a, b = hours
+    exact = [i for i in np.flatnonzero(np.isfinite(p.jd)) if not ev.only_a_date(lists.entries[i].kind, p.error[i])]
+    assert len(exact) > 3
+    for i in exact:
+        m = minutes_of(p.jd[i])
+        assert (a <= m <= b) if a <= b else (m >= a or m <= b)
+        # and it is the first one: none between that one and the first event of all
+        e = lists.entries[i]
+        for c in range(int(first.cycle[i]), int(p.cycle[i])):
+            jd = ev.to_utc(np.array([e.t0 + c * e.period]), np.array([e.ra]), np.array([e.dec]), np.array([e.kind == ev.TRANSIT]))[0]
+            assert not ((a <= minutes_of(jd) <= b) if a <= b else (minutes_of(jd) >= a or minutes_of(jd) <= b))
+    assert any(p.cycle[i] > first.cycle[i] for i in exact)
+
+
+def test_local_hours_follow_the_clock_of_this_computer():
+    start = AT + 80  # across the change to summer time in Europe and in America
+    jd = start + np.arange(0, 30, 0.37)
+    clock = sf.Clock(se.LOCAL, start, 30).minutes(jd)
+    assert list(clock) == [(t := se.moment(j + 30 / 86400, se.LOCAL)).hour * 60 + t.minute for j in jd]
+
+
+def test_dates_include_their_last_day_and_today_begins_now(lists):
+    times = sf.Times(se.UTC_TIME, date(2026, 12, 28), date(2026, 12, 29))
+    assert times.span(AT, 7) == (AT + 1, 2)
+    assert times.span(AT + 1.5, 7) == (AT + 1.5, 1.5)
+    start, days = times.span(AT, 7)
+    found = ev.predict(lists, start, days, accept=times.accept(lists, AT, start, days)).jd
+    found = found[np.isfinite(found)]
+    assert found.size and found.min() >= AT + 1 and found.max() < AT + 3
+
+
+def test_started_or_not(lists):
+    i = next(i for i, e in enumerate(lists.entries) if e.kind == ev.TRANSIT and e.duration)
+    e = lists.entries[i]
+    half, jd = e.duration / 2, AT + 3
+    for before, error, expected in ((half * 1.1, 0.001, sf.LATER), (half * 0.9, 0.001, sf.NOW), (-half * 1.1, 0.001, sf.OVER),
+                                    (half * 1.1, half * 2, sf.UNKNOWN), (half * 4, half * 2, sf.LATER)):  # fmt: skip
+        assert sf.state(e, jd, error, jd - before) == expected
+    assert sf.state(replace(e, duration=None), jd, 0.001, jd - 1) == sf.UNKNOWN
+    middle = float(ev.predict(lists, AT, 30).jd[i])
+    accept = sf.Times(not_started=True).accept(lists, middle, middle, 30)
+    assert ev.predict(lists, middle, 30, accept=accept).jd[i] > middle + half  # the next one, not the one under way
+
+
+def test_dip_and_magnitude_limits_say_what_they_leave_out(page, app):  # noqa: F811
+    everything = list(page.model.rows)
+    page.mag.setCurrentIndex(0)
+    page.fine.low.setText("5")
+    page.fine.high.setText("60,5")
+    page.fine._typed()
+    assert page.model.rows and all(0.05 <= r.share <= 0.605 for r in page.model.rows)
+    unstated = sum(r.share is None for r in page.rows)
+    assert not unstated or f"{unstated:,} left out: magnitude or change not stated." in page.status.text()
+    assert page.fine_button.text() == "More filters (1 in use)"
+    page.fine.low.clear()
+    page.fine.high.clear()
+    page.fine.bright.setText("3")
+    page.fine.faint.setText("8")
+    page.fine._typed()
+    assert page.model.rows and all(3 <= r.e.mag <= 8 for r in page.model.rows)
+    page.fine.faint.setText("bright")
+    page.fine._typed()
+    assert page.fine.faint.property("invalid") and page.filter.faint is None
+    page.clear_filters()
+    settle(app)
+    assert page.fine.active == 0 and page.filter == se.Filter() and len(page.model.rows) >= len(everything)
+
+
+def test_fine_filters_are_folded_away_remembered_and_cleared(page, app):  # noqa: F811
+    assert page.fine.isHidden()
+    page.fine_button.click()
+    assert not page.fine.isHidden()
+    page.fine.use_hours.setChecked(True)
+    page.fine.use_dates.setChecked(True)
+    settle(app)
+    assert not page.when_buttons.isEnabled() and page._times.hours == (22 * 60, 3 * 60)
+    again = sf.FineFilters(lambda: se.UTC_TIME)
+    assert again.use_hours.isChecked() and again.use_dates.isChecked() and again.times.hours == (22 * 60, 3 * 60)
+    page.fine.first.setDate(page.fine.first.date().addDays(-3000))
+    page.fine._moved()
+    assert page.fine.first.date().daysTo(page.fine.last.date()) == sf.LONGEST - 1
+    page.clear_filters()
+    settle(app)
+    assert page._times == sf.Times(page.system.key) and page.when_buttons.isEnabled()
+    assert not sf.FineFilters(lambda: se.UTC_TIME).active
+
+
+def test_what_cannot_be_promised_inside_the_hours_is_marked(lists):
+    mira = next(e for e in lists.entries if e.kind == ev.MIRA)
+    r = se.Row(0, mira, AT, 1.0, None, None, None)
+    hours = sf.Times(se.UTC_TIME, hours=(22 * 60, 3 * 60))
+    assert "Only the day is known" in se.doubt(r, hours) and not se.doubt(r, sf.Times())
+    planet = next(e for e in lists.entries if e.kind == ev.TRANSIT)
+    assert "larger than the hours" in se.doubt(se.Row(0, planet, AT, 0.3, None, None, None), hours)
+    assert not se.doubt(se.Row(0, planet, AT, 0.01, None, None, None), hours)

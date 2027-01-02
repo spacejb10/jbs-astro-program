@@ -22,7 +22,7 @@ from .cache import DiskCache
 from .display import Levels, downsample, levels_of, shade
 
 MAX_SIDE = 2100  # as sharp as a laptop window can show; a 26-megapixel exposure becomes 1.6 megapixels
-VERSION = 1  # raise it when the reduction or its layout changes: older files are then ignored and evicted in time
+VERSION = 2  # raise it when the reduction or its layout changes: older files are then ignored and evicted in time
 SHARE = 0.4  # of the cache limit, so that these pictures never push out what the analyses measured
 PER_NOISE = 64  # steps per unit of noise: finer than an 8-bit screen can show
 KNEE = 40_000  # codes up to here are evenly fine; the cores of bright stars above are coarser

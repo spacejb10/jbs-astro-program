@@ -123,3 +123,19 @@ def test_somebody_elses_exposures_do_not_move_the_user(window, app, monkeypatch)
     ctx.settings_changed.emit()
     settle(app, lambda: bool(planned))
     assert planned[-1] == GREENWICH and not page.place_row.isVisibleTo(page)
+
+
+def test_before_dawn_the_coming_night_is_planned():
+    late = tn.plan(WINTER + 0.53, GREENWICH)  # 06:43, when less than an hour of darkness is left
+    assert late.hours > 10 and late.start > WINTER + 0.9
+    assert tn.plan(WINTER + 0.4, GREENWICH).start < WINTER + 0.5  # with hours left it is still this night
+    white = tn.plan(JUNE, TROMSO)
+    assert white.start is None
+
+
+def test_the_best_known_come_first():
+    plan = tn.plan(WINTER, GREENWICH)
+    first = [p.title for p in plan.picks[:12]]
+    assert "Jupiter" in first and any("Andromeda" in t for t in first) and any("Pleiades" in t for t in first)
+    assert any(p.title.startswith("M 42") for p in plan.picks)
+    assert 0 < sum(p.verdict == tn.BEST for p in plan.picks) < len(plan.picks) / 2

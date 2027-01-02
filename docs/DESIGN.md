@@ -14,17 +14,28 @@ One set of rules for every page.
 
 ## Themes
 
-`ui/palettes.py` holds five palettes (Midnight, Dark, Light, OLED, High contrast), each a complete table of named
-colours. `theme.use(key)` makes one current, `theme.apply(app)` restyles the application, and `MainWindow.set_theme`
-rebuilds the inside of the window, so nothing can keep an old colour. The choice is `Settings.theme`, Dark until
+`ui/palettes.py` holds ten palettes, each a complete table of named colours: five plain ones (Midnight, Dark, Light, OLED,
+High contrast) and five with a shape of their own (Workbench, Journal, Logbook, Instrument, Red light). `theme.use(key)` makes one current, `theme.apply(app)` restyles the application, and `MainWindow.set_theme`
+rebuilds the inside of the window, so nothing can keep an old colour. The choice is `Settings.theme`, Instrument until
 another is chosen (`palettes.DEFAULT` and `Settings.theme` must agree).
 
 * Read colours as `theme.NAME` at the moment of drawing or building. Not in a default argument, a class attribute or a
   module constant. `tests/test_theme.py` checks this, and the contrast of every theme.
-* No colour code outside `palettes.py`. New colours are added there, for all five themes.
+* No colour code outside `palettes.py`. New colours are added there, for all themes.
 * The style sheet's small pictures are files per theme: run `theme.write_assets()` after changing a palette.
 * `VIEW_BG` (around photographs) is dark in every theme: faint detail disappears beside white.
+* Corners: `theme.RADIUS`, or `theme.corner(px)` for anything drawn that is rounder in the plain themes. A theme with square
+  buttons has no round tiles.
+* `Palette.shape` names extra style sheet rules in `theme.SHAPES`. Fonts (`UI_FAMILIES`) must come with Windows.
+* Red light keeps the colours of photographs and graphs, so it is not a full night-vision mode, and says so.
 * Exported reports always use their own light "paper" colours, whatever the theme (`reporting/`).
+
+### What makes an interface look generated
+
+The themes with a shape of their own avoid the usual signs: one blue or purple accent on everything, gradients and glow,
+round corners and pill buttons everywhere, a coloured stripe along one side of a message, and the default font. Each
+follows something that existed before: older desktop programs, a printed paper, a ledger, a control panel, a red torch.
+New ones should too, rather than being a recoloured Dark.
 
 | Name | Use |
 |---|---|

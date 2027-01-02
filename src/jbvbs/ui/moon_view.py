@@ -369,7 +369,7 @@ class MoonView(SkyView):
             plate.setAlpha(190)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(plate)
-            p.drawRoundedRect(QRectF(self.buttons.geometry()), 5, 5)
+            p.drawRoundedRect(QRectF(self.buttons.geometry()), theme.corner(5), theme.corner(5))
         ink, special = QColor(PLANETS["INK"]), QColor(PLANETS["OLD"])
         if self.show_landings and self.wanted is None:
             for a in places.places():

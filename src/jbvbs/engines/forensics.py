@@ -1,4 +1,4 @@
-"""Image forensics: the defects of the sensor, and the star size, sky and rating of every frame.
+"""Camera and sharpness: the defects of the sensor, and the star size, sky and rating of every frame.
 
 Works from the shared frame measurements, the registration and one pass over the raw pixels (``imaging/detector.py``).
 Lengths and shifts are given in RAW pixels throughout.
@@ -260,7 +260,7 @@ def _plural(n: int, word: str) -> str:
 class ForensicsEngine(Engine):
     key = "forensics"
     version = "1.4"
-    title = "Image forensics"
+    title = "Camera and sharpness"
     summary = "Maps the defects of the sensor and measures star size, sky and shifts of every frame."
     description = (
         "Each frame is measured for sky level and gradient, star size and shape, saturation, dimming, position and "
@@ -292,7 +292,7 @@ class ForensicsEngine(Engine):
                 f"{_plural(len(stacked), 'stacked image')} skipped: stacking averages or rejects defects and mixes many frames."
             )
         if not single:
-            raise InsufficientData("Image forensics needs original single exposures; this selection holds only stacks.")
+            raise InsufficientData("Camera and sharpness needs original single exposures; this selection holds only stacks.")
         ctx.progress(0.0, "Grouping exposures")
         groups = ctx.products.groups(single)
         measured: dict[int, FrameProducts] = {}

@@ -35,6 +35,7 @@ from .candidate_detail import Detail, DetailView, catalogue_blocker, first_posit
 from .candidate_groups import Group, GroupedModel, is_stale, is_uncertain, members_of, row_key
 from .choices import Choice, ChoiceMenu
 from .context import AppContext
+from .dashboard import IN_THE_SKY
 from .fit_row import FitRow
 from .flow import FlowRow
 from .jobs import JobInfo
@@ -49,13 +50,14 @@ MAX_COMPARED = 4
 NARROW = 900  # below this the list and the details take turns
 _ORDER = {"high": 0, "medium": 1, "low": 2}
 EXPORTS = (("csv", "Tables (zip of CSV files)"), ("json", "Everything (JSON)"))
+ONLY_TRACES = "Everything here looks like traces of the camera or of something that flew past, not of the stars. You need not go through it."
 NOT_REAL = "Not real"  # the reason that is recorded by the button of the same name
 DONE = {Status.REVIEWED: "marked as reviewed", Status.FOLLOW_UP: "marked for follow-up", Status.NEW: "opened again", Status.DISMISSED: "dismissed"}
 
 COLUMNS = (
     RowColumn("Number", lambda c: c.uid or "Uncertain", width=126, icon=lambda c: symbol_pixmap(c.category), tip=lambda c: names.kind_name(c.category)),
-    RowColumn("Finding", names.list_title, width=200, tip=lambda c: c.title),
-    RowColumn("Evidence", lambda c: kit.EVIDENCE_WORDS.get(c.quality, c.quality), lambda c: _ORDER.get(c.quality, 9), width=92,
+    RowColumn("Finding", names.list_title, width=188, tip=lambda c: c.title),
+    RowColumn("Evidence", lambda c: kit.EVIDENCE_WORDS.get(c.quality, c.quality), lambda c: _ORDER.get(c.quality, 9), width=108,
               tip=lambda c: "\n".join(c.quality_reasons), icon=lambda c: kit.evidence_pixmap(c.quality)),
     RowColumn("Review", lambda c: fmt.STATUS_LABELS.get(c.status, c.status), width=78, tip=lambda c: c.status_reason or ""),
 )  # fmt: skip
@@ -358,8 +360,10 @@ class CandidatesPage(Page):
     def _loaded(self, data: Loaded) -> None:
         self.data, self._ready = data, True
         self.model.newest = data.newest
-        self.warning.setText(data.warning)
-        self.warning.setVisible(bool(data.warning))
+        traces = bool(data.candidates) and not any(c.category in IN_THE_SKY for c in data.candidates)
+        said = " ".join(x for x in (ONLY_TRACES if traces else "", data.warning) if x)
+        self.warning.setText(said)
+        self.warning.setVisible(bool(said))
         self.uncertain.setText(f"Show uncertain ones ({len(data.uncertain):,})")
         self.uncertain.setVisible(bool(data.uncertain))
         if not data.candidates:

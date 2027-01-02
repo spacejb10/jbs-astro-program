@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 import random
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
     QLinearGradient,
@@ -27,6 +27,9 @@ from . import kit, theme
 from .palettes import PLANETS
 
 KEY = "minstfarlig"  # the last switch in Settings, Application
+SWITCH = "minstfarligSwitch"  # object name of that switch with its text: nothing may cover it, or it could not be found again
+FLAG = (160, 100)  # 16 to 10, as the flag is
+MENU = 200  # px: the menu at the left, which must stay readable
 MANY = 30
 STEP = 500  # milliseconds between two moves: slow enough to leave the processor cool
 PUFFS = ((0.20, 0.66, 0.17), (0.38, 0.44, 0.24), (0.60, 0.40, 0.27), (0.79, 0.62, 0.19), (0.50, 0.68, 0.22))  # x, y, radius in widths
@@ -168,6 +171,26 @@ class Crash(QLabel):
             self.clip.start() if on else self.clip.stop()
 
 
+class Flag(QWidget):
+    """The Swedish flag: fields of 5, 2 and 9 across, and 4, 2 and 4 down."""
+
+    BLUE, YELLOW = QColor(0, 106, 167), QColor(254, 204, 2)
+
+    def __init__(self, window: QWidget):
+        super().__init__(window)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.resize(*FLAG)
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        w, h = self.width(), self.height()
+        p = QPainter(self)
+        p.fillRect(self.rect(), self.BLUE)
+        p.fillRect(QRectF(w * 5 / 16, 0, w * 2 / 16, h), self.YELLOW)
+        p.fillRect(QRectF(0, h * 4 / 10, w, h * 2 / 10), self.YELLOW)
+        p.end()
+
+
 class Clouds(QObject):
     """Belongs to a window and drifts over it."""
 
@@ -191,10 +214,11 @@ class Clouds(QObject):
             self.clouds.append((c, luck.choice((2, 2, 3))))
         self.guiding, self.tilt = BadGuiding(window), BadTilt(window)
         self.crash = Crash(window)
-        self.panels: tuple[QWidget, ...] = (self.guiding, self.tilt, self.crash)
-        self._place()
+        self.flag = Flag(window)
+        self.panels: tuple[QWidget, ...] = (self.guiding, self.tilt, self.crash, self.flag)
         for panel in self.panels:
             panel.show()
+        self._place()
         self._timer = QTimer(self, interval=STEP)
         self._timer.timeout.connect(self.drift)
         self._timer.start()
@@ -206,11 +230,29 @@ class Clouds(QObject):
         for w in (*(c for c, _ in self.clouds), *self.panels):
             w.raise_()
 
+    def _switch(self) -> QRect:
+        """Where the switch of this mode is on the window. Empty while it is not to be seen."""
+        switch = self.window.findChild(QWidget, SWITCH)
+        if switch is None or not switch.isVisible():
+            return QRect()
+        seen = switch.visibleRegion().boundingRect()  # without what is scrolled away
+        return QRect(switch.mapTo(self.window, seen.topLeft()), seen.size()) if not seen.isEmpty() else QRect()
+
     def _place(self) -> None:
-        """The graphs one above the other in the lower right corner, the clip to their left."""
-        self.crash.move(self.window.width() - self.guiding.width() - self.crash.width() - 36, self.window.height() - self.crash.height() - 36)
-        for i, panel in enumerate((self.guiding, self.tilt)):
-            panel.move(self.window.width() - panel.width() - 24, self.window.height() - (i + 1) * (panel.height() + 12) - 24)
+        """The graphs one above the other at the right, the clip to their left, in the lower corner, or in the upper one if the switch
+        would be covered. The flag in the other corner, beside the menu. What still covers the switch is hidden for as long."""
+        switch, w, h = self._switch(), self.window.width(), self.window.height()
+        self.flag.move(MENU + 16, h - self.flag.height() - 24)
+        for low in (True, False):
+            right, y = w - self.guiding.width() - 24, 24
+            for panel in (self.guiding, self.tilt):
+                panel.move(right, h - y - panel.height() if low else y + 40)
+                y += panel.height() + 12
+            self.crash.move(right - self.crash.width() - 12, h - self.crash.height() - 36 if low else 64)
+            if not any(panel.geometry().intersects(switch) for panel in (self.guiding, self.tilt, self.crash)):
+                break
+        for thing in (*(c for c, _ in self.clouds), *self.panels):
+            thing.setVisible(not thing.geometry().intersects(switch))
 
     def drift(self) -> None:
         watched = self.window.isActiveWindow() and not self.window.isMinimized()
@@ -221,6 +263,7 @@ class Clouds(QObject):
         for c, speed in self.clouds:
             x = c.x() + speed
             c.move(-c.width() if x > self.window.width() else x, min(c.y(), max(0, self.window.height() - c.height() // 2)))
+        self._place()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if event.type() == QEvent.Type.ChildAdded:

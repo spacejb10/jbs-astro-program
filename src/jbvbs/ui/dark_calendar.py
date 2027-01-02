@@ -87,7 +87,7 @@ class MonthGrid(QWidget):
             r = self.cell(i)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(theme.SURFACE))
-            p.drawRoundedRect(r, 5, 5)
+            p.drawRoundedRect(r, theme.corner(5), theme.corner(5))
             # a bar at the foot, as long as the night is good
             bar = QRectF(r.left() + 6, r.bottom() - 8, r.width() - 12, 4)
             p.setBrush(QColor(theme.LINE_STRONG if theme.STRONG else theme.LINE))
@@ -99,7 +99,7 @@ class MonthGrid(QWidget):
             p.setBrush(Qt.BrushStyle.NoBrush)
             if i == self.at:
                 p.setPen(QPen(QColor(theme.FOCUS if self.hasFocus() else theme.ACCENT), 2))
-                p.drawRoundedRect(r, 5, 5)
+                p.drawRoundedRect(r, theme.corner(5), theme.corner(5))
             p.setFont(small)
             m = QFontMetricsF(small)
             p.setPen(QColor(theme.LINK if on == self.today else theme.TEXT_DIM))

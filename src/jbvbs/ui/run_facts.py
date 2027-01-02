@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
 
 from ..core.models import Run, Session
 from ..core.store import Store
@@ -52,6 +54,28 @@ def run_counts(store: Store, dataset_id: int) -> dict[int, int]:
     return {r["run"]: r["n"] for r in rows}
 
 
+@dataclass(frozen=True, slots=True)
+class Analysed:
+    """A dataset with at least one analysis that came to an end."""
+
+    dataset_id: int
+    name: str
+    last: str  # when the latest of them began
+    n_exposures: int
+    n_candidates: int  # counted as on the Candidates page
+
+
+def analysed(store: Store) -> list[Analysed]:
+    """The latest first."""
+    rows = store._con.execute(
+        "SELECT d.id, d.name, r.last, (SELECT COUNT(*) FROM exposures e WHERE e.dataset_id=d.id) n,"
+        " (SELECT COUNT(*) FROM candidates c WHERE c.dataset_id=d.id AND c.merged_into IS NULL AND c.category<>'image_quality') found"
+        " FROM datasets d JOIN (SELECT dataset_id, MAX(started) last, MAX(id) latest FROM runs"
+        " WHERE status IN ('completed','insufficient_data') GROUP BY dataset_id) r ON r.dataset_id=d.id ORDER BY r.latest DESC"
+    )
+    return [Analysed(r["id"], r["name"], r["last"], r["n"], r["found"]) for r in rows]
+
+
 def top_runs(runs: Sequence[Run]) -> list[Run]:
     """Without the runs that belong to a combined one: those are reached through it."""
     parents = {r.id for r in runs if r.engine == COMBINED}
@@ -69,6 +93,22 @@ def latest_by_module(runs: Sequence[Run]) -> dict[str, Run]:
 def done_modules(runs: Sequence[Run]) -> set[str]:
     """Modules with a completed run. A later failed attempt undoes nothing."""
     return {r.engine for r in runs if r.status == "completed"}
+
+
+def changed_since(exposures: Sequence[Any], history: Sequence[Any], runs: Sequence[Run]) -> tuple[int, int]:
+    """(exposures excluded, exposures restored) since the exposures were last searched, so that the results no longer fit them."""
+    last = next((r for r in runs if r.engine == COMBINED and r.status == "completed"), None) or next((r for r in runs if r.status == "completed"), None)
+    if last is None:
+        return 0, 0
+    first: dict[str, str] = {}  # the first change after the search says how each exposure was during it
+    for h in reversed([h for h in history if h.when > last.started and h.action in ("exposure excluded", "exposure restored")]):
+        first.setdefault(h.detail, h.action)
+    out = back = 0
+    for e in exposures:
+        before = next((a for d, a in first.items() if d == e.path or d.startswith(e.path + " ")), None)
+        out += before == "exposure excluded" and e.excluded
+        back += before == "exposure restored" and not e.excluded
+    return out, back
 
 
 def when(iso: str | None) -> str:

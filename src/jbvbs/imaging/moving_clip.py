@@ -103,7 +103,7 @@ def make(
     seen = [s for s in sightings if s.exposure_id in aligned and None not in (s.x, s.y, s.jd_utc_mid)]
     if len({s.jd_utc_mid for s in seen}) < FEWEST:
         raise InsufficientData(
-            "How these exposures lie on each other is no longer stored, so the stars cannot be held still. Run Moving objects again to get it back."
+            "How these exposures lie on each other is no longer stored, so the stars cannot be held still. Run Asteroids and comets again to get it back."
         )
     jd = np.array([s.jd_utc_mid for s in seen], float)
     begin, end = float(jd.min()), float(jd.max())

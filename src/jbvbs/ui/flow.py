@@ -46,6 +46,9 @@ class FlowRow(QWidget):
 
     def resizeEvent(self, event: Any) -> None:
         super().resizeEvent(event)
+        self.arrange()
+
+    def arrange(self) -> None:
         self.setFixedHeight(self._arrange(self.width()))
 
     def sizeHint(self) -> QSize:

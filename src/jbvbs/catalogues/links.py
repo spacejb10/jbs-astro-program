@@ -6,11 +6,11 @@ import math
 from urllib.parse import quote
 
 
-def links_for(ra_deg: float | None, dec_deg: float | None, jd: float | None = None) -> list[tuple[str, str]]:
-    """(label, address) pairs. Opening one sends the coordinates to that site from the user's own browser.
+def links_for(ra_deg: float | None, dec_deg: float | None, jd: float | None = None) -> list[tuple[str, str, str]]:
+    """(label, address, what to enter there) for each site; the last is mostly empty. Opening one sends the coordinates to that site from the user's own browser.
 
     The Exoplanet Archive and the Minor Planet Center have no address that takes a position, so their search
-    pages are given and the label says what to enter.
+    pages are given with the text to enter.
     """
     if ra_deg is None or dec_deg is None or not (math.isfinite(ra_deg) and math.isfinite(dec_deg)):
         return []
@@ -24,27 +24,33 @@ def links_for(ra_deg: float | None, dec_deg: float | None, jd: float | None = No
         (
             "SIMBAD: known objects within 20 arcsec",
             f"https://simbad.cds.unistra.fr/simbad/sim-coo?Coord={here}&CooFrame=ICRS&Radius=20&Radius.unit=arcsec",
+            "",
         ),
         (
             "VizieR: Gaia DR3 stars within 20 arcsec",
             f"{cds}?-source=I/355/gaiadr3&-c={here}&-c.rs=20&-out.add=_r&-sort=_r",
+            "",
         ),
         (
             "VSX: known variable stars within 60 arcsec",
             f"https://vsx.aavso.org/index.php?view=results.get&coords={here}&format=d&size=60&unit=3",
+            "",
         ),
-        ("Aladin Lite: sky survey image", f"https://aladin.cds.unistra.fr/AladinLite/?target={here}&fov=0.2"),
+        ("Aladin Lite: sky survey image", f"https://aladin.cds.unistra.fr/AladinLite/?target={here}&fov=0.2", ""),
         (
             "MAST: TESS and other archive data",
             f"https://mast.stsci.edu/portal/Mashup/Clients/Mast/Portal.html?searchQuery={here}",
+            "",
         ),
         (
-            f"NASA Exoplanet Archive: known planets (enter {ra} {dec})",
+            "NASA Exoplanet Archive: known planets",
             "https://exoplanetarchive.ipac.caltech.edu/cgi-bin/TblView/nph-tblView?app=ExoTbls&config=PS",
+            f"{ra} {dec}",
         ),
         (
-            f"Minor Planet Center checker (enter {ra} {dec}{when})",
+            "Minor Planet Center checker",
             "https://minorplanetcenter.net/cgi-bin/checkmp.cgi",
+            f"{ra} {dec}{when}",
         ),
     ]
 

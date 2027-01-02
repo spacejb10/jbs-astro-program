@@ -141,7 +141,7 @@ class FormatCard(QAbstractButton):
         edge = theme.FOCUS if self.hasFocus() else theme.ACCENT if self.isChecked() else theme.LINE_STRONG
         q.setPen(QPen(QColor(edge), width))
         q.setBrush(QColor(theme.ACCENT_SOFT if self.isChecked() else theme.ROW_HOVER if self.underMouse() else theme.RAISED))
-        q.drawRoundedRect(QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5), 6, 6)
+        q.drawRoundedRect(QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5), theme.corner(6), theme.corner(6))
         inner = self.rect().adjusted(14, 10, -12, -8)
         bold = theme.ui_font(13)
         bold.setWeight(QFont.Weight.DemiBold)

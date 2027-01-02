@@ -15,7 +15,9 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QMouseEvent, QPainter
 from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QStackedWidget, QVBoxLayout, QWidget
 
+from ..core.filters import is_narrowband
 from ..core.models import Candidate, Run, Session
+from ..engines.registry import OPTIONAL
 from ..worker.jobs import AnalysisJob, EventKind
 from . import background, engine_info, icons, run_facts, theme
 from . import format as fmt
@@ -31,9 +33,25 @@ from .registry import PageEntry
 from .run_facts import COMBINED
 from .run_view import RunView
 from .state_list import StateList
-from .widgets import EmptyState, Section, button, clear_layout, column, hline, label, row, set_prop, tool
+from .widgets import (
+    EmptyState,
+    NoteList,
+    Section,
+    button,
+    clear_layout,
+    column,
+    hline,
+    label,
+    row,
+    set_prop,
+    tool,
+)
 
 MODULES, RUNS = "modules", "runs"
+NARROWBAND = (
+    "look like narrowband subs. Stars are fainter through these filters, so results may be less accurate. "
+    "For variable stars, planets and asteroids, broadband (L, R, G, B or no filter) works better."
+)
 
 
 @dataclass
@@ -41,6 +59,7 @@ class DatasetState:
     """What the views need to know about the chosen dataset."""
 
     lights: Counter = field(default_factory=Counter)  # session id (None = whole dataset) -> usable light exposures
+    narrow: Counter = field(default_factory=Counter)  # the same, only those whose filter looks like a narrowband one
     sessions: list[Session] = field(default_factory=list)
     runs: list[Run] = field(default_factory=list)
     counts: dict[int, int] = field(default_factory=dict)  # run id -> candidates, each counted once
@@ -57,7 +76,7 @@ class AnalysisPage(Page):
         self._came_from = MODULES
 
         self.chooser = ChipRow("View")
-        self.chooser.set_chips([(MODULES, "Modules", None), (RUNS, "Previous runs", None)], MODULES)
+        self.chooser.set_chips([(MODULES, "Modules", None), (RUNS, "All runs of this dataset", None)], MODULES)
         self.chooser.chosen.connect(self.show_view)
         self.tool_row.addWidget(self.chooser, 1)
 
@@ -105,10 +124,14 @@ class AnalysisPage(Page):
 
         def load(_wanted: Any) -> DatasetState:
             lights: Counter = Counter()
+            narrow: Counter = Counter()
             for e in store.exposures(ds, include_excluded=False, lights_only=True):
                 lights[None] += 1
                 lights[e.session_id] += e.session_id is not None
-            return DatasetState(lights, store.sessions(ds), store.runs(ds, limit=2000), run_facts.run_counts(store, ds))
+                if is_narrowband(e.filter):
+                    narrow[None] += 1
+                    narrow[e.session_id] += e.session_id is not None
+            return DatasetState(lights, narrow, store.sessions(ds), store.runs(ds, limit=2000), run_facts.run_counts(store, ds))
 
         self.latest.run(load, self._set_state, lambda exc: self._fail("The dataset could not be read", exc))
 
@@ -298,10 +321,14 @@ class ModuleRow(QWidget):
         self.include = QCheckBox()
         self.include.setAccessibleName(f"Include {info.title} in the combined analysis")
         self.include.setToolTip("Include in the combined analysis")
-        self.include.setChecked(info.error is None)
+        self.include.setChecked(info.error is None and info.key not in OPTIONAL)
         self.include.toggled.connect(lambda _v: on_toggle())
         self.title = label(info.title)
         self.title.setFont(theme.ui_font(14))
+        self.slow = Tag()
+        self.slow.setVisible(info.key in OPTIONAL)
+        if info.key in OPTIONAL:
+            self.slow.set(OPTIONAL[info.key], "clock", theme.WARN, "Not part of the analysis unless you tick it")
         self.changed = label(role="faint")
         self.purpose = label(info.summary, "dim", wrap=True)
         self.message = label(role="dim", wrap=True)
@@ -311,7 +338,7 @@ class ModuleRow(QWidget):
         self.bar = progress_bar(f"Progress of {info.title}")
         self.bar.setFixedWidth(190)
         self.details = tool("chevron-right", f"Details and settings of {info.title}", lambda: page.toggle_module(info.key))
-        words = column(row(self.title, self.changed, None, spacing=theme.S3), self.purpose, self.message, spacing=2)
+        words = column(row(self.title, self.slow, self.changed, None, spacing=theme.S3), self.purpose, self.message, spacing=2)
         end = QWidget()
         end.setFixedWidth(210)
         end.setLayout(column(row(None, self.state), row(None, self.bar), self.when, spacing=2))
@@ -380,6 +407,7 @@ class ModulesView(QWidget):
         self.rows: dict[str, ModuleRow] = {}
         self.job: JobInfo | None = None  # the latest combined job of this dataset, kept after it ends
         self._loaded_runs: list[int] = []
+        self._narrowband_said = ""
         band = QFrame()
         band.setProperty("surface", "raised")
         self.scope = ScopeBox(self._scope_changed)
@@ -387,12 +415,14 @@ class ModulesView(QWidget):
         set_prop(self.run_button, "large", True)
         self.cancel_button = button("Cancel", self._cancel)
         self.full = button("Open results", self._open_full)
+        self.bring = button("Import exposures", lambda: page.ctx.navigate("datasets", import_now=True), "primary")
         self.about = label("Runs the ticked modules one after the other and links findings that describe the same thing. "
                            "Results are saved as each module finishes, so you can cancel at any time.", "dim", wrap=True)  # fmt: skip
         self.reason = label(role="faint", wrap=True)
+        self.narrowband = NoteList()
         self.bar = progress_bar("Progress of the combined analysis")
-        words = column(label("Combined analysis", "heading"), self.about, self.reason, spacing=theme.S1)
-        line = row(words, self.full, self.cancel_button, self.run_button, spacing=theme.S3)
+        words = column(label("Combined analysis", "heading"), self.about, self.reason, self.narrowband, spacing=theme.S1)
+        line = row(words, self.full, self.cancel_button, self.run_button, self.bring, spacing=theme.S3)
         line.setStretch(0, 1)
         band.setLayout(column(line, self.bar, self.scope, spacing=theme.S3, margins=(theme.S4, theme.S3, theme.S4, theme.S3)))
         self.module_box = QVBoxLayout()
@@ -458,11 +488,13 @@ class ModulesView(QWidget):
     def update_job(self) -> None:
         page, active, last = self.page, self.page.combined_job(), self._last()
         self.job = active or self.job
+        self._show_narrowband()
         blocker = None if active else page.blocker()
         if blocker is None and active is None and self.rows and not self.chosen():
             blocker = "Tick at least one module."
         self.run_button.setVisible(active is None)
         self.run_button.setEnabled(blocker is None and bool(self.rows))
+        self.bring.setVisible(active is None and page.usable() == 0 and page.ctx.has_page("datasets"))
         set_prop(self.reason, "role", "warn" if blocker and page.ctx.dataset_id is not None else "faint")
         self.cancel_button.setVisible(active is not None)
         self.bar.setVisible(active is not None)
@@ -473,7 +505,8 @@ class ModulesView(QWidget):
             waiting = active is not page.ctx.jobs.current
             running = next((r.info.title for k, r in self.rows.items() if (m := active.modules.get(k)) and m.status == "running"), "")
             self.reason.setText("Waiting for another job to end" if waiting else
-                                f"{active.fraction:.0%} of all modules" + (f". Now: {running}" if running else ""))  # fmt: skip
+                                f"{active.fraction:.0%}. {active.message}" if active.looking_up else
+                                f"{active.fraction:.0%} of the analysis" + (f". Now: {running}" if running else ""))  # fmt: skip
         elif blocker:
             self.reason.setText(blocker)
         elif last:
@@ -490,6 +523,14 @@ class ModulesView(QWidget):
             r.show_state(live, stored, page.state.counts.get(stored.id, 0) if stored else 0, page.usable(),
                          len(page.ctx.settings.engine_params.get(key, {})), active is not None)  # fmt: skip
         self._load_findings()
+
+    def _show_narrowband(self) -> None:
+        state, which = self.page.state, self.scope.session_id
+        n = state.narrow[which]
+        text = f"{'These' if n == state.lights[which] else 'Some of these'} {NARROWBAND}" if n else ""
+        if text != self._narrowband_said:
+            self._narrowband_said = text
+            self.narrowband.set_texts([text] if text else [])
 
     def _load_findings(self) -> None:
         """Fetch candidates of every module that has finished, as soon as it has."""
@@ -519,7 +560,7 @@ class RunsView(QWidget):
         self.page = page
         self.none = label("No analysis has been run on this dataset yet.", "dim")
         self.note = label("Every run is kept with its settings. The modules of a combined analysis are inside it.", "faint", wrap=True)
-        self.list = StateList("Previous runs")
+        self.list = StateList("All runs of this dataset")
         self.list.opened.connect(page.open_run)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)

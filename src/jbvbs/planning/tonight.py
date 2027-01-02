@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cache
 from pathlib import Path
 
@@ -24,13 +24,22 @@ from ..planetary import views
 
 Site = tuple[float, float]
 DEEP, PLANET, CHANGE = "deep", "planet", "change"
-GOOD, FAIR = "Good", "Fair"
+BEST, GOOD, FAIR = "Best", "Good", "Fair"
+FOR_BEST, FOR_GOOD = 88.0, 65.0  # points
 LOW = 30.0  # degrees: below, the air dims and blurs too much for long exposures
 LEAST_HOURS = 1.0
 TWILIGHT = -12.0  # used in summer nights that never get darker
 MOST = {DEEP: 40, PLANET: 8, CHANGE: 20}
 FAINTEST_CHANGE = 13.0
 AROUND_ECLIPSE = 1.5 / 24  # days before and after the faintest moment: a whole eclipse can outlast the night
+# Where the catalogue has a name that few people use, or none
+NAMES = {"M 11": "Wild Duck Cluster", "M 17": "Omega Nebula", "M 42": "Orion Nebula", "M 44": "Beehive Cluster", "M 74": "Phantom Galaxy", "M 76": "Little Dumbbell Nebula", "M 101": "Pinwheel Galaxy", "NGC 869": "Double Cluster"}
+# What somebody new should begin with: bright, easy to find, and known from pictures. Then others that are well worth it.
+FIRST = frozenset("M 8,M 13,M 22,M 27,M 31,M 42,M 44,M 45,M 51,M 57,M 81,NGC 104,NGC 869,NGC 3372,NGC 5139".split(","))
+SHOWPIECES = frozenset(
+    "M 1,M 3,M 5,M 11,M 16,M 17,M 20,M 33,M 35,M 63,M 64,M 82,M 92,M 101,M 104,NGC 253,NGC 891,NGC 2024,NGC 2237,NGC 2264,NGC 4565,NGC 5128,"
+    "NGC 6888,NGC 6960,NGC 6992,NGC 7000,NGC 7293,NGC 7635,IC 434,IC 1396,IC 1805,IC 1848,IC 5070,Barnard 33".split(",")
+)
 BOTHERED = {"Open cluster": 0.35, "Globular cluster": 0.5, "Planetary nebula": 0.6}  # by moonlight; 1 for all faint, wide things
 
 
@@ -56,7 +65,7 @@ class Target:
 @cache
 def targets() -> tuple[Target, ...]:
     rows = json.loads((Path(__file__).with_name("data") / "targets.json").read_text("utf8"))
-    return tuple(Target(*r) for r in rows)
+    return tuple(replace(t, common=NAMES.get(t.name, t.common)) for t in (Target(*r) for r in rows))
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,7 +106,7 @@ class Pick:
 
     @property
     def verdict(self) -> str:
-        return GOOD if self.points >= 65 else FAIR
+        return BEST if self.points >= FOR_BEST else GOOD if self.points >= FOR_GOOD else FAIR
 
 
 @dataclass(slots=True)
@@ -175,7 +184,7 @@ def judge(
         top = float(high[best])
         framing, words = fits(g.size, frame)
         harm = min(1.0, 1.6 * glow) * BOTHERED.get(g.kind, 1.0) * through
-        points = 22 * min(hours, 5) / 5 + 15 * min(max(top - LOW, 0) / 40, 1) + 38 * (1 - harm) + 15 * framing + 10 * g.fame / 3
+        points = 20 * min(hours, 4) / 4 + 10 * min(max(top - LOW, 0) / 40, 1) + 38 * (1 - harm) + 10 * framing + 4 * g.fame / 3 + (18 if g.name in FIRST else 8 if g.name in SHOWPIECES else 0)
         reasons = [f"Above {low:.0f}° for {hours:.1f} dark hours, {top:.0f}° at best."]
         share_up = float(moon_up[here].mean())
         near = float(away[moon_up[here]].min()) if share_up else None
@@ -214,7 +223,7 @@ def planet_picks(now: float, site: Site) -> list[Pick]:
             continue
         begin, end = next(((a, b) for a, b in p.up if a <= p.best <= b), (p.best, p.best))
         best, top, reasons = p.best, p.best_altitude, [p.reason]
-        points = (75 if p.verdict == planets.YES else 45) + min(top, 60) / 4
+        points = (85 if p.verdict == planets.YES else 45) + min(top, 60) / 4
         if best < now:  # its best moment is over: what is left of it?
             best, top = now, float(planets.height(p.name, np.array([now]), site)[0])
             if end <= now or top < 10:
@@ -223,6 +232,24 @@ def planet_picks(now: float, site: Site) -> list[Pick]:
             points -= 15
         out.append(Pick(PLANET, p.name.capitalize(), "Planet", max(begin, now), end, best, top, points, reasons))
     return out
+
+
+def moon_pick(now: float, site: Site, night: planets.Night) -> Pick | None:
+    """The Moon itself, while the Sun is down and it stands high enough to look at."""
+    t = night.jd[night.jd >= now]
+    if t.size < 2:
+        return None
+    high = planets.height_of(views.direction("moon", t), t, site)
+    run = _longest((high >= 15) & (night.sun[night.jd >= now] < planets.SUNSET))
+    if run is None or (t[run[1]] - t[run[0]]) * 24 < 0.5:
+        return None
+    at = run[0] + int(np.argmax(high[run[0] : run[1] + 1]))
+    lit = float(moon.stand(np.array([t[at]])).lit[0])
+    if lit < 0.02:
+        return None
+    full = lit > 0.95
+    words = "Nearly full: bright, with few shadows, so its craters look flat." if full else "Craters stand out best along the line between light and dark."
+    return Pick(PLANET, "Moon", "Moon", float(t[run[0]]), float(t[run[1]]), float(t[at]), float(high[at]), 70.0 if full else 92.0, [f"{lit * 100:.0f} % lit. {words}"])
 
 
 def changes(lists: ev.Lists, begin: float, end: float, site: Site, wanted: Callable[[], bool] = lambda: True) -> list[Pick]:
@@ -268,6 +295,7 @@ def plan(
     now: float, site: Site, frame: Field | None = None, lists: ev.Lists | None = None, wanted: Callable[[], bool] = lambda: True
 ) -> Plan:
     """The night that is going on at ``now`` (JD, UTC), or the next one. Hours that are over are left out."""
+    now = planets.worth_planning(now, site, LEAST_HOURS)
     night = planets.night_of(now, site)
     twilight, begin, end = False, None, None
     for level in (dark.DARK, TWILIGHT):
@@ -278,6 +306,8 @@ def plan(
     middle = float(night.jd[int(np.argmin(night.sun))])
     lit = float(moon.stand(np.array([middle])).lit[0])
     picks = planet_picks(now, site)
+    if (shining := moon_pick(now, site, night)) is not None:
+        picks.append(shining)
     free = 0.0
     if begin is not None and end is not None:
         t = np.linspace(begin, end, max(int((end - begin) * 288) + 1, 8))

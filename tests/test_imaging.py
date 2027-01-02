@@ -325,3 +325,23 @@ def test_filled_colours_keep_every_stored_value(bayer):
     for y, x in np.ndindex(6, 8):
         assert out[y, x, "RGB".index(bayer[y % 2 * 2 + x % 2])] == numbered[y, x]
     assert (out[1:-1, 1:-1] == numbered[1:-1, 1:-1, None]).all()  # on a plane the mean of the neighbours is exact
+
+
+def test_a_colour_whose_sky_was_cut_is_not_brightened_alone():
+    """Plain numbers, not a picture of the sky: three equal channels, then two of them cut at their middle value."""
+    from jbvbs.imaging.display import levels_of, render
+
+    numbers = np.random.default_rng(1).normal(1000, 10, (200, 200)).astype(np.float32)
+    numbers[:60, :60] += 60
+    whole = np.dstack([numbers] * 3)
+    cut = whole.copy()
+    for c in (0, 2):
+        cut[..., c] = np.maximum(cut[..., c] - np.median(cut[..., c]), 0)
+    shown = render(cut, levels_of(cut)).astype(int)
+    for part in (shown[100:], shown[:60, :60]):
+        middle = np.median(part.reshape(-1, 3), axis=0)
+        assert np.ptp(middle) <= 6, middle
+    assert np.median(shown[:60, :60]) > np.median(shown[100:]) + 40
+    alone = [levels_of(whole[..., c]) for c in range(3)]
+    together = levels_of(whole)  # nothing cut: every colour keeps its own levels, exactly as before
+    assert together.black == tuple(a.black[0] for a in alone) and together.sky == tuple(a.sky[0] for a in alone)

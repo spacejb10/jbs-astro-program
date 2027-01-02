@@ -22,6 +22,8 @@ from ..core.store import Store
 USER_AGENT = "fits-investigation-client/1.0"
 CONNECT_TIMEOUT_S = 8.0
 READ_TIMEOUT_S = 40.0  # an official VizieR mirror was seen to need 24 s for a small answer
+HURRY_TIMEOUT_S = 10.0  # while another copy of the same catalogue is still to be asked
+COPY_DAYS = 1.0  # how long the copy that answered is asked first
 MAX_ATTEMPTS = 2
 RETRY_WAIT_S = 3.0
 MAX_WAIT_S = 20.0  # a service asking for a longer pause is left alone for the rest of the job
@@ -82,7 +84,8 @@ class Answer:
         return max(0.0, ((now or datetime.now(UTC)) - then).total_seconds() / 86400)
 
 
-def http_transport() -> Transport:
+def http_transport(patience: Callable[[], float] = lambda: READ_TIMEOUT_S) -> Transport:
+    """`patience` tells, before every request, how many seconds to wait for an answer."""
     import requests
 
     session = requests.Session()
@@ -93,7 +96,7 @@ def http_transport() -> Transport:
         try:
             # Redirects are not followed: the coordinates go only to the hosts listed in services.py.
             with session.get(
-                url, params=params, timeout=(CONNECT_TIMEOUT_S, READ_TIMEOUT_S), allow_redirects=False, stream=True,
+                url, params=params, timeout=(CONNECT_TIMEOUT_S, patience()), allow_redirects=False, stream=True,
                 headers={"Range": part} if part else None,
             ) as r:
                 session.cookies.clear()
@@ -125,6 +128,7 @@ class Client:
     clock: Callable[[], float] = time.monotonic
     _last: dict[str, float] = field(default_factory=dict)
     _down: dict[str, str] = field(default_factory=dict)  # host -> reason; not asked again in this job
+    _patience: float = READ_TIMEOUT_S  # seconds the next request may wait for its answer
 
     def fetch(
         self, service: Service, params: dict[str, str], parse: Callable[[Any], Any], keep_empty: bool = True
@@ -162,23 +166,47 @@ class Client:
             raise OfflineMiss("Online lookups are switched off in Settings.")
         return self._ask(service, params, parse)
 
+    def _copies(self, service: Service) -> list[tuple[str, str]]:
+        """(address, host) of every copy of the service, the one that answered last, within a day, first."""
+        copies = [(url, urlsplit(url).hostname or url) for url in service.urls]
+        if len(copies) > 1 and (known := self.store.cache_get("copy", copies[0][1], COPY_DAYS)):
+            copies.sort(key=lambda c: c[1] != known[1])
+        return copies
+
+    def _remember(self, service: Service, host: str) -> None:
+        """Ask this copy first for a day. The day is not prolonged, so the main address gets its chance again."""
+        if len(service.urls) < 2:
+            return
+        main = urlsplit(service.urls[0]).hostname or service.urls[0]
+        known = self.store.cache_get("copy", main, COPY_DAYS)
+        if known[1] != host if known else host != main:
+            self.store.cache_put("copy", main, host)
+
     def _ask(self, service: Service, params: dict[str, str], parse: Callable[[Any], Any]) -> Any:
-        problems: list[str] = []
-        for url in service.urls:
-            host = urlsplit(url).hostname or url
+        """Every copy in turn: briefly and once while another is left, and those that failed in a
+        passing way (slow, busy, connection lost) once more with patience."""
+        problems: dict[str, str] = {}
+        queue = [(url, host, False) for url, host in self._copies(service)]
+        while queue:
+            url, host, again = queue.pop(0)
             if host in self._down:
-                problems.append(f"{host}: {self._down[host]}")
+                problems[host] = self._down[host]
                 continue
-            problem, refused, host_is_fine = "", False, False
-            tries = service.attempts or MAX_ATTEMPTS
+            problem, refused, host_is_fine, passing = "", False, False, False
+            hurry = not again and any(h not in self._down for _, h, _ in queue)
+            self._patience = HURRY_TIMEOUT_S if hurry else READ_TIMEOUT_S
+            if again:
+                self._pause(RETRY_WAIT_S)
+            tries = 1 if again else service.attempts or (1 if hurry else MAX_ATTEMPTS)
             for attempt in range(tries):
                 try:
                     reply = self._get(url, host, params, service)
                 except TransportError as exc:
-                    problem = str(exc)
+                    problem, passing = str(exc), True
                     if attempt + 1 < tries:
                         self._pause(RETRY_WAIT_S)
                     continue
+                passing = reply.status >= 500
                 if service.absent is not None and reply.status in (200, *((206,) if service.part else ()), *service.absent):
                     try:
                         return parse(reply.body if reply.status in (200, 206) else b"")
@@ -187,8 +215,11 @@ class Client:
                         break
                 if reply.status in (200, 204):
                     try:
-                        return parse(reply.text if reply.status == 200 else "")
+                        out = parse(reply.text if reply.status == 200 else "")
+                        self._remember(service, host)
+                        return out
                     except Busy as exc:
+                        passing = True
                         problem, host_is_fine = str(exc), service.attempts is not None
                         if attempt + 1 < tries:
                             self._pause(RETRY_WAIT_S)
@@ -215,12 +246,14 @@ class Client:
                 else:
                     host_is_fine = reply.status in (400, 422)  # it disliked this question, not every question
                     break  # other codes will not change by asking again
-            if not host_is_fine:
+            if hurry and passing:
+                queue.append((url, host, True))
+            elif not host_is_fine:
                 self._down[host] = problem
-            problems.append(f"{host}: {problem}")
+            problems[host] = problem
             if refused:
                 break
-        raise CatalogueError(f"{service.name} gave no usable answer. " + "; ".join(problems) + ".")
+        raise CatalogueError(f"{service.name} gave no usable answer. " + "; ".join(f"{h}: {p}" for h, p in problems.items()) + ".")
 
     def _get(self, url: str, host: str, params: dict[str, str], service: Service) -> Reply:
         wait = self._last.get(host, -1e9) + (MIN_INTERVAL_S if service.pause is None else service.pause) - self.clock()
@@ -230,7 +263,7 @@ class Client:
         if not self.settings.online_enabled:  # switched off since this question began
             raise OfflineMiss("Online lookups were switched off.")
         if self.transport is None:
-            self.transport = http_transport()
+            self.transport = http_transport(lambda: self._patience)
         try:
             return self.transport(url, params, service.part) if service.part else self.transport(url, params)
         finally:

@@ -150,8 +150,8 @@ class ExposurePanel(QWidget):
             ("Calibration", f"Cleaned with {e.calibration['text']}" if e.calibration else "None",
              "Darks, flats or bias frames that are applied to a copy in memory whenever this exposure is measured"),
             ("Star size", "Not measured" if size is None else f"{size:.1f} px",
-             "Typical width of the stars (FWHM), measured by Image forensics"),
-            ("Rating", em.RATINGS.get(rating, "Not measured"), "As rated by Image forensics"),
+             "Typical width of the stars (FWHM), measured by Camera and sharpness"),
+            ("Rating", em.RATINGS.get(rating, "Not measured"), "As rated by Camera and sharpness"),
         ])  # fmt: skip
         self.groups["Time"].set_rows([
             ("Mid-exposure", f"JD {e.jd_utc_mid:.6f}" if e.jd_utc_mid is not None else fmt.NOT_RECORDED,

@@ -58,6 +58,7 @@ class EventKind(StrEnum):
     MODULE_PROGRESS = "module_progress"
     MODULE_FINISHED = "module_finished"  # payload: status, run_id, n_candidates, error
     WARNING = "warning"
+    LOOKUP = "lookup"  # names are looked up after the modules; fraction and message of that part alone
     MEMORY = "memory"  # payload: rss_mb, free_mb
     DONE = "done"  # payload: job result
     FAILED = "failed"

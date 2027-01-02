@@ -9,7 +9,7 @@ from jbvbs.core import paths
 from jbvbs.core.errors import FitsReadError
 from jbvbs.core.models import Exposure
 from jbvbs.core.settings import Settings
-from jbvbs.ingest import calibration, scanner
+from jbvbs.ingest import calibration, reader, scanner
 from jbvbs.ingest.reader import read_plane, read_raw
 
 H, W = 64, 96
@@ -242,3 +242,24 @@ def test_the_step_is_optional(window, app, files, monkeypatch):  # noqa: F811
     later = CalibrationForm(page, datasets.FITS_FILTER, importing=False)
     later.try_accept()
     assert later.result() == 0 and later.use  # something has to be chosen here
+
+
+def test_files_imported_before_their_border_was_cut_and_again_after(store, tmp_path, monkeypatch):
+    """The same files in two datasets, with and without the border: neither the prepared frames nor stored results may be shared."""
+    border = [("TRIMSEC", "[9:96,1:64]")]
+    for i in range(3):
+        write(tmp_path / "l" / f"{i}.fits", DARK + LIGHT + i, "Light", extra=border)
+        write(tmp_path / "d" / f"{i}.fits", DARK, "Dark", extra=[*border, ("SERIES", i)])
+    new, old = store.create_dataset("new"), store.create_dataset("old")
+    with monkeypatch.context() as earlier:
+        earlier.setattr(reader, "light_area", lambda h: None)  # as it was before version 3
+        bring_in(store, old, tmp_path)
+    bring_in(store, new, tmp_path)
+    for ds, width in ((old, W), (new, W - 8)):
+        assert prepare(store, ds).used == 3
+        e = lights(store, ds)[0]
+        assert read_plane(e).data.shape == (H, width)
+        np.testing.assert_allclose(read_plane(e).data, LIGHT[:, W - width :] + e.calibration["level"], atol=1.1)
+    a, b = lights(store, old)[0], lights(store, new)[0]
+    a.calibration = b.calibration = None
+    assert a.content_id == b.content_id and a.pixels_id != b.pixels_id

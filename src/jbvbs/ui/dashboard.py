@@ -12,7 +12,7 @@ from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QWidget
 
 from ..core.models import CATEGORY_LABELS, Candidate, Category, Exposure, Measurement, Run, Status
-from ..engines.registry import ENGINES
+from ..engines.registry import ENGINES, REGULAR
 from ..reporting.content import clearness
 from ..worker.jobs import AnalysisJob
 from . import format as fmt
@@ -57,7 +57,13 @@ METADATA: tuple[tuple[str, Callable[[Exposure], bool]], ...] = (
 VERDICTS = ("good", "check", "poor")
 
 # Findings in the sky first; what the camera and its surroundings do next; cosmic rays, of which there are many, last.
-_SKY = (Category.VARIABLE_STAR, Category.TRANSIT, Category.MOVING_OBJECT, Category.TRANSIENT, Category.ANOMALY)
+IN_THE_SKY = (Category.VARIABLE_STAR, Category.TRANSIT, Category.MOVING_OBJECT, Category.TRANSIENT, Category.ANOMALY)
+_TRACES = {
+    Category.COSMIC_RAY: ("cosmic ray", "cosmic rays"), Category.SENSOR_DEFECT: ("sensor defect", "sensor defects"),
+    Category.SATELLITE: ("satellite trail", "satellite trails"), Category.IMAGE_QUALITY: ("note on image quality", "notes on image quality"),
+}  # fmt: skip
+SEARCHES = frozenset(("variable_star", "transit", "moving_object", "transient"))  # the modules that look at the sky
+NONE_FOUND = "No changing stars, planets, asteroids or flashes were found"
 _STRENGTH = {"high": 0, "medium": 1, "low": 2}
 
 
@@ -65,7 +71,7 @@ def worth_a_look(candidates: Sequence[Candidate], limit: int = 5, per_category: 
     """A few candidates that still wait for the user: follow-up before new, unusual before common, strong before weak."""
 
     def rank(c: Candidate) -> tuple[bool, int, int, tuple[int, float]]:
-        group = 0 if c.category in _SKY else 2 if c.category == Category.COSMIC_RAY else 1
+        group = 0 if c.category in IN_THE_SKY else 2 if c.category == Category.COSMIC_RAY else 1
         return c.status != Status.FOLLOW_UP, group, _STRENGTH.get(c.quality, 3), clearness(c)
 
     out: list[Candidate] = []
@@ -100,6 +106,19 @@ class Overview:
     runs: list[Run] = field(default_factory=list)
     run_counts: dict[int, int] = field(default_factory=dict)
     forensics: Run | None = None  # the latest completed check of the exposures
+
+    changed: tuple[int, int] = (0, 0)  # exposures excluded and restored since the last analysis
+
+    @property
+    def in_the_sky(self) -> int:
+        """Findings that may be something in the sky, without those the user dismissed."""
+        return sum(n for (c, s), n in self.candidates.items() if c in IN_THE_SKY and s != Status.DISMISSED)
+
+    def traces(self) -> str:
+        """ "50 cosmic rays and 5 sensor defects" """
+        found = [(sum(n for (c, _), n in self.candidates.items() if c == kind), words) for kind, words in _TRACES.items()]
+        texts = [f"{n:,} {words[n != 1]}" for n, words in found if n]
+        return " and ".join([", ".join(texts[:-1]), texts[-1]] if len(texts) > 1 else texts)
 
     def of_status(self, status: str) -> int:
         return sum(n for (_, s), n in self.candidates.items() if s == status)
@@ -208,7 +227,7 @@ class DashboardPage(Page):
         self.band_text = label(role="dim", wrap=True)
         self.watch = button("Show progress", self._watch, "link")
         self.cancel = button("Cancel", self._cancel)
-        self.again = button("Run again", self._start, tip="Runs every analysis module once more on this dataset")
+        self.again = button("Run again", self._start, tip="Runs the analysis once more on this dataset")
         self.next = button("", self._next, "primary")
         set_prop(self.next, "large", True)
         self.bar = QProgressBar()
@@ -267,7 +286,7 @@ class DashboardPage(Page):
         self.runs = StateList("Recent runs")
         self.runs.opened.connect(self._open_run)
         self.no_runs = label("No analysis has been run on this dataset.", "dim", wrap=True)
-        recent = Section("Recent runs", button("Previous runs", self._all_runs, "link"))
+        recent = Section("Recent runs", button("All runs", self._all_runs, "link"))
         recent.add(self.no_runs)
         recent.add(self.runs)
         return recent
@@ -300,7 +319,8 @@ class DashboardPage(Page):
             return
 
         def load(_wanted: Any) -> Overview:
-            o = summarise(store.exposures(ds))
+            exposures = store.exposures(ds)
+            o = summarise(exposures)
             dataset = store.dataset(ds)
             o.name = dataset.name if dataset else ""
             o.n_sessions = sum(s.n_exposures > 0 for s in store.sessions(ds))
@@ -311,6 +331,7 @@ class DashboardPage(Page):
             for c in found:
                 o.candidates[c.category, c.status] += 1
             o.first = worth_a_look(found)
+            o.changed = run_facts.changed_since(exposures, store.history(ds, limit=20_000), o.runs)
             return o
 
         self.latest.run(load, self._show, self._failed)
@@ -354,7 +375,7 @@ class DashboardPage(Page):
         self.strip["Total exposure time"].show_value(fmt.duration(o.light_seconds), o.light_note)
         rated = verdict_counts(o.forensics)
         if rated is None:
-            self.strip["Rated good"].show_value("Not measured", "Image forensics rates the exposures")
+            self.strip["Rated good"].show_value("Not measured", "Camera and sharpness rates the exposures")
         else:
             rest = [f"{rated['check']:,} to check"] if rated["check"] else []
             rest += [f"{rated['poor']:,} poor"] if rated["poor"] else []
@@ -384,8 +405,14 @@ class DashboardPage(Page):
         self.first.fit_height()
         self.first.setVisible(bool(o.first))
         self.first_note.setVisible(bool(o.first))
-        self.no_first.setVisible(not o.first)
-        if sum(o.candidates.values()):
+        searched = run_facts.done_modules(o.runs) >= SEARCHES
+        only_traces = bool(o.first) and not o.in_the_sky
+        self.no_first.setVisible(not o.first or (only_traces and searched))
+        self.first_note.setText("These look like traces of the camera or of something that flew past, not of the stars. You need not go through them." if only_traces
+                                else "Possible findings for you to check. None is verified.")  # fmt: skip
+        if only_traces:
+            text = f"{NONE_FOUND}. That does not show that nothing is there: faint or slow changes can be missed."
+        elif sum(o.candidates.values()):
             text = "Nothing is waiting for you. Every candidate has been reviewed or dismissed."
         elif run_facts.done_modules(o.runs):
             text = "Nothing met the detection thresholds. That does not show that nothing is there."
@@ -425,7 +452,7 @@ class DashboardPage(Page):
         self.verdict_bar.setVisible(rated is not None)
         if rated is None or o.forensics is None:
             self.verdict_note.setText(
-                "Not measured yet. The module Image forensics measures star size and sky in every exposure."
+                "Not measured yet. The module Camera and sharpness measures star size and sky in every exposure."
             )
         else:
             self.verdict_bar.counts = rated
@@ -439,7 +466,7 @@ class DashboardPage(Page):
                 mark.setPixmap(icons.pixmap(icon, color if n else theme.TEXT_FAINT, 16))
                 self.verdicts.addLayout(row(mark, label(f"{n:,} {word}", None if n else "dim"), spacing=6))
             self.verdicts.addStretch(1)
-            self.verdict_note.setText(f"Rated by Image forensics, {run_facts.when(o.forensics.started)}")
+            self.verdict_note.setText(f"Rated by Camera and sharpness, {run_facts.when(o.forensics.started)}")
         notes = []
         if o.with_issues:
             notes.append(f"{fmt.count(o.with_issues, 'exposure has', 'exposures have')} header issues. See Datasets.")
@@ -477,7 +504,7 @@ class DashboardPage(Page):
         self.sensor.set_measurements(values)
         if o.forensics:
             self.sensor_fold.set_title(
-                "Sensor and focus measurements", f"From Image forensics, {run_facts.when(o.forensics.started)}"
+                "Sensor and focus measurements", f"From Camera and sharpness, {run_facts.when(o.forensics.started)}"
             )
         self.equipment_fold.set_title("Equipment", "As written in the headers")
         self.equipment.set_rows(
@@ -492,9 +519,9 @@ class DashboardPage(Page):
 
     def _show_band(self, *_: Any) -> None:
         o, job = self._data, self._job()
-        done = run_facts.done_modules(o.runs) & set(ENGINES)
+        done = run_facts.done_modules(o.runs) & set(REGULAR)
         new = o.of_status(Status.NEW)
-        complete = len(done) == len(ENGINES)
+        complete = len(done) == len(REGULAR)
         for w in (self.bar, self.watch, self.cancel):
             w.setVisible(job is not None)
         self.next.setVisible(job is None)
@@ -518,12 +545,21 @@ class DashboardPage(Page):
             history = "This dataset has no usable light exposures. Import some, or restore excluded ones."
         elif not complete:
             title, action = "Analyse this dataset", "Run combined analysis"
-            state = f"{len(done)} of {len(ENGINES)} modules have been run." if done else "No module has been run yet."
+            state = f"{len(done)} of {len(REGULAR)} modules have been run." if done else "No module has been run yet."
             history = f"{state} {history}" if history else f"{state} You can cancel at any time and keep what is finished."
+        elif any(o.changed):
+            out, back = o.changed
+            said = [f"{fmt.count(out, 'exposure')} excluded"] * bool(out) + [f"{fmt.count(back, 'exposure')} restored"] * bool(back)
+            title, action = "The results are out of date", "Run again"
+            history = f"{' and '.join(said)} since the last analysis. What you see here still comes from before. {history}"
+            self.again.hide()
+        elif new and not o.in_the_sky and done >= SEARCHES:
+            title, action = NONE_FOUND, "Make a report" if self.ctx.has_page("reports") else ""
+            history = f"Only traces of other things: {o.traces()}. They are kept under Candidates. {history}"
         elif new and self.ctx.has_page("candidates"):
-            title, action = "Every module has been run", f"Review {fmt.count(new, 'new candidate')}"
+            title, action = "The analysis is complete", f"Review {fmt.count(new, 'new candidate')}"
         else:
-            title = "Every module has been run, and nothing new is waiting"
+            title = "The analysis is complete, and nothing new is waiting"
             action = "Make a report" if self.ctx.has_page("reports") else ""
         self.band_title.setText(title)
         self.band_text.setText(history)
@@ -551,9 +587,9 @@ class DashboardPage(Page):
         o = self._data
         if o.usable == 0:
             self.ctx.navigate("datasets", import_now=True)
-        elif len(run_facts.done_modules(o.runs) & set(ENGINES)) < len(ENGINES):
+        elif len(run_facts.done_modules(o.runs) & set(REGULAR)) < len(REGULAR) or any(o.changed):
             self._start()
-        elif o.of_status(Status.NEW):
+        elif o.of_status(Status.NEW) and (o.in_the_sky or not run_facts.done_modules(o.runs) >= SEARCHES):
             self._open_status(Status.NEW)
         else:
             self.ctx.navigate("reports")

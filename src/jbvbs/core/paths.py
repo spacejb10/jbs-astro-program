@@ -54,6 +54,11 @@ def calibration_dir() -> Path:
     return _sub("calibration")
 
 
+def collection_dir() -> Path:
+    """Small copies of the pictures in the Messier collection. Chosen by the user, so not regenerable."""
+    return _sub("messier")
+
+
 def runs_dir() -> Path:
     """Artefacts belonging to stored analysis runs: not regenerable without re-running."""
     return _sub("runs")

@@ -19,6 +19,7 @@ class AppContext(QObject):
     dataset_changed = Signal(object)  # int | None: the user chose another dataset
     data_changed = Signal()  # stored datasets, exposures, runs or candidates changed
     settings_changed = Signal()
+    about_changed = Signal()  # see Page.explained
     color_changed = Signal(bool)  # enlarged pictures in colour, or as stored pixels
     hardware_ready = Signal()
     theme_requested = Signal(str)  # the window restyles itself, see MainWindow.set_theme

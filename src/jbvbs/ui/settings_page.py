@@ -12,7 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QRectF, QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -39,6 +39,7 @@ from .kit import Banner, Fold, reading_column, recall, remember
 from .lists import TwoLineList
 from .page import Page
 from .params import guard_wheel
+from .place import UNKNOWN, TownField
 from .registry import PageEntry
 from .widgets import (
     ElidedLabel,
@@ -59,7 +60,7 @@ SOLVERS = (("own", "Built-in star matching"), ("astap", "ASTAP"))
 FORM_W = 680
 
 ONLINE_SHORT = (
-    "Checks candidates against star catalogues. Only a candidate's sky position is sent and, for moving objects, flashes and "
+    "Fetches the Sun of today, lists of variable stars and planets, orbits and names, and checks candidates against star catalogues. For a candidate, only its sky position is sent and, for moving objects, flashes and "
     "unexplained findings, the time of observation. For satellite trails only the date. "
     "To find the sky position of a small field, roughly where the telescope pointed. Never your images, file names, observing site or results."
 )
@@ -106,13 +107,36 @@ SHORTCUTS = (
     ("Left, Right", "Previous and next measurement or exposure in a graph"),
     ("0", "Show the whole graph again"),
 )
+WORDS = (
+    ("Exposure, sub", "One single photo of a series, before stacking."),
+    ("Stack", "Many exposures added up into one picture."),
+    ("Magnitude", "How bright something looks. Smaller is brighter: the naked eye sees to about 6, and 5 steps are 100 times less light."),
+    ("Arcminute ′, arcsecond ″", "Sizes in the sky. 60″ are 1′, and 60′ are 1°. The full Moon is about 30′ across."),
+    ("Transit", "A planet passes in front of its star and dims it a little, mostly by less than 2 %."),
+    ("Variable star", "A star whose brightness really changes."),
+    ("Light curve", "A graph of the brightness of one star over time."),
+    ("Comparison star", "An ordinary star that the others are measured against, so that clouds cancel out."),
+    ("Check star", "An ordinary star measured like the others, to see how good the measurements are."),
+    ("Scatter", "How much the points of a light curve jump about. Less is better."),
+    ("FWHM, star size", "How wide the stars are in the picture. Smaller is sharper."),
+    ("Airmass", "How much air you look through: 1 straight up, 2 at 30° height."),
+    ("Cosmic ray", "A particle that hit the camera sensor. It leaves a dot or a short line in one exposure."),
+    ("Darks, flats, bias", "Photos taken without the sky that show the faults of the camera and telescope, so that these can be taken out."),
+    ("Candidate", "Something the program noticed and you may want to check. It is not a discovery yet."),
+    ("RA and Dec", "Right ascension and declination: longitude and latitude of the sky."),
+)
 # Kept by "Restore defaults": what the user is looking at, and the parameters set on the Analysis page.
-NOT_A_DEFAULT = {"last_dataset_id", "user_name", "name_asked", "update_asked", "window", "ui", "engine_params"}
+NOT_A_DEFAULT = {"last_dataset_id", "user_name", "name_asked", "setup_asked", "update_asked", "window", "ui", "engine_params"}
 
 
 def parse_number(text: str, name: str, low: float, high: float) -> tuple[float | None, str | None]:
     """(value, problem). Empty text is allowed and means "unknown"."""
-    text = text.strip().replace("−", "-").removesuffix("°").strip()
+    text = text.strip().replace("−", "-").replace(",", ".").removesuffix("°").strip()
+    sides = {"Latitude": "NS", "Longitude": "EW"}.get(name, "")
+    if sides and text[-1:].upper() in tuple(sides):  # 51.5N, 0.1° W
+        text, side = text[:-1].strip().removesuffix("°").strip(), text[-1].upper()
+        if side in "SW" and not text.startswith("-"):
+            text = "-" + text
     if not text:
         return None, None
     try:
@@ -182,8 +206,9 @@ class ThemeCard(QAbstractButton):
         q, c = QPainter(self), self.p
         q.setRenderHint(QPainter.RenderHint.Antialiasing)
         box = QRectF(3.5, 3.5, self.width() - 7, 112)
+        round_, small = theme.corner(6), min(3, c.RADIUS)
         clip = QPainterPath()
-        clip.addRoundedRect(box, 6, 6)
+        clip.addRoundedRect(box, round_, round_)
         q.save()
         q.setClipPath(clip)
         q.translate(box.topLeft())
@@ -194,7 +219,9 @@ class ThemeCard(QAbstractButton):
             if i == 1:
                 q.fillRect(QRectF(5, 11 + i * 14, 34, 11), QColor(c.ACCENT_SOFT))
             q.fillRect(QRectF(9, 15 + i * 14, (24, 26, 20, 23, 18)[i], 3), QColor(c.TEXT if i == 1 else c.TEXT_FAINT))
-        q.fillRect(QRectF(54, 12, 52, 5), QColor(c.TEXT))
+        q.setFont(theme.ui_font(12, QFont.Weight.DemiBold, families=c.UI_FAMILIES))
+        q.setPen(QColor(c.TEXT))
+        q.drawText(QPointF(53, 17), "M 31")  # in the theme's own font
         q.fillRect(QRectF(54, 22, 84, 3), QColor(c.TEXT_DIM))
         plot = QRectF(54, 34, box.width() - 64, 48)
         q.fillRect(plot, QColor(c.PLOT_BG))
@@ -210,10 +237,10 @@ class ThemeCard(QAbstractButton):
             q.drawPath(curve)
         q.setPen(Qt.PenStyle.NoPen)
         q.setBrush(QColor(c.ACCENT))
-        q.drawRoundedRect(QRectF(54, 90, 38, 13), 3, 3)
+        q.drawRoundedRect(QRectF(54, 90, 38, 13), small, small)
         q.setBrush(QColor(c.RAISED))
         q.setPen(QPen(QColor(c.LINE_STRONG), 1))
-        q.drawRoundedRect(QRectF(97, 90, 34, 13), 3, 3)
+        q.drawRoundedRect(QRectF(97, 90, 34, 13), small, small)
         q.restore()
         if self.hasFocus():
             edge = QPen(QColor(theme.FOCUS), 3)
@@ -223,7 +250,7 @@ class ThemeCard(QAbstractButton):
             edge = QPen(QColor(theme.LINE_STRONG if self.underMouse() else theme.LINE), 1.2)
         q.setPen(edge)
         q.setBrush(Qt.BrushStyle.NoBrush)
-        q.drawRoundedRect(box, 6, 6)
+        q.drawRoundedRect(box, round_, round_)
         q.setPen(QColor(theme.TEXT))
         q.setFont(theme.ui_font(13, QFont.Weight.DemiBold if self.isChecked() else QFont.Weight.Normal))
         title = c.title + (" (in use)" if self.isChecked() else "")
@@ -261,8 +288,8 @@ class SettingsPage(Page):
     CATEGORIES = (
         ("appearance", "Appearance"),
         ("performance", "Performance"),
-        ("analysis", "Analysis"),
-        ("catalogues", "Catalogues"),
+        ("analysis", "Place and analysis"),
+        ("catalogues", "Online lookups"),
         ("storage", "Data storage"),
         ("application", "Application"),
     )
@@ -358,7 +385,12 @@ class SettingsPage(Page):
                 label("Theme", "heading"),
                 label("Changes everything at once, graphs included. Exported reports always use dark text on white.", "faint", wrap=True),
             ),
-            FlowRow(*self.theme_cards.values(), spacing=theme.S3),
+            FlowRow(*(c for c in self.theme_cards.values() if not c.p.shape), spacing=theme.S3),
+            column(
+                label("With a character of their own", "heading"),
+                label("These also change the corners and the buttons, and most of them the font.", "faint", wrap=True),
+            ),
+            FlowRow(*(c for c in self.theme_cards.values() if c.p.shape), spacing=theme.S3),
             hline(),
             line,
             hline(),
@@ -401,6 +433,10 @@ class SettingsPage(Page):
         self.lat, self.lon, self.elev, self.aperture, self.astap = (QLineEdit() for _ in range(5))
         for w in (self.lat, self.lon, self.elev):
             w.editingFinished.connect(self._apply_site)
+        self.town = TownField()
+        self.town.setFixedWidth(260)
+        self.town.found.connect(self._town_found)
+        self.town.editingFinished.connect(self._apply_town)
         self.aperture.editingFinished.connect(self._apply_aperture)
         self.astap.editingFinished.connect(self._apply_astap)
         for w in (self.lat, self.lon, self.elev, self.aperture):
@@ -426,7 +462,7 @@ class SettingsPage(Page):
             ),
             hline(),
             column(
-                label("Observing site and telescope", "heading"),
+                label("Your place and telescope", "heading"),
                 label(
                     "Used for corrections that depend on your place on Earth, when an exposure does not record it. Leave a field "
                     "empty if you do not know it. It stays on this computer.",
@@ -434,6 +470,7 @@ class SettingsPage(Page):
                     wrap=True,
                 ),
             ),
+            self._row("town", "Town", "Choose one near you, and it fills in the two numbers below. Towns: GeoNames, CC BY 4.0", self.town),
             self._row("lat", "Latitude", "Decimal degrees, south is negative", self.lat),
             self._row("lon", "Longitude", "Decimal degrees, west is negative", self.lon),
             self._row("elev", "Elevation", "Metres above sea level", self.elev),
@@ -560,6 +597,10 @@ class SettingsPage(Page):
     def _build_application(self) -> QWidget:
         keys = KeyValues(170)
         keys.set_rows(SHORTCUTS)
+        words = Fold("Words explained", "Magnitude, comparison star, FWHM and others", memory="settings.words")
+        meant = KeyValues(170)
+        meant.set_rows(WORDS)
+        words.add(meant)
         facts = KeyValues(170)
         facts.set_rows([("Version", __version__), ("Licence", "GNU GPL version 3. Free software, without any warranty"), ("Log files", str(paths.logs_dir()))])
         logs = button("Open the log folder", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.logs_dir()))))
@@ -575,6 +616,7 @@ class SettingsPage(Page):
         found = row(self.look, self.update_state, spacing=theme.S3)
         found.setStretch(1, 1)
         self.cloudy, cloud_row = self._switch(clouds.KEY, "minstfarlig mode", "Only for fun. Your pictures and results stay as they are.", self._set_cloudy)
+        cloud_row.setObjectName(clouds.SWITCH)
         return self._form(
             label(APP_NAME, "heading"),
             facts,
@@ -586,6 +628,8 @@ class SettingsPage(Page):
             hline(),
             label("Keyboard shortcuts", "heading"),
             keys,
+            hline(),
+            words,
             hline(),
             column(
                 label("Restore defaults", "heading"),
@@ -715,6 +759,19 @@ class SettingsPage(Page):
     def _show_online(self, on: bool) -> None:
         for key in ("auto", "cache_days"):
             self.rows[key].setEnabled(on)
+
+    def _town_found(self, lat: float, lon: float) -> None:
+        self.rows["town"].show_problem(None)
+        self.lat.setText(f"{lat:g}")
+        self.lon.setText(f"{lon:g}")
+        self._apply_site()
+
+    def _apply_town(self) -> None:
+        if self.town.text().strip() and self.town.place() is None:
+            self.rows["town"].show_problem(UNKNOWN)
+        else:
+            self.rows["town"].show_problem(None)
+            self.town.tell()
 
     def _apply_site(self) -> None:
         """Latitude and longitude only mean something together, so they are stored together."""

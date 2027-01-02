@@ -57,6 +57,8 @@ GONE_SHARE = 0.3  # brightness left while "absent"; with more it is a variable s
 MIN_NIGHT_FRAMES = 3  # with fewer, the average cannot reject a satellite trail or cosmic ray
 MAX_NIGHTS = 10  # other nights compared with the deepest one
 MIN_CALIBRATORS = 8  # stars that set the relative brightness of two nights
+WIDTH = "Width relative to the stars"
+TOO_SHARP = 0.5  # times the width of the stars: the air and the telescope blur every real source as much as a star
 MAX_WIDTH_RATIO = 2.0  # nights whose star widths differ by more cannot be matched without large residuals
 RESIDUAL_SHARE = 0.10  # imperfect matching of star images leaves up to this share of a star's light
 
@@ -352,8 +354,8 @@ FOLLOW_UP = [
 
 class TransientEngine(Engine):
     key = "transient"
-    version = "1.1"
-    title = "Transient events"
+    version = "1.2"
+    title = "Flashes and new sources"
     summary = "Finds star-like sources that are visible for only part of a session, or on one night and not on another."
     description = (
         "Within a night, every source is followed from exposure to exposure. One that is seen in a single block of frames "
@@ -403,7 +405,7 @@ class TransientEngine(Engine):
                 report_frames(ctx, group, out)
         if not done:
             raise InsufficientData(
-                "Transient events need either at least six dated exposures of one field in one night, or the same field on "
+                "This search needs either at least six dated exposures of one field in one night, or the same field on "
                 "two nights with the same equipment. " + " ".join(reasons or out.notes[:3])
             )
         out.summary.insert(0, Measurement("Sources reported", len(out.candidates)))
@@ -531,7 +533,7 @@ class TransientEngine(Engine):
             out.notes.append(f"{label}: only the {MAX_MEASURED} clearest of these were measured on the pixels.")
             good = good[:MAX_MEASURED]
         found: list[tuple[float, Candidate]] = []
-        dropped = {"changed": 0, "unclear": 0}
+        dropped = {"changed": 0, "unclear": 0, "sharp": 0}
         if good:
             values, errors = self._measure(ctx, left, xy[good], lambda f, m="": progress(0.75 + 0.23 * f, m))
             sky = SkyMap(ctx.products, group.exposures, frames, group.reference_id)
@@ -546,12 +548,21 @@ class TransientEngine(Engine):
                 elif off[0] - 2 * off[1] > GONE_SHARE * on[0]:
                     dropped["changed"] += 1
                 else:
-                    found.append(self._session_candidate(
+                    strength, cand = self._session_candidate(
                         night, left, sky, xy[i], radius, pattern, values[k], errors[k], on, off, limit, bool(is_new[i])
-                    ))  # fmt: skip
+                    )  # fmt: skip
+                    if next(m.value for m in cand.measurements if m.name == WIDTH) < TOO_SHARP:
+                        dropped["sharp"] += 1
+                    else:
+                        found.append((strength, cand))
         if dropped["changed"]:
             out.notes.append(
                 f"{label}: {dropped['changed']} source(s) became fainter without disappearing. Variable stars examines those."
+            )
+        if dropped["sharp"]:
+            out.notes.append(
+                f"{label}: {dropped['sharp']} source(s) were left out because they are less than half as wide as the stars. Hot pixels look "
+                "like that, and seem to come and go when the telescope shifts once."
             )
         if dropped["unclear"]:
             out.notes.append(f"{label}: {dropped['unclear']} source(s) showed no clear change when measured on the pixels.")
@@ -659,7 +670,7 @@ class TransientEngine(Engine):
                 Measurement("Brightness while absent", off[0], "ADU per exposure", off[1], note="Measured at the same place."),
                 Measurement("First exposure showing it (mid-time)", first.jd_utc_mid, "JD (UTC)"),
                 Measurement("Last exposure showing it (mid-time)", last.jd_utc_mid, "JD (UTC)"),
-                Measurement("Width relative to the stars", finding.width_ratio, "x"),
+                Measurement(WIDTH, finding.width_ratio, "x"),
             ],
             evidence=[
                 Evidence(f"Seen from {first.name} to {last.name}.", Provenance.OBSERVED),
@@ -914,7 +925,7 @@ class TransientEngine(Engine):
             measurements=[
                 Measurement("Brightness difference", r.flux, "ADU per exposure", r.err, note=f"At the level of {base.text}."),
                 Measurement("Strength", r.snr, "sigma"),
-                Measurement("Width relative to the stars", r.fwhm, "x"),
+                Measurement(WIDTH, r.fwhm, "x"),
                 Measurement("Exposures that show it individually", match.n_seen, note=f"of {len(match.rows)} aligned on {present.text}"),
                 Measurement("Findings of the opposite sign", opposite, note="An estimate of how many false findings to expect."),
             ],

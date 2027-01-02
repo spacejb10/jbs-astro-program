@@ -221,10 +221,15 @@ def crop_side(t: ds.Thing, arcsec_per_px: float) -> float:
 def crop(picture: Picture, display: Any, curves: list[Any], t: ds.Thing, size: int) -> QImage:
     """The object cut out of the full picture and enlarged to ``size`` pixels. Parts outside the picture stay dark."""
     side = min(round(crop_side(t, picture.scale)), max(picture.shape))
+    return cut_out(picture, display, curves, round(t.x - side / 2), round(t.y - side / 2), side, side, size)
+
+
+def cut_out(picture: Picture, display: Any, curves: list[Any], x0: int, y0: int, cw: int, ch: int, size: int) -> QImage:
+    """A rectangle of the full picture, its longer side made ``size`` pixels. Parts outside the picture stay dark."""
+    side = max(cw, ch)
     h, w = picture.shape
-    x0, y0 = round(t.x - side / 2), round(t.y - side / 2)
-    a0, b0, a1, b1 = max(0, x0), max(0, y0), min(w, x0 + side), min(h, y0 + side)
-    out = QImage(size, size, QImage.Format.Format_RGB32)
+    a0, b0, a1, b1 = max(0, x0), max(0, y0), min(w, x0 + cw), min(h, y0 + ch)
+    out = QImage(max(1, round(size * cw / side)), max(1, round(size * ch / side)), QImage.Format.Format_RGB32)
     out.fill(QColor(theme.VIEW_BG))
     k = display.scale
     if side > size * k:  # the reduced picture on the screen has enough detail for this, and is much quicker

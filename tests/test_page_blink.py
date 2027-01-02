@@ -178,14 +178,14 @@ def test_leaving_out_and_undo_reach_the_other_pages(window, app, tmp_path):  # n
     assert all((tmp_path / f"pattern {i:02d}.fits").is_file() for i in range(5))
 
 
-def test_excluding_does_not_stop_playback_or_drop_pictures(window, app, tmp_path):  # noqa: F811
+def test_excluding_pauses_at_that_picture_and_drops_none(window, app, tmp_path):  # noqa: F811
     page = opened(window, app, made(tmp_path))
     page.play()
-    held = len(page.shelf)
+    held, shown = len(page.shelf), page.current.id
     page.toggle_excluded()
     page.canvas.reason_chosen.emit(page.canvas.why_ids, "Clouds")
     settle(app)
-    assert page.playing and len(page.shelf) == held
+    assert not page.playing and page.current.id == shown and len(page.shelf) == held
     page.pause()
 
 
